@@ -1,0 +1,12 @@
+[Unit]
+Description=OSPilot sandbox firewall rules
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/ospilot/ops/firewall.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

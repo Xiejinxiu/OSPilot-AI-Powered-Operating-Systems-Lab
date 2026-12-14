@@ -1,8 +1,9 @@
 # OS 算法与系统编程实验平台（v1.5.2）
 
-> **当前阶段：设计收敛（P0），尚未实现平台。**
+> **当前阶段：M1 单题闭环已在受控验收环境部署；M2/M3 未开始，尚未正式上线。**
 > 唯一设计基线：[docs/project-plan/13_v1.5设计基线与修订记录.md](docs/project-plan/13_v1.5设计基线与修订记录.md)
 > 总览：[docs/project-plan/00_项目总览.md](docs/project-plan/00_项目总览.md)
+> 实施计划：[docs/implementation/实施计划.md](docs/implementation/实施计划.md) ｜ [M1 验收记录](docs/implementation/M1验收记录.md)
 > 设计评审：[research/design-review/README.md](research/design-review/README.md)
 
 ---
@@ -30,13 +31,18 @@
 
 ## 现在能跑什么
 
-当前仓库只有 **PoC 工件**，不是平台：
+**M1 垂直链路已部署在 A 机**（受控验收环境）：
 
-- `artifacts/csapp/`：旧 fakekernel 示例 + 单题 grade.py + 容器脚本；
-- `artifacts/sql/`、`artifacts/openapi/`、`artifacts/agent/`：v1 契约/配置，含 QEMU/CS:APP 旧内容，仅作历史输入；
-- 平台服务（API/前端/agent/worker/导出）**尚未实现**。
+- `services/api`：FastAPI 认证/课程/题库/作业/会话/提交/结果/SSE；
+- `services/agent`：Docker 生命周期、终端代理、快照、一次性判题容器；
+- `services/grader`：`os-sched` 判题脚本；`questions/os-sched` 为首题题包；
+- `apps/web`：登录、开始终端、提交、查看结果/SSE 的最小前端；
+- `ops/`：Compose、Nginx、Dockerfile、防火墙与部署脚本；
+- 判分队列、租约、`current run`、幂等、快照、编译错误可见、5 终端并行已验证。
 
-> 不要依据旧 README/`docs/archive/18` 判断"已能跑"；v1.5 以 `docs/project-plan/13` 为准。
+验收入口与证据见 [M1 验收记录](docs/implementation/M1验收记录.md)。服务器安全组当前只放行 22，验收需使用 SSH 隧道（文档中有命令）；域名/HTTPS、4 h 稳定性、M2 教师端/自动重判/导出等尚未完成。
+
+> 不要依据旧 README/`docs/archive/18` 判断历史状态；当前进度以 [M1 验收记录](docs/implementation/M1验收记录.md) 与 [11 项目进度](docs/project-plan/11_项目进度跟踪.md) 为准；范围仍以 `docs/project-plan/13` 为准。
 
 ---
 
@@ -50,12 +56,16 @@ docs/
   project-plan/
     00_项目总览.md ... 17_接口与事件契约.md
     13_v1.5设计基线与修订记录.md           # 唯一基线
+  implementation/
+    实施计划.md                            # 执行计划
+    M1验收记录.md                          # 部署与验收证据
   ops/服务器与环境.md
   ops/教学运行手册.md                      # 值班/恢复/保留
 artifacts/                                # PoC/历史工件
 research/
   audit/                                  # 实施审计（18 号问题清单等）
   design-review/                          # 设计评审/16 项核对
+services/ apps/ questions/ ops/ tests/    # M1 实现
 ```
 
 ---

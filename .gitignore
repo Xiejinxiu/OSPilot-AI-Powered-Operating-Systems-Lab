@@ -49,6 +49,7 @@ logs/
 # 官方 CS:APP 题包与自研题包的 private/ 只允许留在教学服务器，不得进公开仓库
 labs/**/private/
 labs/**/answers*.txt
+questions/**/private/
 
 # --- 编辑器 / 操作系统 ---
 .DS_Store

@@ -1,0 +1,1229 @@
+import asyncio
+import csv
+import hashlib
+import io
+import json
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .agent_client import create_sandbox, delete_sandbox, health_sandbox, resume_sandbox, snapshot_sandbox
+from .config import get_settings
+from .db import SessionLocal
+from .models import (
+    Assignment,
+    AssignmentQuestion,
+    AssignmentQuestionVersion,
+    AuditLog,
+    Course,
+    Enrollment,
+    GradeEvent,
+    GradeRun,
+    LabSession,
+    Question,
+    QuestionCase,
+    QuestionCategory,
+    QuestionVersion,
+    RefreshToken,
+    Role,
+    SandboxInstance,
+    SnapshotBlob,
+    Submission,
+    TestResult,
+    User,
+    UserRole,
+    Workspace,
+    WorkspaceSnapshot,
+)
+from .security import (
+    create_access_token,
+    create_terminal_cookie,
+    current_role_set,
+    decode_jwt,
+    get_current_user,
+    get_db,
+    hash_password,
+    hash_token,
+    new_refresh_token,
+    require_roles,
+    user_roles,
+    verify_password,
+)
+
+settings = get_settings()
+app = FastAPI(title="OSPilot API", version="1.5.2")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.public_origin, "http://127.0.0.1:8080", "http://localhost:8080"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+TERMINAL_READY_STATES = {"ready", "idle"}
+ACTIVE_SESSION_STATES = ("creating", "ready", "idle", "stopped")
+TERMINAL_EVENT_TYPES = {"done", "error"}
+RUN_TERMINAL_STATES = {"done", "timeout", "error", "cancelled"}
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    old_password: str = Field(alias="oldPassword")
+    new_password: str = Field(alias="newPassword", min_length=8)
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class CreateCourseRequest(BaseModel):
+    code: str
+    title: str
+    term: str = "2026-2027-1"
+
+
+class SessionRequest(BaseModel):
+    mode: str = "terminal"
+    gdb: bool = False
+
+
+class SubmitRequest(BaseModel):
+    assignment_question_id: uuid.UUID = Field(alias="assignmentQuestionId")
+    lab_session_id: uuid.UUID = Field(alias="labSessionId")
+    idempotency_key: str = Field(alias="idempotencyKey", min_length=1, max_length=128)
+    model_config = ConfigDict(populate_by_name=True)
+
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def as_utc(value: Optional[datetime]) -> Optional[datetime]:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def iso(value: Optional[datetime]) -> Optional[str]:
+    return value.isoformat() if value else None
+
+
+def request_fingerprint(
+    user_id: uuid.UUID,
+    aq_id: uuid.UUID,
+    aqv_id: uuid.UUID,
+    qv_id: uuid.UUID,
+    session_id: uuid.UUID,
+    generation: int,
+) -> str:
+    payload = {
+        "userId": str(user_id),
+        "assignmentQuestionId": str(aq_id),
+        "assignmentQuestionVersionId": str(aqv_id),
+        "questionVersionId": str(qv_id),
+        "labSessionId": str(session_id),
+        "generation": generation,
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def audit(
+    db: Session,
+    actor_id: Optional[uuid.UUID],
+    action: str,
+    resource_type: str,
+    resource_id: str,
+    course_id: Optional[uuid.UUID] = None,
+    before: dict | None = None,
+    after: dict | None = None,
+    result: str = "ok",
+) -> None:
+    db.add(
+        AuditLog(
+            actor_id=actor_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            course_id=course_id,
+            request_id=str(uuid.uuid4()),
+            before_summary=before,
+            after_summary=after,
+            result=result,
+        )
+    )
+
+
+def user_public(user: User, roles: list[str] | None = None) -> dict:
+    return {
+        "id": str(user.id),
+        "username": user.username,
+        "displayName": user.display_name,
+        "mustChangePassword": user.must_change_password,
+        "roles": roles or [],
+    }
+
+
+def set_refresh_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value=token,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+        path="/api/v1/auth",
+        max_age=settings.refresh_token_days * 24 * 3600,
+    )
+
+
+def issue_refresh_token(db: Session, user: User) -> str:
+    raw = new_refresh_token()
+    db.add(
+        RefreshToken(
+            user_id=user.id,
+            token_hash=hash_token(raw),
+            expires_at=now_utc() + timedelta(days=settings.refresh_token_days),
+        )
+    )
+    return raw
+
+
+def revoke_all_refresh_tokens(db: Session, user_id: uuid.UUID) -> None:
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None)
+    ).update({RefreshToken.revoked_at: now_utc()}, synchronize_session=False)
+
+
+def course_roles(db: Session, user_id: uuid.UUID, course_id: uuid.UUID) -> set[str]:
+    rows = db.query(Enrollment.role).filter(
+        Enrollment.course_id == course_id, Enrollment.user_id == user_id
+    ).all()
+    return {r[0] for r in rows}
+
+
+def can_view_course_data(db: Session, user: User, course_id: uuid.UUID) -> bool:
+    roles = current_role_set(db, user.id)
+    if "admin" in roles:
+        return True
+    if "teacher" in roles:
+        return True
+    return bool(course_roles(db, user.id, course_id))
+
+
+def require_course_enrollment(db: Session, user: User, course_id: uuid.UUID) -> None:
+    if not can_view_course_data(db, user, course_id):
+        raise HTTPException(status_code=403, detail="course access denied")
+
+
+def assignment_visible_to_student(db: Session, user: User, assignment: Assignment) -> bool:
+    if assignment.status != "published":
+        return False
+    if not course_roles(db, user.id, assignment.course_id):
+        return False
+    now = now_utc()
+    if assignment.opens_at and now < as_utc(assignment.opens_at):
+        return False
+    return True
+
+
+def current_aqv(db: Session, aq: AssignmentQuestion) -> Optional[AssignmentQuestionVersion]:
+    if not aq.current_version_id:
+        return None
+    return db.get(AssignmentQuestionVersion, aq.current_version_id)
+
+
+def issue_terminal_ticket(db: Session, session: LabSession) -> str:
+    token = secrets.token_urlsafe(32)
+    session.terminal_ticket_hash = hash_token(token)
+    session.terminal_ticket_expires_at = now_utc() + timedelta(seconds=60)
+    session.terminal_ticket_consumed_at = None
+    session.updated_at = now_utc()
+    return token
+
+
+def terminal_url(session_id: uuid.UUID, ticket: str) -> str:
+    return f"/api/v1/terminal/enter?sessionId={session_id}&ticket={ticket}"
+
+
+def session_view(session: LabSession, ticket: str | None = None) -> dict:
+    data = {
+        "id": str(session.id),
+        "assignmentQuestionId": str(session.assignment_question_id),
+        "assignmentQuestionVersionId": str(session.assignment_question_version_id),
+        "generation": session.generation,
+        "mode": session.mode,
+        "gdbEnabled": session.gdb_enabled,
+        "status": session.status,
+    }
+    if ticket:
+        data["terminalUrl"] = terminal_url(session.id, ticket)
+    return data
+
+
+def get_latest_run(db: Session, submission: Submission) -> Optional[GradeRun]:
+    if submission.current_grade_run_id:
+        run = db.get(GradeRun, submission.current_grade_run_id)
+        if run:
+            return run
+    return (
+        db.query(GradeRun)
+        .filter(GradeRun.submission_id == submission.id)
+        .order_by(GradeRun.queued_at.desc())
+        .first()
+    )
+
+
+def build_run_view(db: Session, run: GradeRun, teacher_view: bool) -> dict:
+    results = (
+        db.query(TestResult)
+        .filter(TestResult.grade_run_id == run.id, TestResult.kind == "validation")
+        .order_by(TestResult.test_id.asc())
+        .all()
+    )
+    passed = sum(1 for t in results if t.status == "pass")
+    total = len(results)
+    compile_error = ""
+    for t in results:
+        if t.test_id == "build" and t.status != "pass":
+            compile_error = (t.message or "")[:4096]
+            break
+    data = {
+        "runId": str(run.id),
+        "status": run.status,
+        "score": run.score,
+        "maxScore": run.max_score,
+        "validationsPassed": passed,
+        "validationsTotal": total,
+        "compileError": compile_error,
+        "errorKind": run.error_code,
+        "kind": run.kind,
+        "createdAt": iso(run.queued_at),
+        "finishedAt": iso(run.finished_at),
+    }
+    if teacher_view:
+        data["tests"] = [
+            {
+                "testId": t.test_id,
+                "kind": t.kind,
+                "layer": t.layer,
+                "status": t.status,
+                "points": t.points,
+                "maxPoints": t.max_points,
+                "message": t.message,
+                "detail": t.detail,
+            }
+            for t in results
+        ]
+    return data
+
+
+def submission_view(db: Session, submission: Submission, teacher_view: bool) -> dict:
+    run = get_latest_run(db, submission)
+    return {
+        "id": str(submission.id),
+        "attemptNo": submission.attempt_no,
+        "assignmentQuestionId": str(submission.assignment_question_id),
+        "questionVersionId": str(submission.question_version_id),
+        "assignmentQuestionVersionId": str(submission.assignment_question_version_id),
+        "createdAt": iso(submission.created_at),
+        "dueAtSnapshot": iso(submission.due_at_snapshot),
+        "currentGradeRunId": str(submission.current_grade_run_id) if submission.current_grade_run_id else None,
+        "run": build_run_view(db, run, teacher_view) if run else None,
+    }
+
+
+def check_assignment_open(assignment: Assignment) -> None:
+    now = now_utc()
+    if assignment.opens_at and now < as_utc(assignment.opens_at):
+        raise HTTPException(status_code=403, detail="assignment not open")
+    if assignment.due_at and now >= as_utc(assignment.due_at):
+        raise HTTPException(status_code=403, detail="assignment closed")
+
+
+@app.get("/healthz")
+@app.get("/api/v1/healthz")
+def healthz(db: Session = Depends(get_db)) -> dict:
+    db.execute(text("select 1"))
+    return {"status": "ok"}
+
+
+@app.post("/api/v1/auth/login")
+def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)) -> dict:
+    user = db.query(User).filter(User.username == payload.username).first()
+    if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
+    roles = user_roles(db, user.id)
+    refresh = issue_refresh_token(db, user)
+    db.commit()
+    set_refresh_cookie(response, refresh)
+    return {
+        "accessToken": create_access_token(str(user.id), roles),
+        "tokenType": "bearer",
+        "user": user_public(user, roles),
+    }
+
+
+@app.post("/api/v1/auth/refresh")
+def refresh(request: Request, response: Response, db: Session = Depends(get_db)) -> dict:
+    raw = request.cookies.get(settings.refresh_cookie_name)
+    if not raw:
+        raise HTTPException(status_code=401, detail="refresh token missing")
+    token = db.query(RefreshToken).filter(RefreshToken.token_hash == hash_token(raw)).first()
+    if token is None:
+        raise HTTPException(status_code=401, detail="refresh token invalid")
+    if token.revoked_at is not None:
+        revoke_all_refresh_tokens(db, token.user_id)
+        db.commit()
+        raise HTTPException(status_code=401, detail="refresh token reused")
+    if as_utc(token.expires_at) <= now_utc():
+        token.revoked_at = now_utc()
+        db.commit()
+        raise HTTPException(status_code=401, detail="refresh token expired")
+    user = db.get(User, token.user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail="user inactive")
+    token.revoked_at = now_utc()
+    new_raw = issue_refresh_token(db, user)
+    db.commit()
+    set_refresh_cookie(response, new_raw)
+    roles = user_roles(db, user.id)
+    return {
+        "accessToken": create_access_token(str(user.id), roles),
+        "tokenType": "bearer",
+        "user": user_public(user, roles),
+    }
+
+
+@app.post("/api/v1/auth/logout")
+def logout(request: Request, response: Response, db: Session = Depends(get_db)) -> dict:
+    raw = request.cookies.get(settings.refresh_cookie_name)
+    if raw:
+        token = db.query(RefreshToken).filter(RefreshToken.token_hash == hash_token(raw)).first()
+        if token and token.revoked_at is None:
+            token.revoked_at = now_utc()
+            db.commit()
+    response.delete_cookie(settings.refresh_cookie_name, path="/api/v1/auth")
+    return {"ok": True}
+
+
+@app.get("/api/v1/me")
+def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    return {"user": user_public(user, user_roles(db, user.id))}
+
+
+@app.post("/api/v1/auth/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not verify_password(payload.old_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="old password incorrect")
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    user.updated_at = now_utc()
+    revoke_all_refresh_tokens(db, user.id)
+    db.commit()
+    return {"ok": True, "reloginRequired": True}
+
+
+@app.get("/api/v1/courses")
+def list_courses(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
+    roles = current_role_set(db, user.id)
+    if "admin" in roles or "teacher" in roles:
+        courses = db.query(Course).order_by(Course.created_at.asc()).all()
+    else:
+        courses = (
+            db.query(Course)
+            .join(Enrollment, Enrollment.course_id == Course.id)
+            .filter(Enrollment.user_id == user.id)
+            .order_by(Course.created_at.asc())
+            .all()
+        )
+    return [
+        {
+            "id": str(c.id),
+            "code": c.code,
+            "title": c.title,
+            "term": c.term,
+            "status": c.status,
+            "role": next(iter(course_roles(db, user.id, c.id)), None),
+        }
+        for c in courses
+    ]
+
+
+@app.post("/api/v1/courses")
+def create_course(
+    payload: CreateCourseRequest,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    course = Course(code=payload.code, title=payload.title, term=payload.term)
+    db.add(course)
+    db.flush()
+    audit(db, user.id, "course.create", "course", str(course.id), course.id, after={"code": course.code})
+    db.commit()
+    return {"id": str(course.id), "code": course.code, "title": course.title, "term": course.term}
+
+
+@app.get("/api/v1/courses/{course_id}/roster")
+def roster(
+    course_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    rows = (
+        db.query(Enrollment, User)
+        .join(User, User.id == Enrollment.user_id)
+        .filter(Enrollment.course_id == course_id)
+        .order_by(User.username.asc())
+        .all()
+    )
+    return [
+        {
+            "userId": str(u.id),
+            "username": u.username,
+            "displayName": u.display_name,
+            "role": e.role,
+            "mustChangePassword": u.must_change_password,
+        }
+        for e, u in rows
+    ]
+
+
+@app.post("/api/v1/courses/{course_id}/roster/import")
+async def import_roster(
+    course_id: uuid.UUID,
+    file: UploadFile = File(...),
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    course = db.get(Course, course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="course not found")
+    raw = await file.read()
+    if len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="roster too large")
+    text_data = raw.decode("utf-8-sig", errors="replace")
+    reader = csv.DictReader(io.StringIO(text_data))
+    required = {"student_no", "name"}
+    if not reader.fieldnames or not required.issubset({f.strip() for f in reader.fieldnames}):
+        raise HTTPException(status_code=400, detail="CSV must contain student_no and name columns")
+    student_role = db.query(Role).filter(Role.code == "student").first()
+    if not student_role:
+        raise HTTPException(status_code=500, detail="student role missing")
+    created: list[dict] = []
+    existing = 0
+    enrolled = 0
+    for row in reader:
+        student_no = (row.get("student_no") or "").strip()
+        name = (row.get("name") or "").strip()
+        if not student_no or not name:
+            continue
+        account = db.query(User).filter(User.username == student_no).first()
+        if account is None:
+            initial = secrets.token_urlsafe(8)
+            account = User(
+                username=student_no,
+                display_name=name,
+                password_hash=hash_password(initial),
+                must_change_password=True,
+            )
+            db.add(account)
+            db.flush()
+            db.add(UserRole(user_id=account.id, role_id=student_role.id))
+            created.append({"username": student_no, "initialPassword": initial})
+        else:
+            account.display_name = name or account.display_name
+            existing += 1
+            if not db.query(UserRole).filter(
+                UserRole.user_id == account.id, UserRole.role_id == student_role.id
+            ).first():
+                db.add(UserRole(user_id=account.id, role_id=student_role.id))
+        if not db.query(Enrollment).filter(
+            Enrollment.course_id == course_id, Enrollment.user_id == account.id
+        ).first():
+            db.add(Enrollment(course_id=course_id, user_id=account.id, role="student"))
+            enrolled += 1
+    audit(
+        db,
+        user.id,
+        "roster.import",
+        "course",
+        str(course_id),
+        course_id,
+        after={"created": len(created), "existing": existing, "enrolled": enrolled},
+    )
+    db.commit()
+    return {"created": created, "existing": existing, "enrolled": enrolled}
+
+
+@app.get("/api/v1/question-categories")
+def question_categories(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
+    return [{"id": str(c.id), "code": c.code, "name": c.name} for c in db.query(QuestionCategory).order_by(QuestionCategory.code).all()]
+
+
+@app.get("/api/v1/assignments")
+def list_assignments(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
+    now = now_utc()
+    rows = (
+        db.query(Assignment)
+        .filter(Assignment.status == "published")
+        .order_by(Assignment.created_at.desc())
+        .all()
+    )
+    out = []
+    for a in rows:
+        if "student" in current_role_set(db, user.id):
+            if not course_roles(db, user.id, a.course_id):
+                continue
+            if a.opens_at and now < as_utc(a.opens_at):
+                continue
+        elif not (current_role_set(db, user.id) & {"teacher", "admin"}):
+            continue
+        out.append(
+            {
+                "id": str(a.id),
+                "courseId": str(a.course_id),
+                "title": a.title,
+                "status": a.status,
+                "opensAt": iso(a.opens_at),
+                "dueAt": iso(a.due_at),
+                "scheduleVersion": a.schedule_version,
+            }
+        )
+    return out
+
+
+@app.get("/api/v1/assignments/{assignment_id}")
+def assignment_detail(
+    assignment_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    a = db.get(Assignment, assignment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    roles = current_role_set(db, user.id)
+    if "student" in roles:
+        if not assignment_visible_to_student(db, user, a):
+            raise HTTPException(status_code=403, detail="assignment not visible")
+    elif not (roles & {"teacher", "admin"}):
+        raise HTTPException(status_code=403, detail="forbidden")
+    aqs = (
+        db.query(AssignmentQuestion)
+        .filter(AssignmentQuestion.assignment_id == a.id, AssignmentQuestion.status == "active")
+        .order_by(AssignmentQuestion.ordinal.asc())
+        .all()
+    )
+    questions = []
+    for aq in aqs:
+        aqv = current_aqv(db, aq)
+        if not aqv:
+            continue
+        qv = db.get(QuestionVersion, aqv.question_version_id)
+        if not qv:
+            continue
+        q = db.get(Question, qv.question_id)
+        questions.append(
+            {
+                "assignmentQuestionId": str(aq.id),
+                "ordinal": aq.ordinal,
+                "questionVersionId": str(qv.id),
+                "assignmentQuestionVersionId": str(aqv.id),
+                "title": q.title if q else "",
+                "maxScore": aqv.max_score,
+                "gdbRequired": qv.gdb_required,
+                "samples": [
+                    {"testId": c.test_id, "inputKey": c.input_key, "expectedKey": c.expected_key}
+                    for c in db.query(QuestionCase)
+                    .filter(QuestionCase.question_version_id == qv.id, QuestionCase.kind == "sample")
+                    .order_by(QuestionCase.ordinal.asc())
+                    .all()
+                ],
+            }
+        )
+    return {
+        "id": str(a.id),
+        "courseId": str(a.course_id),
+        "title": a.title,
+        "opensAt": iso(a.opens_at),
+        "dueAt": iso(a.due_at),
+        "questions": questions,
+    }
+
+
+def launch_or_resume_session(
+    db: Session,
+    user: User,
+    aq: AssignmentQuestion,
+    aqv: AssignmentQuestionVersion,
+    a: Assignment,
+    mode: str,
+    gdb: bool,
+) -> dict:
+    if mode not in ("terminal", "ide"):
+        raise HTTPException(status_code=400, detail="invalid mode")
+    if mode == "ide":
+        raise HTTPException(status_code=501, detail="IDE mode not available in M1")
+    check_assignment_open(a)
+    workspace = db.query(Workspace).filter(
+        Workspace.user_id == user.id, Workspace.assignment_question_id == aq.id
+    ).first()
+    if workspace is None:
+        workspace = Workspace(
+            user_id=user.id,
+            course_id=a.course_id,
+            assignment_question_id=aq.id,
+            quota_bytes=settings.session_default_quota_bytes,
+        )
+        db.add(workspace)
+        db.flush()
+    session = (
+        db.query(LabSession)
+        .filter(
+            LabSession.user_id == user.id,
+            LabSession.assignment_question_id == aq.id,
+            LabSession.status.in_(ACTIVE_SESSION_STATES),
+        )
+        .order_by(LabSession.created_at.desc())
+        .first()
+    )
+    if session and session.status == "creating":
+        raise HTTPException(status_code=409, detail="session is creating")
+    if session and session.status == "stopped":
+        try:
+            result = resume_sandbox(str(session.id), {})
+        except HTTPException:
+            result = {}
+        session.status = "ready"
+        session.updated_at = now_utc()
+        ticket = issue_terminal_ticket(db, session)
+        audit(db, user.id, "session.resume", "lab_session", str(session.id), a.course_id)
+        db.commit()
+        return session_view(session, ticket)
+    if session and session.status in ("ready", "idle") and session.mode == mode and session.gdb_enabled == gdb:
+        ticket = issue_terminal_ticket(db, session)
+        db.commit()
+        return session_view(session, ticket)
+    if session:
+        delete_sandbox(str(session.id))
+        session.generation += 1
+        session.mode = mode
+        session.gdb_enabled = gdb
+        session.status = "creating"
+        session.updated_at = now_utc()
+        db.flush()
+    else:
+        session = LabSession(
+            user_id=user.id,
+            course_id=a.course_id,
+            assignment_id=a.id,
+            assignment_question_id=aq.id,
+            assignment_question_version_id=aqv.id,
+            question_version_id=aqv.question_version_id,
+            workspace_id=workspace.id,
+            generation=1,
+            params_seed=secrets.token_urlsafe(16),
+            mode=mode,
+            gdb_enabled=gdb,
+            status="creating",
+            node_id="A",
+        )
+        db.add(session)
+        db.flush()
+    try:
+        created = create_sandbox(
+            {
+                "session_id": str(session.id),
+                "user_id": str(user.id),
+                "assignment_question_id": str(aq.id),
+                "question_version_id": str(aqv.question_version_id),
+                "mode": mode,
+                "gdb": gdb,
+            }
+        )
+    except HTTPException:
+        session.status = "failed"
+        db.commit()
+        raise
+    db.add(
+        SandboxInstance(
+            session_id=session.id,
+            generation=session.generation,
+            node_id="A",
+            container_id=str(created.get("container_id", "")),
+            host_port=created.get("host_port"),
+            profile_digest=str(created.get("profile_digest", "")),
+            status=str(created.get("status", "running")),
+            health={"agent": "ok"},
+        )
+    )
+    session.status = "ready"
+    session.updated_at = now_utc()
+    ticket = issue_terminal_ticket(db, session)
+    audit(db, user.id, "session.create", "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb})
+    db.commit()
+    return session_view(session, ticket)
+
+
+@app.post("/api/v1/assignment-questions/{aq_id}/sessions")
+def create_session(
+    aq_id: uuid.UUID,
+    payload: SessionRequest | None = None,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> dict:
+    payload = payload or SessionRequest()
+    aq = db.get(AssignmentQuestion, aq_id)
+    if not aq or aq.status != "active":
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    a = db.get(Assignment, aq.assignment_id)
+    if not a or a.status != "published":
+        raise HTTPException(status_code=404, detail="assignment not found")
+    if not course_roles(db, user.id, a.course_id):
+        raise HTTPException(status_code=403, detail="not enrolled")
+    aqv = current_aqv(db, aq)
+    if not aqv:
+        raise HTTPException(status_code=409, detail="assignment question has no published version")
+    return launch_or_resume_session(db, user, aq, aqv, a, payload.mode, payload.gdb)
+
+
+@app.get("/api/v1/sessions/{session_id}")
+def session_detail(
+    session_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = db.get(LabSession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="session not found")
+    if session.user_id != user.id and not (current_role_set(db, user.id) & {"teacher", "admin"}):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return session_view(session)
+
+
+@app.post("/api/v1/sessions/{session_id}/resume")
+def resume_session(
+    session_id: uuid.UUID,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = db.get(LabSession, session_id)
+    if not session or session.user_id != user.id:
+        raise HTTPException(status_code=404, detail="session not found")
+    if session.status not in ("stopped", "ready", "idle"):
+        raise HTTPException(status_code=409, detail="session cannot be resumed")
+    if session.status == "stopped":
+        resume_sandbox(str(session.id), {})
+        session.status = "ready"
+        session.updated_at = now_utc()
+    ticket = issue_terminal_ticket(db, session)
+    audit(db, user.id, "session.resume", "lab_session", str(session.id), session.course_id)
+    db.commit()
+    return session_view(session, ticket)
+
+
+@app.delete("/api/v1/sessions/{session_id}")
+def end_session(
+    session_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = db.get(LabSession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="session not found")
+    if session.user_id != user.id and not (current_role_set(db, user.id) & {"teacher", "admin"}):
+        raise HTTPException(status_code=403, detail="forbidden")
+    delete_sandbox(str(session.id))
+    session.status = "terminated"
+    session.terminal_ticket_hash = None
+    session.updated_at = now_utc()
+    audit(db, user.id, "session.terminate", "lab_session", str(session.id), session.course_id)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/v1/terminal/enter")
+def enter_terminal(sessionId: uuid.UUID, ticket: str, db: Session = Depends(get_db)):
+    session = db.get(LabSession, sessionId)
+    if not session:
+        raise HTTPException(status_code=404, detail="session not found")
+    now = now_utc()
+    if (
+        not session.terminal_ticket_hash
+        or session.terminal_ticket_hash != hash_token(ticket)
+        or session.terminal_ticket_consumed_at is not None
+        or (session.terminal_ticket_expires_at and as_utc(session.terminal_ticket_expires_at) < now)
+    ):
+        raise HTTPException(status_code=401, detail="invalid or expired ticket")
+    if session.status != "ready":
+        raise HTTPException(status_code=409, detail="session not ready")
+    session.terminal_ticket_consumed_at = now
+    session.updated_at = now
+    db.commit()
+    response = RedirectResponse(url=f"/terminal/{session.id}/", status_code=303)
+    response.set_cookie(
+        key=settings.terminal_cookie_name,
+        value=create_terminal_cookie(str(session.id), str(session.user_id)),
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+        path="/terminal",
+        max_age=8 * 3600,
+    )
+    return response
+
+
+@app.get("/api/v1/internal/terminal-auth")
+def terminal_auth(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    token = request.cookies.get(settings.terminal_cookie_name)
+    if not token:
+        return JSONResponse(status_code=401, content={"detail": "terminal cookie missing"})
+    try:
+        payload = decode_jwt(token)
+    except HTTPException:
+        return JSONResponse(status_code=401, content={"detail": "invalid terminal cookie"})
+    if payload.get("type") != "terminal":
+        return JSONResponse(status_code=401, content={"detail": "invalid terminal token"})
+    original_uri = request.headers.get("x-original-uri", "")
+    marker = "/terminal/"
+    if marker not in original_uri:
+        return JSONResponse(status_code=401, content={"detail": "invalid terminal route"})
+    sid_text = original_uri.split(marker, 1)[1].split("/", 1)[0]
+    if sid_text != payload.get("sid"):
+        return JSONResponse(status_code=401, content={"detail": "session mismatch"})
+    session = db.get(LabSession, payload.get("sid"))
+    if not session or session.status not in TERMINAL_READY_STATES or str(session.user_id) != payload.get("sub"):
+        return JSONResponse(status_code=401, content={"detail": "session unavailable"})
+    return JSONResponse(status_code=204, content=None)
+
+
+@app.get("/api/v1/assignments/{assignment_id}/progress")
+def assignment_progress(
+    assignment_id: uuid.UUID,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> dict:
+    a = db.get(Assignment, assignment_id)
+    if not a or not assignment_visible_to_student(db, user, a):
+        raise HTTPException(status_code=404, detail="assignment not found")
+    aqs = db.query(AssignmentQuestion).filter(
+        AssignmentQuestion.assignment_id == a.id, AssignmentQuestion.status == "active"
+    ).all()
+    out = []
+    for aq in aqs:
+        submissions = db.query(Submission).filter(
+            Submission.user_id == user.id, Submission.assignment_question_id == aq.id
+        ).all()
+        best = None
+        for s in submissions:
+            run = get_latest_run(db, s)
+            if run and run.status == "done" and run.score is not None:
+                if best is None or run.score > best:
+                    best = run.score
+        out.append(
+            {
+                "assignmentQuestionId": str(aq.id),
+                "attempts": len(submissions),
+                "bestScore": best,
+            }
+        )
+    return {"assignmentId": str(a.id), "questions": out}
+
+
+@app.post("/api/v1/submissions", status_code=202)
+def submit(
+    payload: SubmitRequest,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> dict:
+    aq = db.get(AssignmentQuestion, payload.assignment_question_id)
+    if not aq or aq.status != "active":
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    a = db.get(Assignment, aq.assignment_id)
+    if not a or a.status != "published":
+        raise HTTPException(status_code=404, detail="assignment not found")
+    if not course_roles(db, user.id, a.course_id):
+        raise HTTPException(status_code=403, detail="not enrolled")
+    aqv = current_aqv(db, aq)
+    if not aqv:
+        raise HTTPException(status_code=409, detail="question version unavailable")
+    session = db.get(LabSession, payload.lab_session_id)
+    if not session or session.user_id != user.id or session.assignment_question_id != aq.id:
+        raise HTTPException(status_code=404, detail="session not found")
+    fingerprint = request_fingerprint(
+        user.id, aq.id, aqv.id, aqv.question_version_id, session.id, session.generation
+    )
+    existing = db.query(Submission).filter(
+        Submission.user_id == user.id,
+        Submission.assignment_question_id == aq.id,
+        Submission.idempotency_key == payload.idempotency_key,
+    ).first()
+    if existing:
+        if existing.request_fingerprint != fingerprint:
+            raise HTTPException(status_code=409, detail="idempotency key conflict")
+        run = db.query(GradeRun).filter(GradeRun.submission_id == existing.id).order_by(GradeRun.queued_at.asc()).first()
+        return {"submissionId": str(existing.id), "gradeRunId": str(run.id) if run else None, "status": "duplicate"}
+    if session.status != "ready":
+        raise HTTPException(status_code=409, detail="SESSION_NOT_READY")
+    if now_utc() < as_utc(a.opens_at) if a.opens_at else False:
+        raise HTTPException(status_code=403, detail="assignment not open")
+    if a.due_at and now_utc() >= as_utc(a.due_at):
+        raise HTTPException(status_code=403, detail="assignment closed")
+    snapshot_payload = snapshot_sandbox(str(session.id), {})
+    sha = snapshot_payload.get("sha256")
+    if not sha:
+        raise HTTPException(status_code=503, detail="snapshot failed")
+    # Final transaction rechecks deadline.
+    if now_utc() < as_utc(a.opens_at) if a.opens_at else False:
+        raise HTTPException(status_code=403, detail="assignment not open")
+    if a.due_at and now_utc() >= as_utc(a.due_at):
+        raise HTTPException(status_code=403, detail="assignment closed")
+    try:
+        blob = db.query(SnapshotBlob).filter(SnapshotBlob.sha256 == sha).first()
+        if blob is None:
+            blob = SnapshotBlob(
+                sha256=sha,
+                storage_key=snapshot_payload.get("storage_key", ""),
+                reliable_key=snapshot_payload.get("reliable_key"),
+                size=int(snapshot_payload.get("size", 0)),
+                manifest=snapshot_payload.get("manifest", {}),
+                reliable_status=snapshot_payload.get("reliable_status", "ok"),
+            )
+            db.add(blob)
+            db.flush()
+        ws = db.get(Workspace, session.workspace_id)
+        snap = WorkspaceSnapshot(
+            workspace_id=session.workspace_id,
+            user_id=user.id,
+            assignment_question_id=aq.id,
+            blob_id=blob.id,
+            generation=session.generation,
+        )
+        db.add(snap)
+        db.flush()
+        db.query(AssignmentQuestion).filter(AssignmentQuestion.id == aq.id).with_for_update().first()
+        max_attempt = db.query(func.coalesce(func.max(Submission.attempt_no), 0)).filter(
+            Submission.assignment_question_id == aq.id, Submission.user_id == user.id
+        ).scalar()
+        submission = Submission(
+            user_id=user.id,
+            course_id=a.course_id,
+            assignment_id=a.id,
+            assignment_question_id=aq.id,
+            assignment_question_version_id=aqv.id,
+            question_version_id=aqv.question_version_id,
+            snapshot_id=snap.id,
+            attempt_no=int(max_attempt) + 1,
+            idempotency_key=payload.idempotency_key,
+            request_fingerprint=fingerprint,
+            due_at_snapshot=a.due_at,
+        )
+        db.add(submission)
+        db.flush()
+        qv = db.get(QuestionVersion, aqv.question_version_id)
+        run = GradeRun(
+            submission_id=submission.id,
+            kind="initial",
+            status="queued",
+            assignment_question_version_id=aqv.id,
+            question_version_id=aqv.question_version_id,
+            rubric_version=aqv.rubric_version,
+            rubric_snapshot={"questionRubric": qv.rubric if qv else {}, "maxScore": aqv.max_score},
+            params_seed=session.params_seed,
+            max_score=aqv.max_score,
+        )
+        db.add(run)
+        db.flush()
+        db.add(
+            GradeEvent(
+                grade_run_id=run.id,
+                seq=1,
+                type="stage",
+                student_payload={"runId": str(run.id), "stage": "queued", "seq": 1, "ts": iso(now_utc())},
+                teacher_payload={"runId": str(run.id), "stage": "queued", "seq": 1, "ts": iso(now_utc())},
+            )
+        )
+        if ws:
+            ws.used_bytes = max(ws.used_bytes, blob.size)
+        audit(db, user.id, "submission.create", "submission", str(submission.id), a.course_id, after={"attempt": submission.attempt_no})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(Submission).filter(
+            Submission.user_id == user.id,
+            Submission.assignment_question_id == aq.id,
+            Submission.idempotency_key == payload.idempotency_key,
+        ).first()
+        if existing and existing.request_fingerprint == fingerprint:
+            run = db.query(GradeRun).filter(GradeRun.submission_id == existing.id).order_by(GradeRun.queued_at.asc()).first()
+            return {"submissionId": str(existing.id), "gradeRunId": str(run.id) if run else None, "status": "duplicate"}
+        raise HTTPException(status_code=409, detail="idempotency conflict")
+    return {"submissionId": str(submission.id), "gradeRunId": str(run.id), "status": "queued"}
+
+
+@app.get("/api/v1/submissions/{submission_id}")
+def submission_detail(
+    submission_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    submission = db.get(Submission, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404, detail="submission not found")
+    roles = current_role_set(db, user.id)
+    teacher_view = bool(roles & {"teacher", "admin"})
+    if not teacher_view and submission.user_id != user.id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    return submission_view(db, submission, teacher_view)
+
+
+@app.get("/api/v1/grade-runs/{run_id}")
+def grade_run_detail(
+    run_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    run = db.get(GradeRun, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="grade run not found")
+    submission = db.get(Submission, run.submission_id)
+    if not submission:
+        raise HTTPException(status_code=404, detail="submission not found")
+    roles = current_role_set(db, user.id)
+    teacher_view = bool(roles & {"teacher", "admin"})
+    if not teacher_view and submission.user_id != user.id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    return build_run_view(db, run, teacher_view)
+
+
+@app.get("/api/v1/submissions/{submission_id}/events")
+async def submission_events(
+    submission_id: uuid.UUID,
+    request: Request,
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    submission = db.get(Submission, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404, detail="submission not found")
+    roles = current_role_set(db, user.id)
+    teacher_view = bool(roles & {"teacher", "admin"})
+    if not teacher_view and submission.user_id != user.id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    run = get_latest_run(db, submission)
+    if not run:
+        raise HTTPException(status_code=404, detail="no grade run")
+    run_id = str(run.id)
+    last_seq = 0
+    if last_event_id and ":" in last_event_id:
+        rid, seq_text = last_event_id.rsplit(":", 1)
+        if rid == run_id and seq_text.isdigit():
+            last_seq = int(seq_text)
+
+    async def event_stream():
+        nonlocal last_seq
+        last_heartbeat = asyncio.get_event_loop().time()
+        while True:
+            s = SessionLocal()
+            try:
+                events = (
+                    s.query(GradeEvent)
+                    .filter(GradeEvent.grade_run_id == run.id, GradeEvent.seq > last_seq)
+                    .order_by(GradeEvent.seq.asc())
+                    .limit(100)
+                    .all()
+                )
+                current = s.get(GradeRun, run.id)
+                current_status = current.status if current else "error"
+            finally:
+                s.close()
+            for ev in events:
+                payload = ev.teacher_payload if teacher_view and ev.teacher_payload else ev.student_payload
+                data = json.dumps(payload, ensure_ascii=False)
+                yield f"id: {run_id}:{ev.seq}\nevent: {ev.type}\ndata: {data}\n\n"
+                last_seq = ev.seq
+            now_loop = asyncio.get_event_loop().time()
+            if current_status in RUN_TERMINAL_STATES and not events:
+                break
+            if now_loop - last_heartbeat >= 15:
+                yield ": heartbeat\n\n"
+                last_heartbeat = now_loop
+            if request.is_disconnected():
+                break
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
+
+
+@app.get("/api/v1/teacher/submissions")
+def teacher_submissions(
+    assignmentId: uuid.UUID | None = None,
+    assignment_question_id: uuid.UUID | None = None,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    q = db.query(Submission, User).join(User, User.id == Submission.user_id)
+    if assignmentId:
+        q = q.filter(Submission.assignment_id == assignmentId)
+    if assignment_question_id:
+        q = q.filter(Submission.assignment_question_id == assignment_question_id)
+    rows = q.order_by(Submission.created_at.desc()).limit(200).all()
+    out = []
+    for s, u in rows:
+        run = get_latest_run(db, s)
+        out.append(
+            {
+                "submissionId": str(s.id),
+                "studentId": str(u.id),
+                "username": u.username,
+                "displayName": u.display_name,
+                "attemptNo": s.attempt_no,
+                "assignmentId": str(s.assignment_id),
+                "assignmentQuestionId": str(s.assignment_question_id),
+                "createdAt": iso(s.created_at),
+                "currentGradeRunId": str(s.current_grade_run_id) if s.current_grade_run_id else None,
+                "run": build_run_view(db, run, True) if run else None,
+            }
+        )
+    return out
+
+
+@app.get("/api/v1/teacher/assignments")
+def teacher_assignments(
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    rows = db.query(Assignment).order_by(Assignment.created_at.desc()).all()
+    return [
+        {
+            "id": str(a.id),
+            "courseId": str(a.course_id),
+            "title": a.title,
+            "status": a.status,
+            "opensAt": iso(a.opens_at),
+            "dueAt": iso(a.due_at),
+        }
+        for a in rows
+    ]

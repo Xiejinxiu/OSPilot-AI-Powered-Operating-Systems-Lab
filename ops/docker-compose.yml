@@ -1,0 +1,89 @@
+name: ospilot
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ospilot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ospilot}
+      POSTGRES_USER: ${POSTGRES_USER:-ospilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - /data/oslab/pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ospilot} -d ${POSTGRES_DB:-ospilot}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ../services/api
+    image: ospilot-api:dev
+    container_name: ospilot-api
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      QUESTION_ROOT: /questions
+      DATA_ROOT: /data/oslab
+      LABS_ROOT: /data/oslab/labs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - /data/oslab:/data/oslab
+      - ../questions:/questions:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+
+  worker:
+    image: ospilot-api:dev
+    container_name: ospilot-worker
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+    command: ["python", "-m", "app.worker"]
+
+  agent:
+    build:
+      context: ../services/agent
+    image: ospilot-agent:dev
+    container_name: ospilot-agent
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      NODE_ID: A
+      TERMINAL_IMAGE: ospilot-toolchain:dev
+      SANDBOX_NETWORK: ospilot-sandbox
+      SANDBOX_SUBNET: 172.30.0.0/24
+      CONTROL_NETWORK: ospilot_default
+      DATA_ROOT: /data/oslab
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /data/oslab:/data/oslab
+    ports:
+      - "127.0.0.1:8100:8100"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ospilot-nginx
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      api:
+        condition: service_started
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:rw
+      - ../apps/web/dist:/usr/share/nginx/html:ro

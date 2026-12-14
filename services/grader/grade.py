@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Isolated grader entrypoint for the M1 os-sched question.
+
+It runs inside a throw-away, network-less container. The submission snapshot is
+read-only input; all build output goes into /work.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+WORK = Path(os.environ.get("WORK_DIR", "/work"))
+BUILD = WORK / "build"
+SUBMISSION = WORK / "submission"
+LAB = Path(os.environ.get("LAB_PATH", "/lab"))
+PRIVATE = LAB / "private"
+PUBLIC = LAB / "public"
+SNAPSHOT = Path(os.environ.get("SNAPSHOT_PATH", "/input/snapshot.tar.zst"))
+MAX_SCORE = int(os.environ.get("MAX_SCORE", "100"))
+HEADER = "PID ARRIVAL BURST PRIORITY START FINISH WAITING TURNAROUND RESPONSE"
+
+
+def emit(payload: dict) -> None:
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False))
+    sys.stdout.write("\n")
+    sys.stdout.flush()
+
+
+def fail_platform(kind: str) -> None:
+    emit({"schema_version": "2.0", "status": "error", "error_kind": kind, "tests": []})
+    raise SystemExit(0)
+
+
+def safe_path(base: Path, relative: str) -> Path:
+    base_resolved = base.resolve()
+    path = (base_resolved / relative).resolve()
+    if base_resolved != path and base_resolved not in path.parents:
+        fail_platform("invalid_question_path")
+    return path
+
+
+def normalize(text: str) -> str:
+    lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    while lines and lines[-1] == "":
+        lines.pop()
+    while lines and lines[0] == "":
+        lines.pop(0)
+    return "\n".join(lines) + "\n"
+
+
+def parse_segment(token: str) -> tuple[str, int, int]:
+    if ":" not in token:
+        raise ValueError("bad gantt token")
+    label, span = token.split(":", 1)
+    if "-" not in span:
+        raise ValueError("bad gantt span")
+    start_text, end_text = span.split("-", 1)
+    start, end = int(start_text), int(end_text)
+    if not label or start < 0 or end <= start:
+        raise ValueError("invalid gantt segment")
+    return label, start, end
+
+
+def parse_output(text: str) -> dict:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    while lines and lines[-1] == "":
+        lines.pop()
+    if not lines or lines[0].strip() != HEADER:
+        raise ValueError("missing header")
+    rows: list[dict] = []
+    index = 1
+    while index < len(lines) and not lines[index].startswith("AVG_WAITING"):
+        parts = lines[index].split()
+        if len(parts) != 9:
+            raise ValueError("bad process row")
+        pid = parts[0]
+        if pid == "IDLE" or ":" in pid or "-" in pid:
+            raise ValueError("bad pid")
+        rows.append(
+            {
+                "pid": pid,
+                "arrival": int(parts[1]),
+                "burst": int(parts[2]),
+                "priority": int(parts[3]),
+                "start": int(parts[4]),
+                "finish": int(parts[5]),
+                "waiting": int(parts[6]),
+                "turnaround": int(parts[7]),
+                "response": int(parts[8]),
+            }
+        )
+        index += 1
+    if not rows:
+        raise ValueError("no process rows")
+    if len({r["pid"] for r in rows}) != len(rows):
+        raise ValueError("duplicate pids")
+    averages: dict[str, float] = {}
+    for key in ("AVG_WAITING", "AVG_TURNAROUND", "AVG_RESPONSE"):
+        if index >= len(lines) or not lines[index].startswith(key + " "):
+            raise ValueError("missing average")
+        averages[key] = float(lines[index].split()[1])
+        index += 1
+    if index >= len(lines) or not lines[index].startswith("GANTT"):
+        raise ValueError("missing gantt")
+    gantt_text = lines[index][len("GANTT") :].strip()
+    segments = [parse_segment(token) for token in gantt_text.split()] if gantt_text else []
+    if index != len(lines) - 1:
+        raise ValueError("extra output")
+    return {"rows": rows, "averages": averages, "segments": segments}
+
+
+def check_format(parsed: dict) -> bool:
+    return bool(parsed["rows"]) and len(parsed["segments"]) > 0
+
+
+def check_invariants(parsed: dict) -> tuple[bool, str]:
+    rows = parsed["rows"]
+    by_pid = {r["pid"]: r for r in rows}
+    for r in rows:
+        if r["arrival"] < 0 or r["burst"] <= 0:
+            return False, "invalid input row"
+        expected_turn = r["finish"] - r["arrival"]
+        expected_wait = expected_turn - r["burst"]
+        expected_resp = r["start"] - r["arrival"]
+        if r["finish"] <= r["start"]:
+            return False, "finish <= start"
+        if r["turnaround"] != expected_turn:
+            return False, "turnaround mismatch"
+        if r["waiting"] != expected_wait:
+            return False, "waiting mismatch"
+        if r["response"] != expected_resp:
+            return False, "response mismatch"
+        if r["response"] < 0:
+            return False, "negative response"
+    n = len(rows)
+    for key, field in (
+        ("AVG_WAITING", "waiting"),
+        ("AVG_TURNAROUND", "turnaround"),
+        ("AVG_RESPONSE", "response"),
+    ):
+        expected = sum(r[field] for r in rows) / n
+        if abs(parsed["averages"][key] - expected) > 0.011:
+            return False, f"{key} mismatch"
+    segments = sorted(parsed["segments"], key=lambda item: (item[1], item[2]))
+    if not segments or segments[0][1] != 0:
+        return False, "gantt does not start at 0"
+    cursor = 0
+    merged: list[tuple[str, int, int]] = []
+    for label, start, end in segments:
+        if start != cursor:
+            return False, "gantt gap or overlap"
+        if merged and merged[-1][0] == label:
+            merged[-1] = (label, merged[-1][1], end)
+        else:
+            merged.append((label, start, end))
+        cursor = end
+    if cursor != max(r["finish"] for r in rows):
+        return False, "gantt does not end at max finish"
+    durations: dict[str, int] = {}
+    first_start: dict[str, int] = {}
+    last_end: dict[str, int] = {}
+    known = set(by_pid)
+    for label, start, end in merged:
+        if label == "IDLE":
+            continue
+        if label not in known:
+            return False, "gantt unknown pid"
+        durations[label] = durations.get(label, 0) + (end - start)
+        first_start[label] = min(first_start.get(label, start), start)
+        last_end[label] = max(last_end.get(label, end), end)
+    for r in rows:
+        if durations.get(r["pid"]) != r["burst"]:
+            return False, "gantt duration mismatch"
+        if first_start.get(r["pid"]) != r["start"]:
+            return False, "gantt first start mismatch"
+        if last_end.get(r["pid"]) != r["finish"]:
+            return False, "gantt last finish mismatch"
+    return True, ""
+
+
+def scale_points(cases: list[dict], version_max: int, effective_max: int) -> list[int]:
+    points = [int(c.get("points", 0)) for c in cases]
+    if sum(points) != version_max:
+        fail_platform("version_points_mismatch")
+    if effective_max == version_max:
+        return points
+    base = [(p * effective_max) // version_max for p in points]
+    remainders = [(p * effective_max) % version_max for p in points]
+    remaining = effective_max - sum(base)
+    order = sorted(
+        range(len(cases)),
+        key=lambda i: (-remainders[i], int(cases[i].get("ordinal", i)), str(cases[i].get("test_id", ""))),
+    )
+    for i in order[:remaining]:
+        base[i] += 1
+    return base
+
+
+def run_command(argv: list[str], input_text: str, timeout: int, cwd: Path) -> tuple[int, str, str, bool]:
+    try:
+        result = subprocess.run(
+            argv,
+            input=input_text,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+        return result.returncode, result.stdout, result.stderr, False
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout", True
+    except FileNotFoundError:
+        return 127, "", "command not found", False
+
+
+def sanitize_build_output(text: str) -> str:
+    text = text.replace(str(BUILD) + "/", "").replace(str(BUILD) + "\\", "")
+    text = text.replace(str(WORK) + "/", "").replace(str(LAB) + "/", "")
+    return text[:4096]
+
+
+def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
+    if not SNAPSHOT.exists():
+        fail_platform("snapshot_missing")
+    if not LAB.exists():
+        fail_platform("question_package_missing")
+    for required in ("gcc", "make", "tar", "zstd"):
+        if not shutil.which(required):
+            fail_platform("toolchain_missing_" + required)
+    SUBMISSION.mkdir(parents=True, exist_ok=True)
+    BUILD.mkdir(parents=True, exist_ok=True)
+    extract = subprocess.run(
+        ["tar", "--zstd", "-xf", str(SNAPSHOT), "-C", str(SUBMISSION)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    if extract.returncode != 0:
+        fail_platform("snapshot_extract_failed")
+    if PUBLIC.exists():
+        shutil.copytree(PUBLIC, BUILD, dirs_exist_ok=True)
+    student_may_change_makefile = bool(manifest.get("build", {}).get("student_may_change_makefile", False))
+    for root, dirs, files in os.walk(SUBMISSION):
+        dirs[:] = [d for d in dirs if d not in {".git"}]
+        for filename in files:
+            source = Path(root) / filename
+            rel = source.relative_to(SUBMISSION)
+            if rel.as_posix() == "Makefile" and not student_may_change_makefile:
+                continue
+            if rel.as_posix() == "sched":
+                continue
+            destination = BUILD / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+    for stale in (BUILD / "sched",):
+        stale.unlink(missing_ok=True)
+    cmd = manifest.get("build", {}).get("cmd", ["make"])
+    if not isinstance(cmd, list) or not cmd:
+        fail_platform("invalid_build_command")
+    timeout = int(manifest.get("build", {}).get("timeout_s", 120))
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=str(BUILD),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env={**os.environ, "HOME": str(WORK)},
+        )
+    except subprocess.TimeoutExpired:
+        return False, "build timeout", BUILD
+    except FileNotFoundError:
+        fail_platform("toolchain_missing_build_tool")
+    binary_name = str(manifest.get("build", {}).get("binary", "sched"))
+    binary = BUILD / binary_name
+    if not binary.exists() and (BUILD / (binary_name + ".exe")).exists():
+        binary = BUILD / (binary_name + ".exe")
+    if result.returncode != 0:
+        message = sanitize_build_output((result.stdout or "") + "\n" + (result.stderr or ""))
+        return False, message or "build failed", BUILD
+    if not binary.exists() or not os.access(binary, os.X_OK):
+        return False, f"build succeeded but binary '{binary_name}' is missing", BUILD
+    return True, "", BUILD
+
+
+def main() -> None:
+    try:
+        manifest = yaml.safe_load((LAB / "question.yaml").read_text(encoding="utf-8"))
+    except Exception:
+        fail_platform("manifest_invalid")
+    version_max = int(manifest.get("max_score", 0))
+    if version_max <= 0 or MAX_SCORE <= 0:
+        fail_platform("invalid_max_score")
+    validations = manifest.get("validations", [])
+    if not isinstance(validations, list) or not validations:
+        fail_platform("no_validations")
+    for index, case in enumerate(validations):
+        case.setdefault("ordinal", index)
+        case.setdefault("test_id", case.get("id", f"case_{index}"))
+    effective_points = scale_points(validations, version_max, MAX_SCORE)
+    partial_credit = bool(manifest.get("partial_credit", True))
+    build_ok, build_message, build_dir = prepare_build(manifest)
+    binary_name = str(manifest.get("build", {}).get("binary", "sched"))
+    binary = BUILD / binary_name
+    if not binary.exists() and (BUILD / (binary_name + ".exe")).exists():
+        binary = BUILD / (binary_name + ".exe")
+    tests: list[dict] = []
+    for index, case in enumerate(validations):
+        test_id = str(case.get("test_id"))
+        layer = str(case.get("layer", "L0"))
+        max_points = effective_points[index]
+        config = case.get("config") or {}
+        if config.get("check") == "build" or test_id == "build":
+            tests.append(
+                {
+                    "test_id": test_id,
+                    "kind": "validation",
+                    "layer": layer,
+                    "status": "pass" if build_ok else "fail",
+                    "points": max_points if build_ok else 0,
+                    "max_points": max_points,
+                    "message": "" if build_ok else build_message,
+                    "detail": {},
+                }
+            )
+            continue
+        if not build_ok:
+            tests.append(
+                {
+                    "test_id": test_id,
+                    "kind": "validation",
+                    "layer": layer,
+                    "status": "blocked",
+                    "points": 0,
+                    "max_points": max_points,
+                    "message": "dependency failed",
+                    "detail": {},
+                }
+            )
+            continue
+        timeout_ms = int(case.get("timeout_ms", 5000))
+        timeout = max(1, timeout_ms // 1000)
+        try:
+            if config.get("check") == "format":
+                policy = str(config.get("policy", "FCFS"))
+                quantum = config.get("quantum")
+                input_file = case.get("input")
+                if not input_file:
+                    fail_platform("format_input_missing")
+                input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
+                argv = [str(binary), policy] + ([str(quantum)] if quantum is not None else [])
+                rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
+                if timed_out or rc != 0:
+                    raise ValueError("format command failed")
+                parsed = parse_output(stdout)
+                ok = check_format(parsed)
+                message = "" if ok else "format check failed"
+            elif str(case.get("validator", "stdout")) == "invariant" or config.get("suite") == "sched_invariants":
+                ok = True
+                message = ""
+                for probe in config.get("probes", []):
+                    policy = str(probe.get("policy", "FCFS"))
+                    quantum = probe.get("quantum")
+                    input_file = probe.get("input")
+                    if not input_file:
+                        ok = False
+                        message = "invariant input missing"
+                        break
+                    input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
+                    argv = [str(binary), policy] + ([str(quantum)] if quantum is not None else [])
+                    rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
+                    if timed_out or rc != 0:
+                        ok = False
+                        message = f"invariant probe failed ({policy})"
+                        break
+                    parsed = parse_output(stdout)
+                    ok, message = check_invariants(parsed)
+                    if not ok:
+                        message = f"{policy}: {message}"
+                        break
+            else:
+                policy = str(config.get("policy", "FCFS"))
+                quantum = config.get("quantum")
+                input_file = case.get("input")
+                expected_file = case.get("expected")
+                if not input_file or not expected_file:
+                    fail_platform("validation_asset_missing")
+                input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
+                expected = safe_path(PRIVATE, expected_file).read_text(encoding="utf-8")
+                argv = [str(binary), policy] + ([str(quantum)] if quantum is not None else [])
+                rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
+                if timed_out or rc != 0:
+                    ok = False
+                    message = "program timeout" if timed_out else "program exited non-zero"
+                else:
+                    ok = normalize(stdout) == normalize(expected)
+                    message = "" if ok else "output mismatch"
+            tests.append(
+                {
+                    "test_id": test_id,
+                    "kind": "validation",
+                    "layer": layer,
+                    "status": "pass" if ok else "fail",
+                    "points": max_points if ok else 0,
+                    "max_points": max_points,
+                    "message": message,
+                    "detail": {},
+                }
+            )
+        except (ValueError, OSError) as exc:
+            tests.append(
+                {
+                    "test_id": test_id,
+                    "kind": "validation",
+                    "layer": layer,
+                    "status": "fail",
+                    "points": 0,
+                    "max_points": max_points,
+                    "message": str(exc)[:300],
+                    "detail": {},
+                }
+            )
+    if not partial_credit and not all(t["status"] == "pass" for t in tests):
+        for t in tests:
+            t["points"] = 0
+    score = sum(t["points"] for t in tests)
+    by_layer: dict[str, int] = {}
+    for t in tests:
+        by_layer[t["layer"]] = by_layer.get(t["layer"], 0) + t["points"]
+    emit(
+        {
+            "schema_version": "2.0",
+            "status": "done",
+            "error_kind": None,
+            "max_score": MAX_SCORE,
+            "score": score,
+            "by_layer": by_layer,
+            "tests": tests,
+        }
+    )
+
+
+if __name__ == "__main__":
+    main()

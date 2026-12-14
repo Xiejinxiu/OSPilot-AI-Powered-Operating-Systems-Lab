@@ -1,0 +1,146 @@
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+QUESTION = ROOT / "questions" / "os-sched"
+GRADER = ROOT / "services" / "grader" / "grade.py"
+PRIVATE = QUESTION / "private"
+HAS_PRIVATE = PRIVATE.exists()
+
+
+def load_solver():
+    spec = importlib.util.spec_from_file_location("os_sched_solver", QUESTION / "private" / "generator" / "solve.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+@pytest.mark.parametrize(
+    "name,policy,quantum",
+    [("fcfs", "FCFS", None), ("sjf", "SJF", None), ("srtf", "SRTF", None), ("rr", "RR", 2), ("prio", "PRIO", None)],
+)
+def test_python_solver_matches_committed_expected(name, policy, quantum):
+    solver = load_solver()
+    inp = (QUESTION / "private" / "validations" / f"{name}.in").read_text(encoding="utf-8")
+    expected = (QUESTION / "private" / "validations" / f"{name}.out").read_text(encoding="utf-8")
+    assert solver.solve(inp, policy, quantum) == expected
+
+
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+def test_sample_expected_is_reproducible():
+    solver = load_solver()
+    inp = (QUESTION / "public" / "samples" / "fcfs.in").read_text(encoding="utf-8")
+    expected = (QUESTION / "public" / "samples" / "fcfs.out").read_text(encoding="utf-8")
+    assert solver.solve(inp, "FCFS") == expected
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="gcc not installed")
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+@pytest.mark.parametrize(
+    "name,policy,quantum",
+    [("fcfs", "FCFS", None), ("sjf", "SJF", None), ("srtf", "SRTF", None), ("rr", "RR", 2), ("prio", "PRIO", None)],
+)
+def test_c_reference_matches_expected(name, policy, quantum):
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / "sched"
+        result = subprocess.run(
+            ["gcc", "-std=c11", "-O2", str(QUESTION / "private" / "reference" / "sched.c"), "-o", str(exe)],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        inp = (QUESTION / "private" / "validations" / f"{name}.in").read_text(encoding="utf-8")
+        argv = [str(exe), policy]
+        if quantum is not None:
+            argv.append(str(quantum))
+        actual = subprocess.run(argv, input=inp, capture_output=True, text=True, timeout=10)
+        assert actual.returncode == 0, actual.stderr
+        expected = (QUESTION / "private" / "validations" / f"{name}.out").read_text(encoding="utf-8")
+        assert actual.stdout.replace("\r\n", "\n") == expected
+
+
+def make_snapshot(work: Path, source: str) -> Path:
+    ws = work / "ws"
+    shutil.copytree(QUESTION / "public", ws, dirs_exist_ok=True)
+    (ws / "main.c").write_text(source, encoding="utf-8")
+    snap = work / "snapshot.tar.zst"
+    result = subprocess.run(
+        ["tar", "--zstd", "-cf", str(snap), "-C", str(ws), "."],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return snap
+
+
+def run_grader(work: Path, snap: Path, max_score: int = 100) -> dict:
+    env = {
+        **os.environ,
+        "WORK_DIR": str(work / "gradework"),
+        "LAB_PATH": str(QUESTION),
+        "SNAPSHOT_PATH": str(snap),
+        "MAX_SCORE": str(max_score),
+    }
+    result = subprocess.run(
+        [sys.executable, str(GRADER)],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in ("gcc", "make", "tar", "zstd")),
+    reason="toolchain not complete in this environment",
+)
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+def test_grader_reference_full_score_and_scaling():
+    source = (QUESTION / "private" / "reference" / "sched.c").read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snap = make_snapshot(work, source)
+        result = run_grader(work, snap, max_score=100)
+        assert result["status"] == "done"
+        assert result["score"] == 100
+        assert sum(t["points"] for t in result["tests"]) == 100
+        assert sum(t["max_points"] for t in result["tests"]) == 100
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snap = make_snapshot(work, source)
+        result = run_grader(work, snap, max_score=50)
+        assert result["score"] == 50
+        assert sum(t["max_points"] for t in result["tests"]) == 50
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in ("gcc", "make", "tar", "zstd")),
+    reason="toolchain not complete in this environment",
+)
+def test_grader_compile_error_is_student_done_with_visible_message():
+    bad_source = "int main(void) { this is not valid C; }\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snap = make_snapshot(work, bad_source)
+        result = run_grader(work, snap)
+        assert result["status"] == "done"
+        assert result["score"] == 0
+        build = next(t for t in result["tests"] if t["test_id"] == "build")
+        assert build["status"] == "fail"
+        assert build["message"]
+        assert all(t["status"] == "blocked" for t in result["tests"] if t["test_id"] != "build")

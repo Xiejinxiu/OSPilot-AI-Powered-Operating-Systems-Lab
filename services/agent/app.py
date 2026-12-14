@@ -160,6 +160,21 @@ def get_sandbox_container(session_id: str):
         return None
 
 
+_activity: dict[str, float] = {}
+
+
+def mark_activity(session_id: str) -> None:
+    _activity[session_id] = time.time()
+
+
+def last_activity(session_id: str) -> float:
+    value = _activity.get(session_id)
+    if value is None:
+        value = time.time()
+        _activity[session_id] = value
+    return value
+
+
 @app.get("/healthz")
 def healthz() -> dict:
     return {"status": "ok", "node": os.environ.get("NODE_ID", "A")}
@@ -230,6 +245,7 @@ def create_sandbox(payload: SandboxCreate) -> dict:
     except Exception:
         container.remove(force=True)
         raise
+    mark_activity(sid)
     return {
         "container_id": container.id,
         "host_port": port,
@@ -337,7 +353,21 @@ def resume_sandbox(session_id: str, payload: SnapshotRequest | None = None) -> d
     container.reload()
     if container.status != "running":
         container.start()
+    mark_activity(sid)
     return {"status": "running"}
+
+
+@app.post("/v1/sandboxes/{session_id}/stop", dependencies=[Depends(require_token)])
+def stop_sandbox(session_id: str) -> dict:
+    sid = validate_uuid(session_id, "session_id")
+    container = get_sandbox_container(sid)
+    if container is None:
+        raise HTTPException(status_code=404, detail="sandbox not found")
+    container.reload()
+    if container.status == "running":
+        container.stop(timeout=10)
+    _activity.pop(sid, None)
+    return {"status": "stopped"}
 
 
 @app.get("/v1/sandboxes/{session_id}/health", dependencies=[Depends(require_token)])
@@ -347,7 +377,7 @@ def sandbox_health(session_id: str) -> dict:
     if container is None:
         raise HTTPException(status_code=404, detail="sandbox not found")
     container.reload()
-    return {"status": container.status, "id": container.id}
+    return {"status": container.status, "id": container.id, "last_activity_at": last_activity(sid)}
 
 
 @app.delete("/v1/sandboxes/{session_id}", dependencies=[Depends(require_token)])
@@ -356,6 +386,7 @@ def delete_sandbox(session_id: str) -> dict:
     container = get_sandbox_container(sid)
     if container is not None:
         container.remove(force=True)
+    _activity.pop(sid, None)
     return {"ok": True}
 
 
@@ -363,6 +394,7 @@ def delete_sandbox(session_id: str) -> dict:
 @app.api_route("/terminal/{session_id}/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
 async def terminal_http(session_id: str, request: Request, path: str = ""):
     sid = validate_uuid(session_id, "session_id")
+    mark_activity(sid)
     container = get_sandbox_container(sid)
     if container is None:
         raise HTTPException(status_code=503, detail="terminal unavailable")
@@ -422,6 +454,7 @@ async def terminal_ws(websocket: WebSocket, session_id: str):
     except HTTPException:
         await websocket.close(code=1011)
         return
+    mark_activity(sid)
     container = get_sandbox_container(sid)
     if container is None:
         await websocket.close(code=1011)
@@ -444,6 +477,7 @@ async def terminal_ws(websocket: WebSocket, session_id: str):
                     message = await websocket.receive()
                     if message["type"] == "websocket.disconnect":
                         return
+                    mark_activity(sid)
                     if message.get("text") is not None:
                         await upstream.send(message["text"])
                     elif message.get("bytes") is not None:
@@ -451,6 +485,7 @@ async def terminal_ws(websocket: WebSocket, session_id: str):
 
             async def upstream_to_client():
                 async for message in upstream:
+                    mark_activity(sid)
                     if isinstance(message, bytes):
                         await websocket.send_bytes(message)
                     else:

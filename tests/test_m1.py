@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ QUESTION = ROOT / "questions" / "os-sched"
 GRADER = ROOT / "services" / "grader" / "grade.py"
 PRIVATE = QUESTION / "private"
 HAS_PRIVATE = PRIVATE.exists()
+sys.path.insert(0, str(ROOT / "services" / "api"))
 
 
 def load_solver():
@@ -35,6 +37,39 @@ def test_python_solver_matches_committed_expected(name, policy, quantum):
     inp = (QUESTION / "private" / "validations" / f"{name}.in").read_text(encoding="utf-8")
     expected = (QUESTION / "private" / "validations" / f"{name}.out").read_text(encoding="utf-8")
     assert solver.solve(inp, policy, quantum) == expected
+
+
+def test_assignment_window_allows_existing_session_after_due():
+    from fastapi import HTTPException
+
+    from app.main import check_assignment_open
+    from app.models import Assignment
+
+    now = datetime.now(timezone.utc)
+    assignment = Assignment(
+        opens_at=now - timedelta(hours=1),
+        due_at=now - timedelta(seconds=1),
+    )
+    with pytest.raises(HTTPException) as exc:
+        check_assignment_open(assignment)
+    assert exc.value.status_code == 403
+    check_assignment_open(assignment, allow_closed=True)
+
+
+def test_assignment_window_still_blocks_before_open():
+    from fastapi import HTTPException
+
+    from app.main import check_assignment_open
+    from app.models import Assignment
+
+    now = datetime.now(timezone.utc)
+    assignment = Assignment(
+        opens_at=now + timedelta(minutes=5),
+        due_at=now + timedelta(days=1),
+    )
+    with pytest.raises(HTTPException) as exc:
+        check_assignment_open(assignment, allow_closed=True)
+    assert exc.value.status_code == 403
 
 
 @pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")

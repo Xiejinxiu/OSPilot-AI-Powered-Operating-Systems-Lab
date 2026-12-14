@@ -38,6 +38,10 @@ def resume_sandbox(session_id: str, payload: dict | None = None) -> dict:
     return _request("POST", f"/v1/sandboxes/{session_id}/resume", payload or {}, timeout=120.0)
 
 
+def stop_sandbox(session_id: str) -> dict:
+    return _request("POST", f"/v1/sandboxes/{session_id}/stop", timeout=60.0)
+
+
 def health_sandbox(session_id: str) -> dict:
     return _request("GET", f"/v1/sandboxes/{session_id}/health", timeout=15.0)
 

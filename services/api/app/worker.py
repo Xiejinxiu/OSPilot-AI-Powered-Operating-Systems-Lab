@@ -5,14 +5,16 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session
 
-from .agent_client import grade_run
+from .agent_client import delete_sandbox, grade_run, health_sandbox, stop_sandbox
 from .db import SessionLocal
 from .models import (
+    AuditLog,
     GradeEvent,
     GradeRun,
+    LabSession,
     SnapshotBlob,
     Submission,
     TestResult,
@@ -21,10 +23,122 @@ from .models import (
 
 WORKER_ID = os.environ.get("WORKER_ID", "worker-A")
 LEASE_SECONDS = int(os.environ.get("GRADE_LEASE_SECONDS", "600"))
+SESSION_IDLE_SECONDS = int(os.environ.get("SESSION_IDLE_SECONDS", "900"))
+SESSION_DESTROY_SECONDS = int(os.environ.get("SESSION_DESTROY_SECONDS", "7200"))
+REAP_INTERVAL_SECONDS = int(os.environ.get("SESSION_REAP_INTERVAL_SECONDS", "30"))
+REAP_LOCK_KEY = 76190231
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def clear_ticket(session: LabSession) -> None:
+    session.terminal_ticket_hash = None
+    session.terminal_ticket_expires_at = None
+    session.terminal_ticket_consumed_at = None
+
+
+def audit_session(db: Session, session: LabSession, action: str, details: dict) -> None:
+    db.add(
+        AuditLog(
+            actor_id=None,
+            action=action,
+            resource_type="lab_session",
+            resource_id=str(session.id),
+            course_id=session.course_id,
+            request_id=WORKER_ID,
+            after_summary=details,
+            result="ok",
+        )
+    )
+
+
+def reap_sessions() -> None:
+    db = SessionLocal()
+    locked = False
+    try:
+        locked = bool(db.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": REAP_LOCK_KEY}).scalar())
+        if not locked:
+            return
+        now = utcnow()
+        idle_cutoff = now - timedelta(seconds=SESSION_IDLE_SECONDS)
+        active = (
+            db.query(LabSession)
+            .filter(LabSession.status.in_(["ready", "idle"]), LabSession.updated_at < idle_cutoff)
+            .all()
+        )
+        for session in active:
+            try:
+                health = health_sandbox(str(session.id))
+            except Exception as exc:
+                print(f"reaper: health failed {session.id}: {exc}", flush=True)
+                continue
+            last_raw = health.get("last_activity_at")
+            last_activity = None
+            if last_raw is not None:
+                try:
+                    last_activity = datetime.fromtimestamp(float(last_raw), tz=timezone.utc)
+                except (TypeError, ValueError, OSError):
+                    last_activity = None
+            db_activity = as_utc(session.updated_at)
+            if last_activity is None:
+                last_activity = db_activity
+            if last_activity > db_activity:
+                session.updated_at = last_activity
+                db.commit()
+            latest_activity = max(db_activity, last_activity)
+            if now - latest_activity < timedelta(seconds=SESSION_IDLE_SECONDS):
+                continue
+            try:
+                stop_sandbox(str(session.id))
+            except Exception as exc:
+                print(f"reaper: stop failed {session.id}: {exc}", flush=True)
+                db.rollback()
+                continue
+            session.status = "stopped"
+            session.updated_at = now
+            clear_ticket(session)
+            audit_session(db, session, "session.idle_stop", {"idleSeconds": SESSION_IDLE_SECONDS})
+            db.commit()
+            print(f"reaper: stopped idle session {session.id}", flush=True)
+
+        destroy_cutoff = now - timedelta(seconds=SESSION_DESTROY_SECONDS)
+        stopped = (
+            db.query(LabSession)
+            .filter(LabSession.status == "stopped", LabSession.updated_at < destroy_cutoff)
+            .all()
+        )
+        for session in stopped:
+            try:
+                delete_sandbox(str(session.id))
+            except Exception as exc:
+                print(f"reaper: destroy failed {session.id}: {exc}", flush=True)
+                db.rollback()
+                continue
+            session.status = "terminated"
+            session.updated_at = now
+            clear_ticket(session)
+            audit_session(db, session, "session.destroy", {"stoppedForSeconds": SESSION_DESTROY_SECONDS})
+            db.commit()
+            print(f"reaper: destroyed stopped session {session.id}", flush=True)
+    except Exception as exc:
+        db.rollback()
+        print(f"reaper error: {exc}", flush=True)
+    finally:
+        if locked:
+            try:
+                db.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": REAP_LOCK_KEY})
+                db.commit()
+            except Exception:
+                db.rollback()
+        db.close()
 
 
 def add_event(db: Session, run_id, event_type: str, student: dict, teacher: dict | None = None) -> int:
@@ -253,7 +367,15 @@ def process_run(run_id: str, lease_token: str) -> None:
 
 
 def main() -> None:
+    last_reap = 0.0
     while True:
+        now = time.monotonic()
+        if REAP_INTERVAL_SECONDS > 0 and now - last_reap >= REAP_INTERVAL_SECONDS:
+            try:
+                reap_sessions()
+            except Exception as exc:
+                print(f"reaper loop error: {exc}", flush=True)
+            last_reap = now
         claimed = claim_run()
         if claimed is None:
             time.sleep(1.0)

@@ -37,6 +37,7 @@ type Session = {
   assignmentQuestionId: string;
   generation: number;
   mode: string;
+  gdbEnabled: boolean;
   status: string;
   terminalUrl?: string;
 };
@@ -288,6 +289,7 @@ function App() {
   const [error, setError] = useState("");
   const [assignments, setAssignments] = useState<AssignmentDetail[]>([]);
   const [sessions, setSessions] = useState<Record<string, Session>>({});
+  const [gdbFlags, setGdbFlags] = useState<Record<string, boolean>>({});
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [eventStatus, setEventStatus] = useState("");
   const [teacherSubs, setTeacherSubs] = useState<TeacherSubmission[]>([]);
@@ -344,15 +346,16 @@ function App() {
     }
   };
 
-  const startSession = async (aqid: string) => {
+  const startSession = async (aqid: string, gdb: boolean) => {
     setError("");
     try {
       const data = await apiJson<Session>(`/assignment-questions/${aqid}/sessions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "terminal", gdb: false }),
+        body: JSON.stringify({ mode: "terminal", gdb }),
       });
       setSessions((prev) => ({ ...prev, [aqid]: data }));
+      setGdbFlags((prev) => ({ ...prev, [aqid]: data.gdbEnabled }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -462,7 +465,18 @@ function App() {
                   </div>
                   {isStudent && (
                     <div className="row">
-                      <button onClick={() => startSession(question.assignmentQuestionId)}>
+                      <label className="row" title="开启 SYS_PTRACE 并重建终端代次">
+                        <input
+                          type="checkbox"
+                          checked={gdbFlags[question.assignmentQuestionId] ?? false}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setGdbFlags((prev) => ({ ...prev, [question.assignmentQuestionId]: checked }));
+                          }}
+                        />
+                        gdb
+                      </label>
+                      <button onClick={() => startSession(question.assignmentQuestionId, gdbFlags[question.assignmentQuestionId] ?? false)}>
                         {session ? "刷新终端入口" : "开始终端"}
                       </button>
                       <button
@@ -474,7 +488,10 @@ function App() {
                       >
                         打开终端
                       </button>
-                      <button disabled={!session || eventStatus === "done"} onClick={() => submit(question.assignmentQuestionId)}>
+                      <button
+                        disabled={!session || ["queued", "preparing", "running"].includes(eventStatus)}
+                        onClick={() => submit(question.assignmentQuestionId)}
+                      >
                         提交
                       </button>
                     </div>

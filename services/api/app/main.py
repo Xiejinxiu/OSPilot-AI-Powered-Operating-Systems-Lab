@@ -16,7 +16,7 @@ from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .agent_client import create_sandbox, delete_sandbox, health_sandbox, resume_sandbox, snapshot_sandbox
+from .agent_client import create_sandbox, delete_sandbox, health_sandbox, snapshot_sandbox
 from .config import get_settings
 from .db import SessionLocal
 from .models import (
@@ -343,11 +343,11 @@ def submission_view(db: Session, submission: Submission, teacher_view: bool) -> 
     }
 
 
-def check_assignment_open(assignment: Assignment) -> None:
+def check_assignment_open(assignment: Assignment, allow_closed: bool = False) -> None:
     now = now_utc()
     if assignment.opens_at and now < as_utc(assignment.opens_at):
         raise HTTPException(status_code=403, detail="assignment not open")
-    if assignment.due_at and now >= as_utc(assignment.due_at):
+    if not allow_closed and assignment.due_at and now >= as_utc(assignment.due_at):
         raise HTTPException(status_code=403, detail="assignment closed")
 
 
@@ -678,19 +678,6 @@ def launch_or_resume_session(
         raise HTTPException(status_code=400, detail="invalid mode")
     if mode == "ide":
         raise HTTPException(status_code=501, detail="IDE mode not available in M1")
-    check_assignment_open(a)
-    workspace = db.query(Workspace).filter(
-        Workspace.user_id == user.id, Workspace.assignment_question_id == aq.id
-    ).first()
-    if workspace is None:
-        workspace = Workspace(
-            user_id=user.id,
-            course_id=a.course_id,
-            assignment_question_id=aq.id,
-            quota_bytes=settings.session_default_quota_bytes,
-        )
-        db.add(workspace)
-        db.flush()
     session = (
         db.query(LabSession)
         .filter(
@@ -703,17 +690,20 @@ def launch_or_resume_session(
     )
     if session and session.status == "creating":
         raise HTTPException(status_code=409, detail="session is creating")
-    if session and session.status == "stopped":
-        try:
-            result = resume_sandbox(str(session.id), {})
-        except HTTPException:
-            result = {}
-        session.status = "ready"
-        session.updated_at = now_utc()
-        ticket = issue_terminal_ticket(db, session)
-        audit(db, user.id, "session.resume", "lab_session", str(session.id), a.course_id)
-        db.commit()
-        return session_view(session, ticket)
+    check_assignment_open(a, allow_closed=bool(session))
+    was_stopped = bool(session and session.status == "stopped")
+    workspace = db.query(Workspace).filter(
+        Workspace.user_id == user.id, Workspace.assignment_question_id == aq.id
+    ).first()
+    if workspace is None:
+        workspace = Workspace(
+            user_id=user.id,
+            course_id=a.course_id,
+            assignment_question_id=aq.id,
+            quota_bytes=settings.session_default_quota_bytes,
+        )
+        db.add(workspace)
+        db.flush()
     if session and session.status in ("ready", "idle") and session.mode == mode and session.gdb_enabled == gdb:
         ticket = issue_terminal_ticket(db, session)
         db.commit()
@@ -774,7 +764,8 @@ def launch_or_resume_session(
     session.status = "ready"
     session.updated_at = now_utc()
     ticket = issue_terminal_ticket(db, session)
-    audit(db, user.id, "session.create", "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb})
+    action = "session.resume" if was_stopped else "session.create"
+    audit(db, user.id, action, "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb, "generation": session.generation})
     db.commit()
     return session_view(session, ticket)
 
@@ -826,14 +817,14 @@ def resume_session(
         raise HTTPException(status_code=404, detail="session not found")
     if session.status not in ("stopped", "ready", "idle"):
         raise HTTPException(status_code=409, detail="session cannot be resumed")
-    if session.status == "stopped":
-        resume_sandbox(str(session.id), {})
-        session.status = "ready"
-        session.updated_at = now_utc()
-    ticket = issue_terminal_ticket(db, session)
-    audit(db, user.id, "session.resume", "lab_session", str(session.id), session.course_id)
-    db.commit()
-    return session_view(session, ticket)
+    aq = db.get(AssignmentQuestion, session.assignment_question_id)
+    a = db.get(Assignment, session.assignment_id)
+    if not aq or not a or a.status != "published":
+        raise HTTPException(status_code=404, detail="assignment not found")
+    aqv = current_aqv(db, aq)
+    if not aqv:
+        raise HTTPException(status_code=409, detail="assignment question has no published version")
+    return launch_or_resume_session(db, user, aq, aqv, a, session.mode, session.gdb_enabled)
 
 
 @app.delete("/api/v1/sessions/{session_id}")
@@ -911,6 +902,10 @@ def terminal_auth(
     session = db.get(LabSession, payload.get("sid"))
     if not session or session.status not in TERMINAL_READY_STATES or str(session.user_id) != payload.get("sub"):
         return JSONResponse(status_code=401, content={"detail": "session unavailable"})
+    now = now_utc()
+    if not session.updated_at or now - as_utc(session.updated_at) >= timedelta(seconds=60):
+        session.updated_at = now
+        db.commit()
     return JSONResponse(status_code=204, content=None)
 
 

@@ -1,0 +1,155 @@
+{
+  "reports": [
+    {
+      "name": "01_项目全景与技术栈.md",
+      "title": "# 01 项目全景与技术栈",
+      "lines": 151,
+      "chars": 7831,
+      "links": 12
+    },
+    {
+      "name": "02_项目目录与模块职责.md",
+      "title": "# 02 项目目录与模块职责",
+      "lines": 229,
+      "chars": 10804,
+      "links": 6
+    },
+    {
+      "name": "03_功能实现状态清单.md",
+      "title": "# 03 功能实现状态清单",
+      "lines": 225,
+      "chars": 10999,
+      "links": 13
+    },
+    {
+      "name": "04_系统总体架构审查.md",
+      "title": "# 04 系统总体架构审查",
+      "lines": 166,
+      "chars": 6050,
+      "links": 0
+    },
+    {
+      "name": "05_核心业务数据流分析.md",
+      "title": "# 05 核心业务数据流分析",
+      "lines": 233,
+      "chars": 9544,
+      "links": 2
+    },
+    {
+      "name": "06_数据库设计审查.md",
+      "title": "# 06 数据库设计审查",
+      "lines": 287,
+      "chars": 11081,
+      "links": 0
+    },
+    {
+      "name": "07_OS实验环境审查.md",
+      "title": "# 07 OS 实验环境审查",
+      "lines": 199,
+      "chars": 7998,
+      "links": 0
+    },
+    {
+      "name": "08_Sandbox架构与安全审查.md",
+      "title": "# 08 Sandbox 架构与安全审查",
+      "lines": 269,
+      "chars": 10036,
+      "links": 0
+    },
+    {
+      "name": "09_自动评测系统架构审查.md",
+      "title": "# 09 自动评测系统架构审查",
+      "lines": 215,
+      "chars": 7114,
+      "links": 0
+    },
+    {
+      "name": "10_评测正确性与可信度审查.md",
+      "title": "# 10 评测正确性与可信度审查",
+      "lines": 159,
+      "chars": 6104,
+      "links": 4
+    },
+    {
+      "name": "11_AI_Agent总体架构审查.md",
+      "title": "# 11 AI Agent 总体架构审查",
+      "lines": 114,
+      "chars": 3381,
+      "links": 0
+    },
+    {
+      "name": "12_RAG知识库审查.md",
+      "title": "# 12 RAG 知识库审查",
+      "lines": 186,
+      "chars": 5073,
+      "links": 0
+    },
+    {
+      "name": "13_Agent工具调用与权限审查.md",
+      "title": "# 13 Agent 工具调用与权限审查",
+      "lines": 171,
+      "chars": 8504,
+      "links": 0
+    },
+    {
+      "name": "14_Agent实际能力测试报告.md",
+      "title": "# 14 Agent 实际能力测试报告",
+      "lines": 163,
+      "chars": 4633,
+      "links": 0
+    },
+    {
+      "name": "15_安全审计报告.md",
+      "title": "# 15 安全审计报告",
+      "lines": 188,
+      "chars": 6088,
+      "links": 0
+    },
+    {
+      "name": "16_性能与稳定性审查.md",
+      "title": "# 16 性能与稳定性审查",
+      "lines": 244,
+      "chars": 6008,
+      "links": 0
+    },
+    {
+      "name": "17_工程质量审查.md",
+      "title": "# 17 工程质量审查",
+      "lines": 292,
+      "chars": 7230,
+      "links": 0
+    },
+    {
+      "name": "18_问题清单与优先级.md",
+      "title": "# 18 问题清单与优先级",
+      "lines": 148,
+      "chars": 9798,
+      "links": 0
+    },
+    {
+      "name": "19_项目整改路线图.md",
+      "title": "# 19 项目整改路线图",
+      "lines": 180,
+      "chars": 6523,
+      "links": 1
+    },
+    {
+      "name": "20_项目最终审查报告.md",
+      "title": "# 20 项目最终审查报告",
+      "lines": 276,
+      "chars": 8500,
+      "links": 25
+    }
+  ],
+  "missing_files": [],
+  "broken_links": [],
+  "todos": [
+    {
+      "report": "03_功能实现状态清单.md",
+      "token": "占位"
+    }
+  ],
+  "count": 20,
+  "all_present": true,
+  "broken_count": 0
+}

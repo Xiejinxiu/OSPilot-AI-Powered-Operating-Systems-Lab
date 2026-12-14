@@ -1,0 +1,64 @@
+# ---------------------------------------------------------------------------
+# OSPilot — 仓库忽略规则
+# 原则：密钥/运行期数据/构建产物/题包答案，一律不入库
+# ---------------------------------------------------------------------------
+
+# --- 本地环境与密钥（绝不入库）---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# --- Node / 前端 ---
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+playwright-report/
+test-results/
+.blob-reports/
+
+# --- 运行期数据（卷/快照/备份）---
+/data/
+snapshots/
+backups/
+*.tar.zst
+*.dump
+*.sql.gz
+*.log
+logs/
+
+# --- 题包中的答案与隐藏用例（参见 docs/project-plan/10 的 R8 / CR-17）---
+# 官方 CS:APP 题包与自研题包的 private/ 只允许留在教学服务器，不得进公开仓库
+labs/**/private/
+labs/**/answers*.txt
+
+# --- 编辑器 / 操作系统 ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+!.vscode/extensions.json
+
+# --- 临时文件 ---
+tmp/
+*.tmp
+*.bak

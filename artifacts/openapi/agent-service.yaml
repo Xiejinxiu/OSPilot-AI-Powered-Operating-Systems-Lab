@@ -1,0 +1,383 @@
+openapi: 3.0.3
+info:
+  title: OSLab Platform API (subset)
+  version: "1.0.0"
+  description: |
+    OS 实验平台对外 API 的子集：会话、提交、评测结果、AI 对话。
+
+    约定：
+      - 写操作异步化：返回 202 + 任务 id，进度通过 SSE 推送。
+      - 错误统一 `application/problem+json`（RFC 7807）。
+      - 提交幂等：`Idempotency-Key` 头，重复提交返回同一 submission。
+servers:
+  - url: https://lab.example.edu
+    description: 生产
+  - url: http://127.0.0.1:8000
+    description: 本地开发
+
+tags:
+  - name: me
+  - name: labs
+  - name: sessions
+  - name: submissions
+  - name: agent
+
+security:
+  - bearerAuth: []
+
+paths:
+  /api/v1/me:
+    get:
+      tags: [me]
+      summary: 当前用户与权限
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+                  roles:
+                    type: array
+                    items: { type: string }
+                  permissions:
+                    type: array
+                    items: { type: string }
+
+  /api/v1/labs/{labVersionId}:
+    get:
+      tags: [labs]
+      summary: 实验详情（任务书 + 步骤 + 学生可见的评分维度）
+      parameters:
+        - name: labVersionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabDetail" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/lab-sessions:
+    post:
+      tags: [sessions]
+      summary: 创建或复用实验会话
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [labVersionId]
+              properties:
+                labVersionId: { type: string, format: uuid }
+                reuse: { type: boolean, default: true }
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabSession" }
+        "200":
+          description: 复用已有会话
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabSession" }
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/lab-sessions/{sessionId}:
+    get:
+      tags: [sessions]
+      summary: 会话状态与资源用量
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabSession" }
+    delete:
+      tags: [sessions]
+      summary: 结束实验（保存快照后销毁）
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "204": { description: 已终止 }
+
+  /api/v1/lab-sessions/{sessionId}/heartbeat:
+    post:
+      tags: [sessions]
+      summary: 保活（前端 60s 一次）
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "204": { description: OK }
+
+  /api/v1/submissions:
+    post:
+      tags: [submissions]
+      summary: 提交评测（快照 + 异步评测）
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [labSessionId]
+              properties:
+                labSessionId: { type: string, format: uuid }
+                layers:
+                  type: array
+                  items: { type: string, enum: [L0, L1, L2, L3, L4] }
+      responses:
+        "202":
+          description: 已入队
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  submissionId: { type: string, format: uuid }
+                  gradeRunId: { type: string, format: uuid }
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/submissions/{submissionId}/events:
+    get:
+      tags: [submissions]
+      summary: 评测进度（SSE）
+      description: |
+        事件类型：
+          - `stage`：queued / preparing / running / done
+          - `test` ：单个用例结果
+          - `done` ：最终分数
+          - `error`：失败原因（problem+json 结构）
+      parameters:
+        - name: submissionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 事件流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  ```
+                  event: stage
+                  data: {"stage":"preparing"}
+
+                  event: test
+                  data: {"test_id":"sleep_enters_kernel","layer":"L3","status":"fail","points":0}
+                  ```
+
+  /api/v1/grade-runs/{gradeRunId}:
+    get:
+      tags: [submissions]
+      summary: 完整分层评测结果
+      parameters:
+        - name: gradeRunId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GradeRun" }
+
+  /api/v1/agent/chat:
+    post:
+      tags: [agent]
+      summary: AI 对话（SSE 流式）
+      description: |
+        事件类型：`context` / `thinking` / `tool` / `token` / `citation` / `hint` / `done` / `error`。
+        工具调用由服务端完成，前端只消费事件流。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatRequest" }
+      responses:
+        "200":
+          description: 事件流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Forbidden:
+      description: 无权限
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: 不存在
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    TooManyRequests:
+      description: 触发配额/限流
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, example: "https://oslab/errors/quota-exceeded" }
+        title: { type: string, example: "并发实验数超限" }
+        status: { type: integer, example: 429 }
+        detail: { type: string }
+        instance: { type: string }
+
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        displayName: { type: string }
+        email: { type: string }
+
+    LabDetail:
+      type: object
+      properties:
+        labVersionId: { type: string, format: uuid }
+        labId: { type: string, format: uuid }
+        title: { type: string }
+        kind:
+          type: string
+          enum: [linux_sysprog, kernel_xv6, kernel_ucore, kernel_linux, driver]
+        envProfile: { type: string, example: xv6-riscv-2024 }
+        contentMd: { type: string, description: 任务书（服务端已 sanitize） }
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              ordinal: { type: integer }
+              title: { type: string }
+              contentMd: { type: string }
+        rubricVisible:
+          type: object
+          description: 学生可见的评分维度（不含隐藏用例）
+          additionalProperties: true
+        hintPolicy:
+          type: object
+          properties:
+            maxLevel: { type: integer, minimum: 1, maximum: 5 }
+            unlockL4AfterMinutes: { type: integer }
+
+    LabSession:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        labVersionId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [creating, starting, ready, idle, suspended, terminated, failed]
+        ideUrl: { type: string, description: 带一次性 token 的 IDE 地址 }
+        nodeId: { type: string }
+        startedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        resources:
+          type: object
+          properties:
+            cpuMillis: { type: integer }
+            memMb: { type: integer }
+            pidsLimit: { type: integer }
+            diskMb: { type: integer }
+        metrics:
+          type: object
+          properties:
+            cpuPct: { type: number }
+            memMb: { type: number }
+
+    GradeRun:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        submissionId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [queued, preparing, running, done, timeout, error, cancelled]
+        score: { type: number }
+        maxScore: { type: number }
+        byLayer:
+          type: object
+          additionalProperties: { type: number }
+        gateFailed: { type: boolean }
+        durationMs: { type: integer }
+        tests:
+          type: array
+          items: { $ref: "#/components/schemas/TestResult" }
+
+    TestResult:
+      type: object
+      properties:
+        testId: { type: string }
+        layer: { type: string, enum: [L0, L1, L2, L3, L4] }
+        status: { type: string, enum: [pass, fail, skip, blocked, flaky] }
+        points: { type: number }
+        maxPoints: { type: number }
+        message: { type: string, description: 学生可读的一句话 }
+        detail:
+          type: object
+          additionalProperties: true
+          description: 期望/实际/日志片段/断点信息（不泄露隐藏用例）
+
+    ChatRequest:
+      type: object
+      required: [sessionId, message]
+      properties:
+        sessionId: { type: string, description: 前端会话 id }
+        labSessionId: { type: string, format: uuid }
+        mode:
+          type: string
+          enum: [explain, diagnose, debug, review, pair]
+          default: diagnose
+        message: { type: string }
+        contextLevel:
+          type: string
+          enum: [auto, L0, L1, L2]
+          default: auto

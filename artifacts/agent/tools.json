@@ -1,0 +1,366 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "ctx_get",
+      "description": "读取当前实验上下文 LabContext 的某个片段（lab/workspace/build/runtime/grading/history）。默认返回 L1 级别的精简视图；需要更多细节时用 ctx_expand。不要用文件工具重新读取已经在本上下文中的内容。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": ["lab", "workspace", "build", "runtime", "grading", "history", "all"],
+            "description": "要读取的片段"
+          },
+          "level": {
+            "type": "string",
+            "enum": ["L0", "L1", "L2"],
+            "default": "L1",
+            "description": "L0 摘要 / L1 关键信息 / L2 全量（含 diff 与串口）"
+          }
+        },
+        "required": ["section"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "ctx_expand",
+      "description": "展开 LabContext 中被截断的字段。仅在确认该字段相关时使用，避免无谓的上下文膨胀。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": ["workspace.diff", "build.log_tail", "runtime.serial_tail", "grading.failed_tests"]
+          },
+          "offset": { "type": "integer", "minimum": 0, "default": 0 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 400, "default": 120 }
+        },
+        "required": ["section"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "fs_list",
+      "description": "列出学生工作区中的目录内容。路径必须是工作区内的相对路径，禁止 .. 与绝对路径。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string", "default": "." },
+          "depth": { "type": "integer", "minimum": 1, "maximum": 2, "default": 1 }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "fs_read",
+      "description": "读取文件的一段（每次最多 120 行，硬上限 500）。返回内容带行号；被截断时 truncated=true。优先读 diff 涉及的区间，不要整文件灌入。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "start": { "type": "integer", "minimum": 1, "default": 1 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 120 }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "fs_grep",
+      "description": "在工作区内做正则搜索。默认只返回命中的文件名与次数（不返回上下文），避免上下文爆炸；需要内容再用 fs_read。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "pattern": { "type": "string", "description": "RE2 兼容正则" },
+          "glob": { "type": "string", "default": "**/*", "description": "如 kernel/*.c" },
+          "max_files": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 }
+        },
+        "required": ["pattern"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "code_symbols",
+      "description": "查询内核/工程中的符号定义（函数、全局变量、系统调用入口）。用于回答『某个函数在哪定义、被谁调用』。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["function", "variable", "any"], "default": "any" }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "build_make",
+      "description": "在沙箱内执行预定义的构建目标（make / make qemu / make grade 等）。返回结构化结果：状态、编译错误列表（文件/行/列/错误码/分类）、日志尾部。不要用它执行任意命令。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "string", "default": "make", "description": "如 make、make qemu、make clean" },
+          "timeout_s": { "type": "integer", "minimum": 5, "maximum": 300, "default": 120 },
+          "clean_first": { "type": "boolean", "default": false }
+        },
+        "required": ["target"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "build_errors",
+      "description": "解析最近一次构建的结构化错误（已按 missing_declaration / missing_symbol_or_link / syntax_error 等分类）。若最近没有构建，返回 NO_RECENT_BUILD。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "format": { "type": "string", "enum": ["gcc", "clang"], "default": "gcc" }
+        },
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "run_exec",
+      "description": "执行白名单内的只读诊断命令（argv 形式，禁止 shell 元字符）。例如 objdump、nm、file、wc、readelf。不可用于修改文件。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "argv": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": { "type": "string" }
+          },
+          "cwd": { "type": "string", "default": "." },
+          "timeout_s": { "type": "integer", "minimum": 1, "maximum": 60, "default": 15 }
+        },
+        "required": ["argv"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qemu_start",
+      "description": "启动（或复用）学生内核的 QEMU 实例。参数由实验配置固定，调用方只能选择 profile 与是否开启 gdb；不能自定义内存/CPU/设备。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "profile": { "type": "string", "description": "如 xv6-riscv-2024" },
+          "gdb": { "type": "boolean", "default": false }
+        },
+        "required": ["profile"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qemu_status",
+      "description": "查询当前 QEMU 实例状态：running/paused/stopped、加速器（kvm/tcg）、运行时长、是否检测到 panic 或 shell 提示符。",
+      "parameters": { "type": "object", "properties": {}, "additionalProperties": false },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "qemu_serial",
+      "description": "读取串口日志（ring buffer）的最后 N 行，可按正则过滤。返回结果附带自动检测结果：boot_ok / panic / panic_site / shell_prompt_seen。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "tail": { "type": "integer", "minimum": 1, "maximum": 500, "default": 120 },
+          "grep": { "type": "string", "description": "可选正则过滤" }
+        },
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "gdb_control",
+      "description": "调试控制。action=attach 附加到 gdbstub；break 下断点（符号或地址）；cont 继续；stepi 单步；bt 栈回溯；regs 读寄存器；mem 读内存。仅在 debug 模式启用，命令受白名单限制（不支持 call/shell）。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["attach", "break", "cont", "stepi", "bt", "regs", "mem"]
+          },
+          "symbol": { "type": "string" },
+          "addr": { "type": "string" },
+          "count": { "type": "integer", "minimum": 1, "maximum": 64, "default": 16 }
+        },
+        "required": ["action"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "trace_syscalls",
+      "description": "获取系统调用轨迹（调用号、名称、参数、返回值）。用于验证『是否真的进入内核并正确返回』。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "pid": { "type": "integer", "description": "缺省为全部进程" },
+          "window": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 }
+        },
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "grade_run",
+      "description": "触发一次评测（在一次性沙箱中执行 grader）。有限流（默认每小时 5 次）；重复调用会被拒绝。返回 grade_run_id，结果用 grade_result 查询。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "layers": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["L0", "L1", "L2", "L3", "L4"] }
+          }
+        },
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "grade_result",
+      "description": "读取评测结果（分层分数 + 逐用例状态 + 证据）。只读，不可修改分数。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "grade_run_id": { "type": "string" }
+        },
+        "required": ["grade_run_id"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "kb_search",
+      "description": "检索实验指导书、教材、内核源码索引、历史错误案例。返回带 doc_id 与 anchor 的片段；引用时必须使用返回的 doc_id/anchor。结果已按当前实验强制过滤，不会返回其他实验内容。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string" },
+          "collections": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["lab_guide", "textbook", "kernel_code", "error_cases", "faq"]
+            }
+          },
+          "top_k": { "type": "integer", "minimum": 1, "maximum": 10, "default": 5 }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "hint_emit",
+      "description": "输出一条分级提示给学生。这是唯一面向学生的输出通道，会经过策略引擎校验：level 不得超过实验策略上限；内容不得包含完整实现、不得包含隐藏用例特征。校验失败会被拒绝并要求你降低等级重写。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "level": { "type": "integer", "minimum": 1, "maximum": 5 },
+          "content": { "type": "string", "maxLength": 1200 },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": { "type": "string", "enum": ["log", "code", "kb", "grade"] },
+                "ref": { "type": "string", "description": "如 runtime.serial_tail / user/sleep.c:14 / kb-code-sysproc" },
+                "anchor": { "type": "string" }
+              },
+              "required": ["type", "ref"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["level", "content"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "report_verdict",
+      "description": "提交结构化结论：根因、置信度、下一步建议、是否已解决。用于会话状态机推进与教学分析，不直接展示给学生原文。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "root_cause": { "type": "string" },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "next_action": { "type": "string" },
+          "resolved": { "type": "boolean" },
+          "evidence": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "required": ["root_cause", "confidence", "resolved"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  }
+]

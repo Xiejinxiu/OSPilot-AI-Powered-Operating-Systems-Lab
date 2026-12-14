@@ -1,0 +1,507 @@
+openapi: 3.0.3
+info:
+  title: OSLab sandbox-agent API
+  version: "1.0.0"
+  description: |
+    部署在每个计算节点上的守护进程，是**唯一**有权限操作容器/QEMU 的组件。
+
+    安全约定（实现时必须成立）：
+      1. 只监听内网地址，客户端必须出示 mTLS 证书。
+      2. `Authorization: Bearer <service-token>` 由平台 API 签发，
+         **scope 限定到单个 sandbox_id，TTL ≤ 60s**。
+      3. `/exec` 只接受 `argv[]`（拒绝 shell 字符串），命令名必须在实验白名单内。
+      4. gdbstub 端口只监听 127.0.0.1，由本服务代理，禁止外部直连
+         （QEMU 官方文档明确：gdbstub 无认证、无加密）。
+servers:
+  - url: https://10.0.0.11:7070
+    description: 计算节点（内网）
+
+tags:
+  - name: sandbox
+  - name: vm
+  - name: gdb
+  - name: grade
+  - name: node
+
+security:
+  - mtls: []
+    serviceToken: []
+
+paths:
+  /v1/sandboxes:
+    post:
+      tags: [sandbox]
+      summary: 创建沙箱
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSandboxRequest" }
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sandbox" }
+        "409":
+          description: 资源不足或已有同会话实例
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/sandboxes/{sandboxId}:
+    get:
+      tags: [sandbox]
+      summary: 状态与指标
+      parameters: [{ $ref: "#/components/parameters/SandboxId" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sandbox" }
+    delete:
+      tags: [sandbox]
+      summary: 销毁沙箱
+      parameters:
+        - $ref: "#/components/parameters/SandboxId"
+        - name: keep_volume
+          in: query
+          schema: { type: boolean, default: true }
+      responses:
+        "204": { description: 已销毁 }
+
+  /v1/sandboxes/{sandboxId}/exec:
+    post:
+      tags: [sandbox]
+      summary: 执行命令（argv 形式，禁止 shell 字符串）
+      parameters: [{ $ref: "#/components/parameters/SandboxId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [argv]
+              properties:
+                argv:
+                  type: array
+                  minItems: 1
+                  items: { type: string }
+                  example: ["make", "qemu-gdb"]
+                cwd: { type: string, default: /workspace }
+                timeoutS: { type: integer, default: 30, maximum: 900 }
+                env:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        "200":
+          description: 执行结果（已截断 + 结构化）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExecResult" }
+        "403":
+          description: 命令不在白名单
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/sandboxes/{sandboxId}/context:
+    get:
+      tags: [sandbox]
+      summary: 采集 LabContext（供 Agent / 评测使用）
+      parameters:
+        - $ref: "#/components/parameters/SandboxId"
+        - name: level
+          in: query
+          schema: { type: string, enum: [L0, L1, L2], default: L1 }
+        - name: sections
+          in: query
+          description: 逗号分隔，缺省为全部
+          schema: { type: string, example: "lab,workspace,build,runtime,grading" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabContext" }
+        "503":
+          description: 沙箱不可达（调用方应降级）
+
+  /v1/sandboxes/{sandboxId}/fs:
+    get:
+      tags: [sandbox]
+      summary: 读文件 / 列目录（Agent 的 fs.read / fs.list）
+      parameters:
+        - $ref: "#/components/parameters/SandboxId"
+        - name: path
+          in: query
+          required: true
+          schema: { type: string, example: /workspace/user/sleep.c }
+        - name: start
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: limit
+          in: query
+          description: 行数上限（默认 120，硬上限 500）
+          schema: { type: integer, default: 120, maximum: 500 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path: { type: string }
+                  type: { type: string, enum: [file, dir] }
+                  totalLines: { type: integer }
+                  truncated: { type: boolean }
+                  lines:
+                    type: array
+                    items: { type: string }
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        type: { type: string, enum: [file, dir, symlink] }
+                        size: { type: integer }
+
+  /v1/sandboxes/{sandboxId}/vm:
+    post:
+      tags: [vm]
+      summary: 控制虚拟机（仅内核实验）
+      parameters: [{ $ref: "#/components/parameters/SandboxId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [start, stop, pause, resume] }
+                profile: { type: string, example: xv6-riscv-2024 }
+                gdb: { type: boolean, default: false }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VmState" }
+
+  /v1/sandboxes/{sandboxId}/vm/serial:
+    get:
+      tags: [vm]
+      summary: 读取串口 ring buffer
+      parameters:
+        - $ref: "#/components/parameters/SandboxId"
+        - name: tail
+          in: query
+          schema: { type: integer, default: 200, maximum: 2000 }
+        - name: grep
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lines:
+                    type: array
+                    items: { type: string }
+                  truncated: { type: boolean }
+                  detected:
+                    type: object
+                    properties:
+                      boot_ok: { type: boolean }
+                      panic: { type: boolean }
+                      panic_site: { type: string, nullable: true }
+                      shell_prompt_seen: { type: boolean }
+
+  /v1/sandboxes/{sandboxId}/vm/send:
+    post:
+      tags: [vm]
+      summary: 向串口写一行（限 1 行，防注入）
+      parameters: [{ $ref: "#/components/parameters/SandboxId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 256 }
+      responses:
+        "204": { description: OK }
+
+  /v1/sandboxes/{sandboxId}/gdb:
+    post:
+      tags: [gdb]
+      summary: GDB 操作（命令白名单）
+      parameters: [{ $ref: "#/components/parameters/SandboxId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [attach, break, cont, stepi, bt, regs, mem]
+                symbol: { type: string, example: sys_sleep }
+                addr: { type: string, example: "0x80001234" }
+                count: { type: integer, default: 16 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GdbResult" }
+
+  /v1/grades:
+    post:
+      tags: [grade]
+      summary: 在一次性沙箱执行 grader
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submissionId, snapshotUri, graderPackageUri]
+              properties:
+                submissionId: { type: string, format: uuid }
+                snapshotUri: { type: string, example: "s3://oslab-snapshots/sub/abc.tar.zst" }
+                snapshotSha256: { type: string }
+                graderPackageUri: { type: string }
+                imageDigest: { type: string }
+                resourceLimits:
+                  type: object
+                  properties:
+                    cpu: { type: number, default: 4 }
+                    memMb: { type: integer, default: 4096 }
+                    timeoutS: { type: integer, default: 900 }
+      responses:
+        "202":
+          description: 已接受
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  gradeId: { type: string, format: uuid }
+
+  /v1/grades/{gradeId}:
+    get:
+      tags: [grade]
+      summary: 取评测结果（结构化）
+      parameters:
+        - name: gradeId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GradeResult" }
+
+  /v1/nodes/heartbeat:
+    post:
+      tags: [node]
+      summary: 节点心跳 + 资源
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nodeId: { type: string }
+                cpuUsedMillis: { type: integer }
+                memUsedMb: { type: integer }
+                activeSandboxes: { type: integer }
+                labels:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "204": { description: OK }
+
+  /v1/nodes/capacity:
+    get:
+      tags: [node]
+      summary: 可分配资源（调度器用）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cpuFreeMillis: { type: integer }
+                  memFreeMb: { type: integer }
+                  kvm: { type: boolean }
+                  images:
+                    type: array
+                    items: { type: string }
+                  draining: { type: boolean }
+
+components:
+  securitySchemes:
+    mtls:
+      type: mutualTLS
+    serviceToken:
+      type: http
+      scheme: bearer
+
+  parameters:
+    SandboxId:
+      name: sandboxId
+      in: path
+      required: true
+      schema: { type: string, example: sb-8f2c }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, example: "https://oslab/errors/policy-denied" }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+
+    CreateSandboxRequest:
+      type: object
+      required: [sessionId, userId, envProfile]
+      properties:
+        sessionId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        envProfile: { type: string, example: xv6-riscv-2024 }
+        imageDigest: { type: string }
+        kind: { type: string, enum: [container, vm, microvm], default: container }
+        workspaceVolume: { type: string }
+        repoArchiveUri: { type: string }
+        limits:
+          type: object
+          properties:
+            cpu: { type: number, default: 1.0 }
+            memMb: { type: integer, default: 1536 }
+            pidsLimit: { type: integer, default: 256 }
+            diskMb: { type: integer, default: 2048 }
+            timeoutS: { type: integer, default: 14400 }
+        network: { type: string, enum: [none, egress-proxy, lab-net], default: none }
+
+    Sandbox:
+      type: object
+      properties:
+        sandboxId: { type: string }
+        sessionId: { type: string, format: uuid }
+        nodeId: { type: string }
+        kind: { type: string, enum: [container, vm, microvm] }
+        status:
+          type: string
+          enum: [creating, running, paused, stopped, error]
+        ideUrl: { type: string }
+        containerId: { type: string }
+        vm:
+          $ref: "#/components/schemas/VmState"
+        metrics:
+          type: object
+          properties:
+            cpuPct: { type: number }
+            memMb: { type: number }
+            pids: { type: integer }
+
+    VmState:
+      type: object
+      properties:
+        instanceId: { type: string }
+        state: { type: string, enum: [stopped, starting, running, paused, error] }
+        accel: { type: string, enum: [kvm, tcg] }
+        uptimeS: { type: integer }
+        gdbPort: { type: integer, description: 仅内网可达，客户端不应直连 }
+
+    ExecResult:
+      type: object
+      properties:
+        exitCode: { type: integer }
+        stdout: { type: string, description: 截断到 8KB }
+        stderr: { type: string, description: 截断到 8KB }
+        truncated: { type: boolean }
+        durationMs: { type: integer }
+        timedOut: { type: boolean }
+
+    LabContext:
+      type: object
+      description: 见文档第 3 章 §3.3.1
+      properties:
+        schemaVersion: { type: string, example: "1.0" }
+        collectedAt: { type: string, format: date-time }
+        freshness:
+          type: object
+          additionalProperties: { type: number }
+        lab: { type: object, additionalProperties: true }
+        workspace: { type: object, additionalProperties: true }
+        build: { type: object, additionalProperties: true }
+        runtime: { type: object, additionalProperties: true }
+        grading: { type: object, additionalProperties: true }
+        history: { type: object, additionalProperties: true }
+
+    GdbResult:
+      type: object
+      properties:
+        stopped: { type: boolean }
+        pc: { type: string, nullable: true }
+        symbol: { type: string, nullable: true }
+        registers:
+          type: object
+          additionalProperties: { type: string }
+        backtrace:
+          type: array
+          items:
+            type: object
+            properties:
+              frame: { type: integer }
+              pc: { type: string }
+              symbol: { type: string }
+              file: { type: string, nullable: true }
+              line: { type: integer, nullable: true }
+
+    GradeResult:
+      type: object
+      properties:
+        gradeId: { type: string, format: uuid }
+        status: { type: string, enum: [queued, preparing, running, done, timeout, error] }
+        score: { type: number }
+        maxScore: { type: number }
+        byLayer:
+          type: object
+          additionalProperties: { type: number }
+        gateFailed: { type: boolean }
+        tests:
+          type: array
+          items:
+            type: object
+            properties:
+              testId: { type: string }
+              layer: { type: string, enum: [L0, L1, L2, L3, L4] }
+              status: { type: string, enum: [pass, fail, skip, blocked, flaky] }
+              points: { type: number }
+              maxPoints: { type: number }
+              message: { type: string }
+              detail: { type: object, additionalProperties: true }
+        imageDigest: { type: string }
+        qemuProfile: { type: object, additionalProperties: true }
+        durationMs: { type: integer }

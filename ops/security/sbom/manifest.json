@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T06:28:57.384827+00:00",
+  "generatedAt": "2026-12-15T06:48:19.283818+00:00",
   "images": [
     {
       "label": "postgres",
@@ -7,7 +7,7 @@
       "imageId": "sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6",
       "packageCount": 45,
       "sbom": "postgres.cdx.json",
-      "sbomSha256": "5d4c49d3139c3b994ff9de4ea42c0cf16cc851f65946c4e49af37ba6306670d9"
+      "sbomSha256": "9262ac36acfa8bed6a15090c616d9c8615fb19e24f1f75d8b3393ed3c56ce294"
     },
     {
       "label": "nginx",
@@ -15,7 +15,7 @@
       "imageId": "sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
       "packageCount": 68,
       "sbom": "nginx.cdx.json",
-      "sbomSha256": "fa226777ef4036cc84c655c9cd8a3d1efbe5fd70e9ebbb38512b7dbfb06efdab"
+      "sbomSha256": "7b8398fa31ef997181bac6e0ba6ec6496b008f4aa40ffcbc257a85363e46c5ec"
     },
     {
       "label": "ubuntu",
@@ -23,7 +23,7 @@
       "imageId": "sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391",
       "packageCount": 92,
       "sbom": "ubuntu.cdx.json",
-      "sbomSha256": "23c8e2e4be734514a3518884664b6ce1f7e14bf6f7decb00e58f9f750258e88c"
+      "sbomSha256": "2d0398b86ef89aef6e22ad4159c06f1411e0c698325e1d22131247ef8689c472"
     },
     {
       "label": "python",
@@ -31,7 +31,7 @@
       "imageId": "sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34",
       "packageCount": 91,
       "sbom": "python.cdx.json",
-      "sbomSha256": "ec344b795a80abd033f445a7b11d6e4e0e15f31b782a0dd577d184089f2b774b"
+      "sbomSha256": "dd90090281f034e98a33de134efc575b1bee241c5d7a9dfdf7dd55fec40acbdb"
     },
     {
       "label": "node",
@@ -39,7 +39,7 @@
       "imageId": "sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498",
       "packageCount": 19,
       "sbom": "node.cdx.json",
-      "sbomSha256": "519e64de8ea3be89a91b7e2b219da744bf4a46f452ad8e65d570fb2736bceba9"
+      "sbomSha256": "3f3d136873d05dee17915e1fee377e641d422fc5cc0430dcbd906d336afd2780"
     },
     {
       "label": "code-server",
@@ -47,7 +47,7 @@
       "imageId": "sha256:fc708b18f6c613b5a9d00f1d1801e58376d3df9c5b5de77f5c02d67b711f99c9",
       "packageCount": 163,
       "sbom": "code-server.cdx.json",
-      "sbomSha256": "1b2ef514247ef7941fc081381844164f0682a1109b54f4a079dffee5df26c08b"
+      "sbomSha256": "a70067364f9f555f8ef1144418d164c4f4e2c852fd9e43e1be87e08e7c3ea740"
     },
     {
       "label": "prometheus",
@@ -55,7 +55,7 @@
       "imageId": "sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94",
       "packageCount": 0,
       "sbom": "prometheus.cdx.json",
-      "sbomSha256": "6eb35d52ffafb359e3a2a01d83bf5093bb4a09e6bd907f81b0515236b527c370"
+      "sbomSha256": "ac56a8e6ece73887736b6583465d5e116e08b88f75663b58837ac6a571ed8c4d"
     },
     {
       "label": "alertmanager",
@@ -63,7 +63,7 @@
       "imageId": "sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5",
       "packageCount": 0,
       "sbom": "alertmanager.cdx.json",
-      "sbomSha256": "8c49a584e67124ea84e149310f2c6c28be466323295f8606e27518d2357264e1"
+      "sbomSha256": "bf5be9a9f7b0ba82dbd30c758b14d5f94cde50e07dedf17d9ffefcec23f8622b"
     },
     {
       "label": "node-exporter",
@@ -71,7 +71,7 @@
       "imageId": "sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706",
       "packageCount": 0,
       "sbom": "node-exporter.cdx.json",
-      "sbomSha256": "7b7c1c0b6617010237270433b646ba332d0bf51a3b6f6e7ba5942c77a7c955c1"
+      "sbomSha256": "ec9d256a8d141e61436e46a2e507be957e65f061f77c59bed1b9a91e8b20698d"
     },
     {
       "label": "postgres-exporter",
@@ -79,7 +79,7 @@
       "imageId": "sha256:386b12d19eab2a37d7cd8ca8b4c7491cc7a830d9581f49af6c98a393da9605e6",
       "packageCount": 0,
       "sbom": "postgres-exporter.cdx.json",
-      "sbomSha256": "e3b44bc43904465752daa63f6f4d20513a5ed2e53d6d7b00b3a3172888f40c33"
+      "sbomSha256": "5edc83c806647b7e14a50aeab9432698a1034c3258068ac8f7e43e5069931198"
     },
     {
       "label": "blackbox-exporter",
@@ -87,7 +87,7 @@
       "imageId": "sha256:b04a9fef4fa086a02fc7fcd8dcdbc4b7b35cc30cdee860fdc6a19dd8b208d63e",
       "packageCount": 0,
       "sbom": "blackbox-exporter.cdx.json",
-      "sbomSha256": "15c0deee9d61b5975fa61aea9021e83d66a1ebf7fb32b478984be5b724cd6985"
+      "sbomSha256": "6a5e16ee52ac1c562db67a6b29ae9fea7c1c7e5db0cc56bd67c8baddafe05218"
     },
     {
       "label": "ospilot-api",
@@ -95,7 +95,7 @@
       "imageId": "sha256:a5a93e02b9c5525d97aaf55764b25898a8935b1a5fd6a4e6a9d1928577167286",
       "packageCount": 129,
       "sbom": "ospilot-api.cdx.json",
-      "sbomSha256": "e1b8f7d9ba61413bb65d7c9176c95e4ccf4b864021565140caef372144ff0783"
+      "sbomSha256": "8c1cf8ed9654bd1256dfd0e088bfb569a65b57917253d1c3cc70065fa210447a"
     },
     {
       "label": "ospilot-agent",
@@ -103,7 +103,7 @@
       "imageId": "sha256:6725f6479d32dde3592036f2435b4731808e80054d2daf78da480573debe79a4",
       "packageCount": 119,
       "sbom": "ospilot-agent.cdx.json",
-      "sbomSha256": "0efc36b2dff6bc05de3cb63f61a7220c4db7533463e129db87a4c997bdb38358"
+      "sbomSha256": "717fa723021e8b0c8f68b532824558837b8fe2d6286a3c61625723a6bb76665f"
     },
     {
       "label": "ospilot-toolchain",
@@ -111,7 +111,7 @@
       "imageId": "sha256:11a5606f7ee46a9ee312a366149bc8ceb7cdaf1b29441d13abf02d909cd84db5",
       "packageCount": 207,
       "sbom": "ospilot-toolchain.cdx.json",
-      "sbomSha256": "ae21c838c4f6b45b1a49f6a8ec985b22f65ef0d06233aa219764f6890a950ca8"
+      "sbomSha256": "2c4ec765238ede81ec7fa0c3a4c79c2723c1a4799bab595391e229548927ea01"
     },
     {
       "label": "ospilot-ide",
@@ -119,7 +119,7 @@
       "imageId": "sha256:7c8c7f8200798ac1c1e1c63069a307b80af7fa5ccf5957d4e4223e88016fe881",
       "packageCount": 248,
       "sbom": "ospilot-ide.cdx.json",
-      "sbomSha256": "0de4a31cbed8f22892c1c639b278fdf2e4ff944afe0258c5354dd29ca34e8ccb"
+      "sbomSha256": "370052f96b2993d3270a433f6125d4676f2b79aa939ef7fc2a049308d8e033d0"
     }
   ]
 }

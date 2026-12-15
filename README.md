@@ -40,7 +40,7 @@
 - `ops/`：Compose、Nginx、Dockerfile、防火墙与部署脚本；
 - 判分队列、租约、`current run`、幂等、快照、编译错误可见、5 终端并行已验证。
 
-验收入口与证据见 [M1 验收记录](docs/implementation/M1验收记录.md)。服务器安全组当前只放行 22，验收需使用 SSH 隧道（文档中有命令）；4 h 稳定性已通过。M2 已实现题库导入、题库版本草稿/发布/归档与用例只读详情、`os-page`/`os-pc`/`os-alloc` 题包、多题作业/草稿/发布、教师端 Web 工作台（题库/组题/日程/改题重判/提交记录/申诉/成绩与调分/导出）、自动重判及失败重试、申诉/人工调分、四类导出与 IDE 模式（见 [M2 进展](docs/implementation/M2进展记录.md)）。M3 前置已完成 B 机 agent/worker、低权限 DB 角色、B 私有 Nginx、A/B node affinity 与按节点路由：B 会话的终端/IDE 入口、提交判分均已实机验证，并完成 60 终端并发 PoC-6（A/B 各 30，创建/页面/60 个回显全部成功，无 OOM；见 [M3 进展](docs/implementation/M3进展记录.md) 与 [60 终端容量测试](docs/implementation/60终端容量测试.md)）；PostgreSQL 已启用 WAL 归档、每日逻辑/物理备份与 B 快照/备份副本，逻辑备份和物理 base backup 均已在临时恢复中验证计数一致。B 8100/8081/5432 私网端口尚未放行，当前使用 A→B agent 与 B→A DB 临时 SSH 隧道。`os-banker` semantic、行内用例编辑/草稿覆盖、域名/HTTPS、真实 5 人教学试用、60 终端混合负载/长稳、PITR 恢复演练、备份加密与监控等 M3 项尚未完成。
+验收入口与证据见 [M1 验收记录](docs/implementation/M1验收记录.md)。服务器安全组当前只放行 22，验收需使用 SSH 隧道（文档中有命令）；4 h 稳定性已通过。M2 已实现题库导入、题库版本草稿/发布/归档与用例只读详情、`os-page`/`os-pc`/`os-alloc` 题包、多题作业/草稿/发布、教师端 Web 工作台（题库/组题/日程/改题重判/提交记录/申诉/成绩与调分/导出）、自动重判及失败重试、申诉/人工调分、四类导出与 IDE 模式（见 [M2 进展](docs/implementation/M2进展记录.md)）。M3 前置已完成 B 机 agent/worker、低权限 DB 角色、B 私有 Nginx、A/B node affinity 与按节点路由：B 会话的终端/IDE 入口、提交判分均已实机验证，并完成 60 终端并发 PoC-6（A/B 各 30，创建/页面/60 个回显全部成功，无 OOM；见 [M3 进展](docs/implementation/M3进展记录.md) 与 [60 终端容量测试](docs/implementation/60终端容量测试.md)）；PostgreSQL 已启用 WAL 归档、每日逻辑/物理备份与 B 快照/备份副本，逻辑备份和物理 base backup 均已在临时恢复中验证计数一致。5 道 seed 题已完成，`os-banker` 使用内置 semantic validator 并通过参考解 100/100（A/B 均验证）。B 8100/8081/5432 私网端口尚未放行，当前使用 A→B agent 与 B→A DB 临时 SSH 隧道。行内用例编辑/草稿覆盖、域名/HTTPS、真实 5 人教学试用、60 终端混合负载/长稳、PITR 恢复演练、备份加密与监控等 M3 项尚未完成。
 
 > 不要依据旧 README/`docs/archive/18` 判断历史状态；当前进度以 [M1 验收记录](docs/implementation/M1验收记录.md) 与 [11 项目进度](docs/project-plan/11_项目进度跟踪.md) 为准；范围仍以 `docs/project-plan/13` 为准。
 
@@ -77,7 +77,7 @@ services/ apps/ questions/ ops/ tests/    # M1 实现
 |---|---|---|---|
 | `os-sched` | CPU 调度（FCFS/SJF/SRTF/RR/优先级） | stdout + 不变量 | 已实现 |
 | `os-page` | 页面置换（FIFO/LRU/OPT/Clock） | stdout + 不变量 | 已实现 |
-| `os-banker` | 银行家算法（安全/请求） | semantic（多解） | 设计（M3） |
+| `os-banker` | 银行家算法（安全/请求） | semantic（多解） | 已实现 |
 | `os-pc` | 生产者-消费者（pthread） | harness 不变量 + 重复 | 已实现 |
 | `os-alloc` | 简化动态分配器（first-fit） | harness 自检 + 隐藏 trace | 已实现 |
 

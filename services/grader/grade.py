@@ -286,6 +286,179 @@ def check_invariants(parsed: dict) -> tuple[bool, str]:
     return True, ""
 
 
+def parse_banker_state(text: str) -> tuple[int, int, list[int], list[list[int]], list[list[int]]]:
+    tokens = text.split()
+    if len(tokens) < 2:
+        raise ValueError("missing banker header")
+    n = int(tokens[0])
+    m = int(tokens[1])
+    if n <= 0 or m <= 0 or n > 1000 or m > 64:
+        raise ValueError("invalid banker dimensions")
+    expected = 2 + m + 2 * n * m
+    if len(tokens) != expected:
+        raise ValueError("invalid banker input size")
+    pos = 2
+    available = [int(item) for item in tokens[pos : pos + m]]
+    pos += m
+    allocation: list[list[int]] = []
+    for _ in range(n):
+        allocation.append([int(item) for item in tokens[pos : pos + m]])
+        pos += m
+    maximum: list[list[int]] = []
+    for _ in range(n):
+        maximum.append([int(item) for item in tokens[pos : pos + m]])
+        pos += m
+    need: list[list[int]] = []
+    for i in range(n):
+        row = []
+        for j in range(m):
+            value = maximum[i][j] - allocation[i][j]
+            if value < 0:
+                raise ValueError("max is smaller than allocation")
+            row.append(value)
+        need.append(row)
+    if any(value < 0 for value in available):
+        raise ValueError("negative available resources")
+    if any(value < 0 for row in allocation for value in row):
+        raise ValueError("negative allocation")
+    return n, m, available, allocation, need
+
+
+def find_banker_sequence(
+    n: int,
+    m: int,
+    available: list[int],
+    allocation: list[list[int]],
+    need: list[list[int]],
+) -> list[int] | None:
+    work = list(available)
+    finished = [False] * n
+    sequence: list[int] = []
+    for _ in range(n):
+        found = False
+        for i in range(n):
+            if finished[i]:
+                continue
+            if all(need[i][j] <= work[j] for j in range(m)):
+                finished[i] = True
+                sequence.append(i)
+                for j in range(m):
+                    work[j] += allocation[i][j]
+                found = True
+        if not found:
+            break
+    return sequence if len(sequence) == n else None
+
+
+def verify_banker_sequence(
+    n: int,
+    m: int,
+    available: list[int],
+    allocation: list[list[int]],
+    need: list[list[int]],
+    sequence: list[int],
+) -> bool:
+    if len(sequence) != n or sorted(sequence) != list(range(n)):
+        return False
+    work = list(available)
+    for pid in sequence:
+        if pid < 0 or pid >= n:
+            return False
+        if not all(need[pid][j] <= work[j] for j in range(m)):
+            return False
+        for j in range(m):
+            work[j] += allocation[pid][j]
+    return True
+
+
+def banker_request_decision(
+    n: int,
+    m: int,
+    available: list[int],
+    allocation: list[list[int]],
+    need: list[list[int]],
+    pid: int,
+    request: list[int],
+) -> str:
+    if pid < 0 or pid >= n:
+        return "INVALID_PID"
+    if len(request) != m or any(value < 0 for value in request):
+        return "INVALID_VECTOR"
+    if any(request[j] > need[pid][j] for j in range(m)):
+        return "NEED_EXCEEDED"
+    if any(request[j] > available[j] for j in range(m)):
+        return "AVAILABLE_EXCEEDED"
+    new_available = [available[j] - request[j] for j in range(m)]
+    new_allocation = [row[:] for row in allocation]
+    new_need = [row[:] for row in need]
+    for j in range(m):
+        new_allocation[pid][j] += request[j]
+        new_need[pid][j] -= request[j]
+    if find_banker_sequence(n, m, new_available, new_allocation, new_need) is None:
+        return "UNSAFE"
+    return "GRANTED"
+
+
+def check_banker_semantic(
+    binary: Path,
+    input_text: str,
+    config: dict,
+    timeout: int,
+    cwd: Path,
+) -> tuple[bool, str]:
+    n, m, available, allocation, need = parse_banker_state(input_text)
+    mode = str(config.get("mode", "safety"))
+    if mode == "safety":
+        rc, stdout, _stderr, timed_out = run_command([str(binary)], input_text, timeout, cwd)
+        if timed_out or rc != 0:
+            return False, "program timeout" if timed_out else "program exited non-zero"
+        lines = [line.strip() for line in stdout.replace("\r\n", "\n").replace("\r", "\n").split("\n") if line.strip()]
+        if not lines:
+            return False, "empty banker output"
+        expected = find_banker_sequence(n, m, available, allocation, need)
+        if lines[0] == "UNSAFE":
+            return (expected is None), "" if expected is None else "expected SAFE"
+        if lines[0] != "SAFE":
+            return False, "bad safety status"
+        if expected is None:
+            return False, "expected UNSAFE"
+        if len(lines) < 2:
+            return False, "missing safety sequence"
+        try:
+            sequence = [int(item) for item in lines[1].split()]
+        except ValueError:
+            return False, "invalid safety sequence"
+        if not verify_banker_sequence(n, m, available, allocation, need, sequence):
+            return False, "unsafe or invalid sequence"
+        return True, ""
+    if mode == "request":
+        raw_request = config.get("request")
+        if not isinstance(raw_request, list) or not raw_request:
+            raise ValueError("request config missing")
+        try:
+            pid = int(raw_request[0])
+            request = [int(item) for item in raw_request[1:]]
+        except (TypeError, ValueError):
+            raise ValueError("invalid request config")
+        decision = banker_request_decision(n, m, available, allocation, need, pid, request)
+        argv = [str(binary), "request", str(pid)] + [str(item) for item in request]
+        rc, stdout, _stderr, timed_out = run_command(argv, input_text, timeout, cwd)
+        if timed_out or rc != 0:
+            return False, "program timeout" if timed_out else "program exited non-zero"
+        lines = [line.strip() for line in stdout.replace("\r\n", "\n").replace("\r", "\n").split("\n") if line.strip()]
+        if not lines:
+            return False, "empty banker output"
+        tokens = lines[0].split()
+        if decision == "GRANTED":
+            if tokens != ["GRANTED"]:
+                return False, "expected GRANTED"
+            return True, ""
+        if tokens != ["DENIED", decision]:
+            return False, f"expected DENIED {decision}"
+        return True, ""
+    raise ValueError("unknown semantic mode")
+
+
 def scale_points(cases: list[dict], version_max: int, effective_max: int) -> list[int]:
     points = [int(c.get("points", 0)) for c in cases]
     if sum(points) != version_max:
@@ -486,6 +659,12 @@ def main() -> None:
                 parsed = parse_output(stdout)
                 ok = check_format(parsed)
                 message = "" if ok else "format check failed"
+            elif str(case.get("validator", "stdout")) == "semantic" and config.get("suite") == "banker_semantic":
+                input_file = case.get("input")
+                if not input_file:
+                    fail_platform("semantic_input_missing")
+                input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
+                ok, message = check_banker_semantic(binary, input_text, config, timeout, BUILD)
             elif str(case.get("validator", "stdout")) == "invariant" and config.get("suite") == "page_invariants":
                 ok = True
                 message = ""

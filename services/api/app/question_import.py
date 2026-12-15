@@ -23,7 +23,7 @@ MAX_IMPORT_BYTES = 30 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 60 * 1024 * 1024
 MAX_FILES = 5000
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-ALLOWED_VALIDATORS = {"stdout", "invariant"}
+ALLOWED_VALIDATORS = {"stdout", "semantic", "invariant"}
 
 
 def utcnow() -> datetime:
@@ -167,6 +167,18 @@ def _prepare_package(package_root: Path) -> dict:
                 if not isinstance(probe, dict) or not probe.get("input"):
                     raise HTTPException(status_code=400, detail=f"validation {test_id} probe input is missing")
                 _safe_rel(package_root / "private", probe["input"], f"validation {test_id} probe input")
+            if validator == "semantic":
+                if not input_key:
+                    raise HTTPException(status_code=400, detail=f"semantic validation {test_id} needs input")
+                if str(config.get("suite", "")) != "banker_semantic":
+                    raise HTTPException(status_code=400, detail=f"unsupported semantic suite: {config.get('suite')!r}")
+                semantic_mode = str(config.get("mode", "safety"))
+                if semantic_mode not in {"safety", "request"}:
+                    raise HTTPException(status_code=400, detail=f"invalid semantic mode: {semantic_mode!r}")
+                if semantic_mode == "request":
+                    request_vector = config.get("request")
+                    if not isinstance(request_vector, list) or not request_vector:
+                        raise HTTPException(status_code=400, detail=f"semantic validation {test_id} request is missing")
         return {
             "test_id": test_id,
             "kind": kind,

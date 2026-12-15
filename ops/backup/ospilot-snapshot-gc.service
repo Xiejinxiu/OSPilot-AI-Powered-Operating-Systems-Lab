@@ -1,0 +1,7 @@
+[Unit]
+Description=Remove OSPilot orphan workspace snapshots older than 24h
+After=network.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ospilot/ops/backup/gc_snapshots.sh

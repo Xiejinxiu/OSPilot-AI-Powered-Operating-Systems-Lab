@@ -58,3 +58,15 @@ docker rm -f pg-base-restore && rm -rf /tmp/pg-base-restore
 ```
 
 当前已完成 base/WAL 产出与 B 副本、逻辑恢复、物理 base 恢复和基于归档 WAL 的 PITR 冷恢复；详见 [PITR 恢复演练](../../docs/implementation/PITR恢复演练.md)。
+
+## 孤儿快照清理
+
+`gc_snapshots.sh` 每日清理 24 小时前、没有 submission 引用的 workspace snapshot，以及没有任何 workspace snapshot 引用的 snapshot blob；同时删除 A/B 两端的最终文件和 reliable 副本。安装 timer：
+
+```bash
+install -m 0644 /opt/ospilot/ops/backup/ospilot-snapshot-gc.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now ospilot-snapshot-gc.timer
+```
+
+脚本不会删除已接受提交引用的快照；删除 DB 行前先逐个检查引用。若 B 端文件删除失败，脚本会报错退出，需要人工按日志清理 B 端对应文件。

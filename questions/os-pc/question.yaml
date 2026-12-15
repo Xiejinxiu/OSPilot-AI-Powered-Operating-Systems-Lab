@@ -1,0 +1,107 @@
+schema_version: "1.0"
+id: os-pc
+version: 1
+title: 生产者-消费者
+family: os-algo
+category: process_sync
+env_profile: cpp-toolchain
+build:
+  cmd: ["make"]
+  binary: pc
+  timeout_s: 120
+  student_may_change_makefile: false
+  hidden_overlay:
+    - {source: "harness/pc_harness.c", target: "harness.c"}
+artifact:
+  include: ["*.c", "*.h"]
+  max_mb: 5
+max_score: 100
+partial_credit: true
+gdb_required: false
+samples:
+  - id: sample_basic
+    layer: L2
+    points: 0
+    input: samples/basic.in
+    expected: samples/basic.out
+    validator: stdout
+    config: {argv: ["4", "1", "1", "20"]}
+validations:
+  - id: build
+    layer: L1
+    points: 10
+    validator: stdout
+    config: {check: build}
+    dependencies: []
+  - id: basic
+    layer: L2
+    points: 10
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["4", "1", "1", "50"]}
+    timeout_ms: 10000
+    dependencies: [build]
+  - id: buf1
+    layer: L2
+    points: 10
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["1", "2", "2", "100"]}
+    timeout_ms: 10000
+    dependencies: [build]
+  - id: multi
+    layer: L2
+    points: 15
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["8", "3", "2", "200"]}
+    timeout_ms: 15000
+    dependencies: [build]
+  - id: many
+    layer: L3
+    points: 15
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["16", "4", "4", "500"]}
+    timeout_ms: 20000
+    dependencies: [build]
+  - id: repeat_1
+    layer: L3
+    points: 8
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["4", "2", "2", "200"]}
+    timeout_ms: 15000
+    dependencies: [build]
+  - id: repeat_2
+    layer: L3
+    points: 8
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["4", "2", "2", "200"]}
+    timeout_ms: 15000
+    dependencies: [build]
+  - id: repeat_3
+    layer: L3
+    points: 8
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["4", "2", "2", "200"]}
+    timeout_ms: 15000
+    dependencies: [build]
+  - id: repeat_4
+    layer: L3
+    points: 8
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["4", "2", "2", "200"]}
+    timeout_ms: 15000
+    dependencies: [build]
+  - id: repeat_5
+    layer: L3
+    points: 8
+    validator: stdout
+    expected: validations/pass.out
+    config: {argv: ["4", "2", "2", "200"]}
+    timeout_ms: 15000
+    dependencies: [build]

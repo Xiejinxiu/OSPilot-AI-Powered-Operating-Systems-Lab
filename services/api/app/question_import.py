@@ -106,6 +106,19 @@ def _prepare_package(package_root: Path) -> dict:
         raise HTTPException(status_code=400, detail="public/ directory is required")
     if not (package_root / "private").is_dir():
         raise HTTPException(status_code=400, detail="private/ directory is required")
+    build = manifest.get("build") or {}
+    if not isinstance(build, dict):
+        raise HTTPException(status_code=400, detail="build must be an object")
+    hidden_overlay = build.get("hidden_overlay", []) or []
+    if not isinstance(hidden_overlay, list):
+        raise HTTPException(status_code=400, detail="build.hidden_overlay must be a list")
+    for item in hidden_overlay:
+        if not isinstance(item, dict) or not item.get("source") or not item.get("target"):
+            raise HTTPException(status_code=400, detail="hidden_overlay entries need source and target")
+        _safe_rel(package_root / "private", item["source"], "hidden overlay source")
+        target = str(item["target"])
+        if target.startswith("/") or "\\" in target or ".." in Path(target).parts:
+            raise HTTPException(status_code=400, detail="hidden overlay target is invalid")
 
     prepared_samples = []
     prepared_validations = []

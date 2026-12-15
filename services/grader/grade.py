@@ -367,6 +367,25 @@ def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
             shutil.copy2(source, destination)
     for stale in (BUILD / binary_name, BUILD / (binary_name + ".exe")):
         stale.unlink(missing_ok=True)
+    hidden_overlay = manifest.get("build", {}).get("hidden_overlay", []) or []
+    if not isinstance(hidden_overlay, list):
+        fail_platform("invalid_hidden_overlay")
+    for item in hidden_overlay:
+        if not isinstance(item, dict) or not item.get("source") or not item.get("target"):
+            fail_platform("invalid_hidden_overlay")
+        source = safe_path(PRIVATE, str(item["source"]))
+        if not source.is_file():
+            fail_platform("hidden_overlay_missing")
+        target_text = str(item["target"])
+        if target_text.startswith("/") or ".." in Path(target_text).parts:
+            fail_platform("invalid_hidden_overlay")
+        target = (BUILD / target_text).resolve()
+        try:
+            target.relative_to(BUILD.resolve())
+        except ValueError:
+            fail_platform("invalid_hidden_overlay")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
     cmd = manifest.get("build", {}).get("cmd", ["make"])
     if not isinstance(cmd, list) or not cmd:
         fail_platform("invalid_build_command")
@@ -517,9 +536,9 @@ def main() -> None:
             else:
                 input_file = case.get("input")
                 expected_file = case.get("expected")
-                if not input_file or not expected_file:
+                if not expected_file:
                     fail_platform("validation_asset_missing")
-                input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
+                input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8") if input_file else ""
                 expected = safe_path(PRIVATE, expected_file).read_text(encoding="utf-8")
                 argv = case_argv(binary, config)
                 rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)

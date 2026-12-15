@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:cf9e4f3a-7e00-403f-adda-a90aefe29dee",
+  "serialNumber": "urn:uuid:68f55e84-34c7-42d8-9e36-dc0b7bd3aa4f",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-15T06:48:15.190820+00:00",
+    "timestamp": "2026-12-15T07:04:51.864927+00:00",
     "tools": [
       {
         "vendor": "OSPilot",

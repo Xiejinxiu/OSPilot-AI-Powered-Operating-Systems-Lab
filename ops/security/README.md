@@ -1,6 +1,7 @@
 # 镜像冻结、SBOM 与漏洞扫描
 
 - `image-lock.json`：外部镜像 digest 与本地 `ospilot-*:dev` 镜像 ID。
+- Nginx：`ops/images/nginx.Dockerfile` 从冻结的 `nginx:1.27-alpine` 构建 `ospilot-nginx:dev`，构建时通过 Alpine 镜像升级安全包；A/B 已使用该镜像，CVE 从 30 Critical 降到 10。
 - `sbom/`：15 个镜像的 CycloneDX 1.5 包清单及 `manifest.json`（镜像 ID、SBOM sha256）。由 `generate_image_sbom.py` 在无 Syft 时生成。
 - `sbom-syft.tar.gz`：使用 Syft 1.57.2 生成的 15 个镜像完整 CycloneDX SBOM（解压后为 `sbom-syft/*.cdx.json`）。
 - `vuln-scan-summary.json`：Grype 0.122.1 对 Syft SBOM 的扫描汇总；漏洞库 built 2026-12-14。完整 Grype 报告在 A 的 `/opt/ospilot/artifacts/vuln-scan/*.grype.json`。

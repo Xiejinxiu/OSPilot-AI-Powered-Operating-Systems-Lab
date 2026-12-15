@@ -51,7 +51,8 @@
     "ospilot-api": "sha256:a5a93e02b9c5525d97aaf55764b25898a8935b1a5fd6a4e6a9d1928577167286",
     "ospilot-agent": "sha256:6725f6479d32dde3592036f2435b4731808e80054d2daf78da480573debe79a4",
     "ospilot-toolchain": "sha256:11a5606f7ee46a9ee312a366149bc8ceb7cdaf1b29441d13abf02d909cd84db5",
-    "ospilot-ide": "sha256:7c8c7f8200798ac1c1e1c63069a307b80af7fa5ccf5957d4e4223e88016fe881"
+    "ospilot-ide": "sha256:7c8c7f8200798ac1c1e1c63069a307b80af7fa5ccf5957d4e4223e88016fe881",
+    "ospilot-nginx": "sha256:1422d175a541408606ee0e8b22675a097f724b15af11f72e801c389cbac080cf"
   },
   "sbomManifest": "sbom/manifest.json",
   "sbomGenerator": "generate_image_sbom.py"

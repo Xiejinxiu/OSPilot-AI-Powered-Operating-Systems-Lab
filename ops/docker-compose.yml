@@ -82,7 +82,10 @@ services:
       - "127.0.0.1:8100:8100"
 
   nginx:
-    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    image: ospilot-nginx:dev
+    build:
+      context: ..
+      dockerfile: ops/images/nginx.Dockerfile
     container_name: ospilot-nginx
     restart: unless-stopped
     network_mode: host

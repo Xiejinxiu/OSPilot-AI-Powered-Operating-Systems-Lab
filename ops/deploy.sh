@@ -15,6 +15,7 @@ docker run --rm -v /opt/ospilot/apps/web:/app -w /app node:22-alpine@sha256:2dcb
 
 docker build -t ospilot-toolchain:dev -f ops/images/toolchain.Dockerfile .
 docker build -t ospilot-ide:dev -f ops/images/ide.Dockerfile .
+docker build -t ospilot-nginx:dev -f ops/images/nginx.Dockerfile .
 docker compose --env-file .env -f ops/docker-compose.yml build api agent
 python3 ops/security/generate_image_sbom.py /opt/ospilot/artifacts/sbom
 docker compose --env-file .env -f ops/docker-compose.yml up -d postgres

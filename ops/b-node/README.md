@@ -1,0 +1,22 @@
+# B 节点（纯执行）
+
+B 节点只运行 `sandbox-agent` 与 `worker`，不运行 API、PostgreSQL、Nginx 或导出任务。
+当前安全组只放行 22，A→B 的 agent 与 B→A 的 PostgreSQL 端口需在安全组放行，或临时使用 SSH 隧道验证。
+
+## 文件
+
+- `docker-compose.yml`：B 节点 agent/worker。
+- `.env.agent` / `.env.worker`：运行期密钥，不提交（`.env.*` 已被忽略）。
+- 镜像：`ospilot-agent:dev`、`ospilot-api:dev`（worker 使用）、`ospilot-toolchain:dev`。
+
+## 低权限数据库角色
+
+脚本只授权 worker 判分需要的表/列；角色口令由部署机生成，不写入仓库。
+完整授权见 `worker-b-grants.sql`。
+
+## SSH 隧道（安全组未开放时的临时验证）
+
+- B→A PostgreSQL：在 B 上执行 `ssh -N -L 127.0.0.1:15432:127.0.0.1:5432 root@10.2.0.3`，worker 的 `DATABASE_URL` 使用 `127.0.0.1:15432`。已用 `ospilot-db-tunnel.service` 做成 systemd 服务。
+- A→B agent：在 A 上执行 `ssh -N -L 127.0.0.1:18070:127.0.0.1:8100 root@10.2.4.11`，A 侧访问 B agent 时使用该本地端口。
+
+正式运行前应改为安全组放行，不使用隧道。当前 A 控制面尚未注册/路由到 B，A→B 隧道只用于后续接入验证。

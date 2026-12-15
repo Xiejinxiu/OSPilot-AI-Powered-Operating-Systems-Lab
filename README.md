@@ -40,7 +40,7 @@
 - `ops/`：Compose、Nginx、Dockerfile、防火墙与部署脚本；
 - 判分队列、租约、`current run`、幂等、快照、编译错误可见、5 终端并行已验证。
 
-验收入口与证据见 [M1 验收记录](docs/implementation/M1验收记录.md)。服务器安全组当前只放行 22，验收需使用 SSH 隧道（文档中有命令）；4 h 稳定性已通过。M2 已实现题库导入、`os-page`/`os-pc`/`os-alloc` 题包、多题作业/草稿/发布、教师端 Web 工作台（题库/组题/日程/改题重判/提交记录/申诉/成绩与调分/导出）、自动重判及失败重试、申诉/人工调分、四类导出与 IDE 模式（见 [M2 进展](docs/implementation/M2进展记录.md)）；`os-banker` semantic、题库草稿/发布/归档与用例编辑 UI、域名/HTTPS、真实 5 人教学试用、B 机与 M3 项尚未完成。
+验收入口与证据见 [M1 验收记录](docs/implementation/M1验收记录.md)。服务器安全组当前只放行 22，验收需使用 SSH 隧道（文档中有命令）；4 h 稳定性已通过。M2 已实现题库导入、`os-page`/`os-pc`/`os-alloc` 题包、多题作业/草稿/发布、教师端 Web 工作台（题库/组题/日程/改题重判/提交记录/申诉/成绩与调分/导出）、自动重判及失败重试、申诉/人工调分、四类导出与 IDE 模式（见 [M2 进展](docs/implementation/M2进展记录.md)）。M3 前置已完成 B 机 agent/worker、低权限 DB 角色与 A/B node affinity 判分（见 [M3 进展](docs/implementation/M3进展记录.md)）；B 8100/8081/5432 私网端口尚未放行，A 控制面尚未路由 B 会话。`os-banker` semantic、题库草稿/发布/归档与用例编辑 UI、域名/HTTPS、真实 5 人教学试用、60 终端与其余 M3 项尚未完成。
 
 > 不要依据旧 README/`docs/archive/18` 判断历史状态；当前进度以 [M1 验收记录](docs/implementation/M1验收记录.md) 与 [11 项目进度](docs/project-plan/11_项目进度跟踪.md) 为准；范围仍以 `docs/project-plan/13` 为准。
 

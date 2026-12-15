@@ -1,0 +1,37 @@
+services:
+  agent:
+    image: ospilot-agent:dev
+    container_name: ospilot-agent-b
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - ./.env.agent
+    environment:
+      NODE_ID: B
+      TERMINAL_IMAGE: ospilot-toolchain:dev
+      IDE_IMAGE: ospilot-ide:dev
+      IDE_QUOTA: "4"
+      SANDBOX_NETWORK: ospilot-sandbox
+      SANDBOX_SUBNET: 172.30.0.0/24
+      CONTROL_NETWORK: bridge
+      DATA_ROOT: /data/oslab
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /data/oslab:/data/oslab
+
+  worker:
+    image: ospilot-api:dev
+    container_name: ospilot-worker-b
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - ./.env.worker
+    environment:
+      WORKER_ID: worker-B
+      WORKER_NODE: B
+      NODE_ID: B
+      REAP_SESSIONS: "0"
+      PROCESS_EXPORTS: "0"
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      - agent

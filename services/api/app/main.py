@@ -1045,6 +1045,7 @@ def enqueue_auto_regrade(
         db.add(
             GradeRun(
                 submission_id=submission.id,
+                node_id=submission.node_id,
                 kind="auto_regrade",
                 status="queued",
                 assignment_question_version_id=to_aqv.id,
@@ -1270,6 +1271,7 @@ def enqueue_manual_regrade(db: Session, submission: Submission, actor_id: uuid.U
     now = now_utc()
     run = GradeRun(
         submission_id=submission.id,
+        node_id=submission.node_id,
         kind="regrade",
         status="queued",
         assignment_question_version_id=aqv.id,
@@ -1570,6 +1572,7 @@ def submit(
         submission = Submission(
             user_id=user.id,
             course_id=a.course_id,
+            node_id=session.node_id,
             assignment_id=a.id,
             assignment_question_id=aq.id,
             assignment_question_version_id=aqv.id,
@@ -1585,6 +1588,7 @@ def submit(
         qv = db.get(QuestionVersion, aqv.question_version_id)
         run = GradeRun(
             submission_id=submission.id,
+            node_id=session.node_id,
             kind="initial",
             status="queued",
             assignment_question_version_id=aqv.id,
@@ -2825,6 +2829,7 @@ def retry_regrade_batch(
             }
         run = GradeRun(
             submission_id=submission.id,
+            node_id=submission.node_id,
             kind="auto_regrade",
             status="queued",
             assignment_question_version_id=to_aqv.id,

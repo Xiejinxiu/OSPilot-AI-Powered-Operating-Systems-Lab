@@ -24,6 +24,9 @@ from .models import (
 )
 
 WORKER_ID = os.environ.get("WORKER_ID", "worker-A")
+WORKER_NODE = os.environ.get("WORKER_NODE", os.environ.get("NODE_ID", "A"))
+REAP_SESSIONS = os.environ.get("REAP_SESSIONS", "1").lower() not in {"0", "false", "no"}
+PROCESS_EXPORTS = os.environ.get("PROCESS_EXPORTS", "1").lower() not in {"0", "false", "no"}
 LEASE_SECONDS = int(os.environ.get("GRADE_LEASE_SECONDS", "600"))
 SESSION_IDLE_SECONDS = int(os.environ.get("SESSION_IDLE_SECONDS", "900"))
 SESSION_DESTROY_SECONDS = int(os.environ.get("SESSION_DESTROY_SECONDS", "7200"))
@@ -178,6 +181,7 @@ def claim_run() -> Optional[tuple]:
                     ),
                 )
             )
+            .filter(GradeRun.node_id == WORKER_NODE)
             .order_by(GradeRun.queued_at.asc())
             .with_for_update(skip_locked=True)
             .first()
@@ -188,6 +192,7 @@ def claim_run() -> Optional[tuple]:
         token = secrets.token_urlsafe(24)
         run.status = "preparing"
         run.worker_id = WORKER_ID
+        run.node_id = WORKER_NODE
         run.lease_token = token
         run.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
         run.attempts = (run.attempts or 0) + 1
@@ -424,7 +429,7 @@ def main() -> None:
     last_reap = 0.0
     while True:
         now = time.monotonic()
-        if REAP_INTERVAL_SECONDS > 0 and now - last_reap >= REAP_INTERVAL_SECONDS:
+        if REAP_SESSIONS and REAP_INTERVAL_SECONDS > 0 and now - last_reap >= REAP_INTERVAL_SECONDS:
             try:
                 reap_sessions()
             except Exception as exc:
@@ -434,6 +439,9 @@ def main() -> None:
         if claimed is not None:
             run_id, lease_token = claimed
             process_run(run_id, lease_token)
+            continue
+        if not PROCESS_EXPORTS:
+            time.sleep(1.0)
             continue
         try:
             export_id = claim_export_job()

@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:464d1540-b931-41e1-82c5-ddec1b41e666",
+  "serialNumber": "urn:uuid:b881aecb-6e9b-484d-be12-b8c8b50aec91",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-15T05:34:03.512764+00:00",
+    "timestamp": "2026-12-15T06:28:56.103768+00:00",
     "tools": [
       {
         "vendor": "OSPilot",
@@ -16,11 +16,11 @@
       "type": "container",
       "bom-ref": "container:ospilot-agent",
       "name": "ospilot-agent:dev",
-      "version": "sha256:8a54a8bc4a6862c1c93ad2dd6edf59add0a5aaacad0fc89d92d435e2f4ffdcbf",
+      "version": "sha256:6725f6479d32dde3592036f2435b4731808e80054d2daf78da480573debe79a4",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "8a54a8bc4a6862c1c93ad2dd6edf59add0a5aaacad0fc89d92d435e2f4ffdcbf"
+          "content": "6725f6479d32dde3592036f2435b4731808e80054d2daf78da480573debe79a4"
         }
       ]
     }
@@ -36,6 +36,19 @@
         {
           "name": "ospilot:package-manager",
           "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/annotated-doc@0.0.7",
+      "name": "annotated-doc",
+      "version": "0.0.7",
+      "purl": "pkg:pypi/annotated-doc@0.0.7",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "pypi"
         }
       ]
     },
@@ -288,10 +301,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/fastapi@0.115.6",
+      "bom-ref": "pkg:pypi/fastapi@0.168.1",
       "name": "fastapi",
-      "version": "0.115.6",
-      "purl": "pkg:pypi/fastapi@0.115.6",
+      "version": "0.168.1",
+      "purl": "pkg:pypi/fastapi@0.168.1",
       "properties": [
         {
           "name": "ospilot:package-manager",
@@ -1185,6 +1198,19 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:pypi/opentelemetry-api@1.46.1",
+      "name": "opentelemetry-api",
+      "version": "1.46.1",
+      "purl": "pkg:pypi/opentelemetry-api@1.46.1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "pypi"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:pypi/packaging@26.4",
       "name": "packaging",
       "version": "26.4",
@@ -1276,10 +1302,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/PyYAML@6.0.4",
+      "bom-ref": "pkg:pypi/PyYAML@6.0.5",
       "name": "PyYAML",
-      "version": "6.0.4",
-      "purl": "pkg:pypi/PyYAML@6.0.4",
+      "version": "6.0.5",
+      "purl": "pkg:pypi/PyYAML@6.0.5",
       "properties": [
         {
           "name": "ospilot:package-manager",
@@ -1354,10 +1380,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/starlette@0.41.3",
+      "bom-ref": "pkg:pypi/starlette@1.10.0",
       "name": "starlette",
-      "version": "0.41.3",
-      "purl": "pkg:pypi/starlette@0.41.3",
+      "version": "1.10.0",
+      "purl": "pkg:pypi/starlette@1.10.0",
       "properties": [
         {
           "name": "ospilot:package-manager",

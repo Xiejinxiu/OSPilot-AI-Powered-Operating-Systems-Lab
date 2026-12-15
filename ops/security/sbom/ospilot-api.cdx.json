@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:40278872-d7f6-4b03-a441-75dccb42e406",
+  "serialNumber": "urn:uuid:48133d79-3b99-4490-ae86-7013e5eee6ad",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-15T05:34:03.068903+00:00",
+    "timestamp": "2026-12-15T06:28:55.700808+00:00",
     "tools": [
       {
         "vendor": "OSPilot",
@@ -16,11 +16,11 @@
       "type": "container",
       "bom-ref": "container:ospilot-api",
       "name": "ospilot-api:dev",
-      "version": "sha256:dc481385400362b5f8d3a042785a02a031d3b747f2f55db0cc5e5bec042b03f5",
+      "version": "sha256:a5a93e02b9c5525d97aaf55764b25898a8935b1a5fd6a4e6a9d1928577167286",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "dc481385400362b5f8d3a042785a02a031d3b747f2f55db0cc5e5bec042b03f5"
+          "content": "a5a93e02b9c5525d97aaf55764b25898a8935b1a5fd6a4e6a9d1928577167286"
         }
       ]
     }
@@ -45,6 +45,19 @@
       "name": "alembic",
       "version": "1.14.0",
       "purl": "pkg:pypi/alembic@1.14.0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "pypi"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/annotated-doc@0.0.7",
+      "name": "annotated-doc",
+      "version": "0.0.7",
+      "purl": "pkg:pypi/annotated-doc@0.0.7",
       "properties": [
         {
           "name": "ospilot:package-manager",
@@ -327,10 +340,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/fastapi@0.115.6",
+      "bom-ref": "pkg:pypi/fastapi@0.168.1",
       "name": "fastapi",
-      "version": "0.115.6",
-      "purl": "pkg:pypi/fastapi@0.115.6",
+      "version": "0.168.1",
+      "purl": "pkg:pypi/fastapi@0.168.1",
       "properties": [
         {
           "name": "ospilot:package-manager",
@@ -1276,6 +1289,19 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:pypi/opentelemetry-api@1.46.1",
+      "name": "opentelemetry-api",
+      "version": "1.46.1",
+      "purl": "pkg:pypi/opentelemetry-api@1.46.1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "pypi"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:pypi/packaging@26.4",
       "name": "packaging",
       "version": "26.4",
@@ -1393,10 +1419,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/PyJWT@2.10.1",
+      "bom-ref": "pkg:pypi/PyJWT@2.15.1",
       "name": "PyJWT",
-      "version": "2.10.1",
-      "purl": "pkg:pypi/PyJWT@2.10.1",
+      "version": "2.15.1",
+      "purl": "pkg:pypi/PyJWT@2.15.1",
       "properties": [
         {
           "name": "ospilot:package-manager",
@@ -1419,10 +1445,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/python-multipart@0.0.20",
+      "bom-ref": "pkg:pypi/python-multipart@0.0.34",
       "name": "python-multipart",
-      "version": "0.0.20",
-      "purl": "pkg:pypi/python-multipart@0.0.20",
+      "version": "0.0.34",
+      "purl": "pkg:pypi/python-multipart@0.0.34",
       "properties": [
         {
           "name": "ospilot:package-manager",
@@ -1510,10 +1536,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/starlette@0.41.3",
+      "bom-ref": "pkg:pypi/starlette@1.10.0",
       "name": "starlette",
-      "version": "0.41.3",
-      "purl": "pkg:pypi/starlette@0.41.3",
+      "version": "1.10.0",
+      "purl": "pkg:pypi/starlette@1.10.0",
       "properties": [
         {
           "name": "ospilot:package-manager",

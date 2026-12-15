@@ -74,23 +74,22 @@
     },
     {
       "image": "ospilot-agent",
-      "matches": 264,
+      "matches": 257,
       "severity": {
-        "Medium": 95,
-        "High": 94,
+        "High": 91,
+        "Medium": 92,
         "Negligible": 55,
-        "Low": 20
+        "Low": 19
       }
     },
     {
       "image": "ospilot-api",
-      "matches": 288,
+      "matches": 258,
       "severity": {
-        "Medium": 105,
-        "High": 102,
+        "High": 91,
+        "Medium": 92,
         "Negligible": 55,
-        "Critical": 1,
-        "Low": 25
+        "Low": 20
       }
     },
     {
@@ -1243,15 +1242,6 @@
       "version": "7.0.6",
       "fix": [
         "7.1.0"
-      ]
-    },
-    {
-      "image": "ospilot-api",
-      "id": "GHSA-ffc3-869f-jxw9",
-      "package": "pyjwt",
-      "version": "2.10.1",
-      "fix": [
-        "2.14.0"
       ]
     },
     {

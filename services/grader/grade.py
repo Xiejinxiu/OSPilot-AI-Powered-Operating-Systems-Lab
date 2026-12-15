@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,9 @@ PUBLIC = LAB / "public"
 SNAPSHOT = Path(os.environ.get("SNAPSHOT_PATH", "/input/snapshot.tar.zst"))
 MAX_SCORE = int(os.environ.get("MAX_SCORE", "100"))
 HEADER = "PID ARRIVAL BURST PRIORITY START FINISH WAITING TURNAROUND RESPONSE"
+PAGE_REF_RE = re.compile(r"^REF (-?\d+) (FAULT|HIT) evict=(-|\d+) frames=\[([^\]]*)\]$")
+PAGE_FAULTS_RE = re.compile(r"^FAULTS (\d+)$")
+PAGE_HITS_RE = re.compile(r"^HITS (\d+)$")
 
 
 def emit(payload: dict) -> None:
@@ -113,6 +117,104 @@ def parse_output(text: str) -> dict:
     if index != len(lines) - 1:
         raise ValueError("extra output")
     return {"rows": rows, "averages": averages, "segments": segments}
+
+
+def case_argv(binary: Path, config: dict) -> list[str]:
+    argv = config.get("argv")
+    if isinstance(argv, list) and argv:
+        return [str(binary)] + [str(item) for item in argv]
+    policy = str(config.get("policy", "FCFS"))
+    quantum = config.get("quantum")
+    return [str(binary), policy] + ([str(quantum)] if quantum is not None else [])
+
+
+def parse_page_input(text: str) -> tuple[int, int, list[int]]:
+    tokens = text.split()
+    if len(tokens) < 2:
+        raise ValueError("missing page input header")
+    frames = int(tokens[0])
+    n = int(tokens[1])
+    if frames <= 0 or n < 0:
+        raise ValueError("invalid page input header")
+    if len(tokens) < 2 + n:
+        raise ValueError("missing pages")
+    pages = [int(item) for item in tokens[2 : 2 + n]]
+    if any(page < 0 for page in pages):
+        raise ValueError("negative page")
+    return frames, n, pages
+
+
+def parse_page_output(text: str) -> dict:
+    lines = [line.strip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if line.strip()]
+    if len(lines) < 2:
+        raise ValueError("missing page summary")
+    faults_match = PAGE_FAULTS_RE.match(lines[-2])
+    hits_match = PAGE_HITS_RE.match(lines[-1])
+    if not faults_match or not hits_match:
+        raise ValueError("bad page summary")
+    rows = []
+    for line in lines[:-2]:
+        match = PAGE_REF_RE.match(line)
+        if not match:
+            raise ValueError("bad REF line")
+        frames_text = match.group(4)
+        frames = [None if item == "-" else int(item) for item in frames_text.split(",")] if frames_text else []
+        rows.append(
+            {
+                "page": int(match.group(1)),
+                "status": match.group(2),
+                "evict": None if match.group(3) == "-" else int(match.group(3)),
+                "frames": frames,
+            }
+        )
+    return {"rows": rows, "faults": int(faults_match.group(1)), "hits": int(hits_match.group(1))}
+
+
+def check_page_invariants(parsed: dict, n: int, frames_count: int) -> tuple[bool, str]:
+    rows = parsed["rows"]
+    if len(rows) != n:
+        return False, "invalid page row count"
+    previous: list[int | None] = [None] * frames_count
+    for row in rows:
+        frames = row["frames"]
+        if len(frames) != frames_count:
+            return False, "frame count mismatch"
+        if any(page is not None and page < 0 for page in frames):
+            return False, "negative frame page"
+        present = [page for page in frames if page is not None]
+        if len(set(present)) != len(present):
+            return False, "duplicate frame page"
+        if row["status"] == "HIT":
+            if row["evict"] is not None:
+                return False, "hit must not evict"
+            if row["page"] not in present or frames != previous:
+                return False, "invalid hit transition"
+        else:
+            if row["page"] in [page for page in previous if page is not None]:
+                return False, "fault page already present"
+            empty = [index for index, page in enumerate(previous) if page is None]
+            if empty:
+                if row["evict"] is not None:
+                    return False, "empty frame must not evict"
+                expected = list(previous)
+                expected[empty[0]] = row["page"]
+                if frames != expected:
+                    return False, "invalid empty-frame fill"
+            else:
+                evict = row["evict"]
+                if evict is None or evict not in previous:
+                    return False, "invalid eviction"
+                expected = [row["page"] if page == evict else page for page in previous]
+                if frames != expected:
+                    return False, "invalid replacement transition"
+        previous = list(frames)
+    faults = sum(1 for row in rows if row["status"] == "FAULT")
+    hits = sum(1 for row in rows if row["status"] == "HIT")
+    if faults + hits != n:
+        return False, "hits+faults mismatch"
+    if parsed["faults"] != faults or parsed["hits"] != hits:
+        return False, "summary mismatch"
+    return True, ""
 
 
 def check_format(parsed: dict) -> bool:
@@ -250,6 +352,7 @@ def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
     if PUBLIC.exists():
         shutil.copytree(PUBLIC, BUILD, dirs_exist_ok=True)
     student_may_change_makefile = bool(manifest.get("build", {}).get("student_may_change_makefile", False))
+    binary_name = str(manifest.get("build", {}).get("binary", "sched"))
     for root, dirs, files in os.walk(SUBMISSION):
         dirs[:] = [d for d in dirs if d not in {".git"}]
         for filename in files:
@@ -257,12 +360,12 @@ def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
             rel = source.relative_to(SUBMISSION)
             if rel.as_posix() == "Makefile" and not student_may_change_makefile:
                 continue
-            if rel.as_posix() == "sched":
+            if rel.as_posix() in {binary_name, binary_name + ".exe"}:
                 continue
             destination = BUILD / rel
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
-    for stale in (BUILD / "sched",):
+    for stale in (BUILD / binary_name, BUILD / (binary_name + ".exe")):
         stale.unlink(missing_ok=True)
     cmd = manifest.get("build", {}).get("cmd", ["make"])
     if not isinstance(cmd, list) or not cmd:
@@ -283,7 +386,6 @@ def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
         return False, "build timeout", BUILD
     except FileNotFoundError:
         fail_platform("toolchain_missing_build_tool")
-    binary_name = str(manifest.get("build", {}).get("binary", "sched"))
     binary = BUILD / binary_name
     if not binary.exists() and (BUILD / (binary_name + ".exe")).exists():
         binary = BUILD / (binary_name + ".exe")
@@ -354,32 +456,54 @@ def main() -> None:
         timeout = max(1, timeout_ms // 1000)
         try:
             if config.get("check") == "format":
-                policy = str(config.get("policy", "FCFS"))
-                quantum = config.get("quantum")
                 input_file = case.get("input")
                 if not input_file:
                     fail_platform("format_input_missing")
                 input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
-                argv = [str(binary), policy] + ([str(quantum)] if quantum is not None else [])
+                argv = case_argv(binary, config)
                 rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
                 if timed_out or rc != 0:
                     raise ValueError("format command failed")
                 parsed = parse_output(stdout)
                 ok = check_format(parsed)
                 message = "" if ok else "format check failed"
-            elif str(case.get("validator", "stdout")) == "invariant" or config.get("suite") == "sched_invariants":
+            elif str(case.get("validator", "stdout")) == "invariant" and config.get("suite") == "page_invariants":
                 ok = True
                 message = ""
                 for probe in config.get("probes", []):
-                    policy = str(probe.get("policy", "FCFS"))
-                    quantum = probe.get("quantum")
                     input_file = probe.get("input")
                     if not input_file:
                         ok = False
                         message = "invariant input missing"
                         break
                     input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
-                    argv = [str(binary), policy] + ([str(quantum)] if quantum is not None else [])
+                    argv = case_argv(binary, probe)
+                    rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
+                    if timed_out or rc != 0:
+                        ok = False
+                        message = "page invariant probe failed"
+                        break
+                    try:
+                        frames_count, n, _pages = parse_page_input(input_text)
+                        parsed = parse_page_output(stdout)
+                        ok, message = check_page_invariants(parsed, n, frames_count)
+                    except (ValueError, KeyError, IndexError) as exc:
+                        ok = False
+                        message = f"page invariant parse failed: {exc}"
+                    if not ok:
+                        break
+            elif str(case.get("validator", "stdout")) == "invariant" or config.get("suite") == "sched_invariants":
+                ok = True
+                message = ""
+                for probe in config.get("probes", []):
+                    policy = str(probe.get("policy", "FCFS"))
+                    input_file = probe.get("input")
+                    if not input_file:
+                        ok = False
+                        message = "invariant input missing"
+                        break
+                    input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
+                    argv = case_argv(binary, probe)
                     rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
                     if timed_out or rc != 0:
                         ok = False
@@ -391,15 +515,13 @@ def main() -> None:
                         message = f"{policy}: {message}"
                         break
             else:
-                policy = str(config.get("policy", "FCFS"))
-                quantum = config.get("quantum")
                 input_file = case.get("input")
                 expected_file = case.get("expected")
                 if not input_file or not expected_file:
                     fail_platform("validation_asset_missing")
                 input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
                 expected = safe_path(PRIVATE, expected_file).read_text(encoding="utf-8")
-                argv = [str(binary), policy] + ([str(quantum)] if quantum is not None else [])
+                argv = case_argv(binary, config)
                 rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
                 if timed_out or rc != 0:
                     ok = False

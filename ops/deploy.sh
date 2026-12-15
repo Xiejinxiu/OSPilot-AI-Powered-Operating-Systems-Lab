@@ -20,3 +20,4 @@ done
 docker compose --env-file .env -f ops/docker-compose.yml run --rm --no-deps api alembic upgrade head
 docker compose --env-file .env -f ops/docker-compose.yml up -d
 docker compose --env-file .env -f ops/docker-compose.yml exec -T api python -m app.bootstrap
+docker compose --env-file .env -f ops/docker-compose.yml exec -T api python -m app.seed_questions

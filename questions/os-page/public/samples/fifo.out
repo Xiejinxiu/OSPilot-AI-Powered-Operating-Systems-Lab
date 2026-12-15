@@ -1,0 +1,8 @@
+REF 1 FAULT evict=- frames=[1,-,-]
+REF 2 FAULT evict=- frames=[1,2,-]
+REF 3 FAULT evict=- frames=[1,2,3]
+REF 1 HIT evict=- frames=[1,2,3]
+REF 4 FAULT evict=1 frames=[4,2,3]
+REF 2 HIT evict=- frames=[4,2,3]
+FAULTS 4
+HITS 2

@@ -19,6 +19,16 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - /data/oslab:/data/oslab
 
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ospilot-nginx-b
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - agent
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+
   worker:
     image: ospilot-api:dev
     container_name: ospilot-worker-b

@@ -489,6 +489,8 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [publishOnImport, setPublishOnImport] = useState(true);
+  const [replaceDraft, setReplaceDraft] = useState(false);
+  const [caseSaving, setCaseSaving] = useState(false);
   const [versionBusy, setVersionBusy] = useState("");
   const [caseDetail, setCaseDetail] = useState<(BankVersionDetail & { questionId: string }) | null>(null);
   const [error, setError] = useState("");
@@ -506,13 +508,14 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
       const form = new FormData();
       form.append("file", file);
       form.append("publish", publishOnImport ? "true" : "false");
+      form.append("replaceDraft", replaceDraft ? "true" : "false");
       const response = await authFetch("/questions/import", { method: "POST", body: form });
       if (!response.ok) throw new Error(await responseError(response));
       const body = (await response.json()) as {
-        imported: { question: string; version: number; title: string; created: boolean; status?: string }[];
+        imported: { question: string; version: number; title: string; created: boolean; replaced?: boolean; status?: string }[];
       };
       const summary = body.imported
-        .map((item) => `${item.question} v${item.version}${item.created ? "（新建）" : "（已存在）"}${item.status ? ` ${item.status}` : ""}`)
+        .map((item) => `${item.question} v${item.version}${item.replaced ? "（覆盖草稿）" : item.created ? "（新建）" : "（已存在）"}${item.status ? ` ${item.status}` : ""}`)
         .join("，");
       setNotice(`导入完成：${summary}`);
       setFile(null);
@@ -552,6 +555,46 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
     }
   };
 
+  const saveCasePoints = async () => {
+    if (!caseDetail) return;
+    setCaseSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const cases = caseDetail.cases
+        .filter((item) => item.kind === "validation")
+        .map((item) => ({ testId: item.testId, points: item.points }));
+      const detail = await apiJson<BankVersionDetail>(
+        `/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cases }),
+        },
+      );
+      setCaseDetail({ ...detail, questionId: caseDetail.questionId });
+      setNotice(`v${detail.version} 用例分值已保存，content hash 已更新`);
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCaseSaving(false);
+    }
+  };
+
+  const setCasePoints = (testId: string, points: number) => {
+    if (!caseDetail) return;
+    setCaseDetail({
+      ...caseDetail,
+      cases: caseDetail.cases.map((item) => (item.testId === testId ? { ...item, points: Number.isFinite(points) ? points : 0 } : item)),
+    });
+  };
+
+  const caseTotal =
+    caseDetail?.cases
+      .filter((item) => item.kind === "validation")
+      .reduce((sum, item) => sum + item.points, 0) ?? 0;
+
   return (
     <>
       <div className="card">
@@ -576,6 +619,14 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
               onChange={(event) => setPublishOnImport(event.target.checked)}
             />
             导入后直接发布
+          </label>
+          <label className="row" title="仅允许覆盖同 id/version 的草稿版本；已发布版本不可覆盖">
+            <input
+              type="checkbox"
+              checked={replaceDraft}
+              onChange={(event) => setReplaceDraft(event.target.checked)}
+            />
+            覆盖同版本草稿
           </label>
           <button disabled={busy || !file} onClick={() => void importQuestions()}>
             {busy ? "导入中…" : "导入题目包"}
@@ -640,7 +691,9 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
           </table>
           {caseDetail && caseDetail.questionId === question.id && (
             <div style={{ marginTop: 12 }}>
-              <h4 style={{ margin: "0 0 8px" }}>v{caseDetail.version} 用例（只读）</h4>
+              <h4 style={{ margin: "0 0 8px" }}>
+                v{caseDetail.version} 用例（{caseDetail.status === "draft" ? "草稿可编辑分值" : "只读"}）
+              </h4>
               <table>
                 <thead><tr><th>用例</th><th>类型</th><th>分值</th><th>层</th><th>validator</th><th>input</th><th>expected</th></tr></thead>
                 <tbody>
@@ -648,7 +701,19 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
                     <tr key={item.id}>
                       <td>{item.testId}</td>
                       <td>{item.kind}</td>
-                      <td>{item.points}</td>
+                      <td>
+                        {caseDetail.status === "draft" && item.kind === "validation" ? (
+                          <input
+                            type="number"
+                            min={0}
+                            value={item.points}
+                            style={{ width: 80 }}
+                            onChange={(event) => setCasePoints(item.testId, Number(event.target.value))}
+                          />
+                        ) : (
+                          item.points
+                        )}
+                      </td>
                       <td>{item.layer}</td>
                       <td>{item.validator}</td>
                       <td>{item.inputKey ?? "—"}</td>
@@ -657,7 +722,21 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
                   ))}
                 </tbody>
               </table>
-              <div className="muted">修改题目内容请导入新的 question_version；已发布版本不会被覆盖。</div>
+              {caseDetail.status === "draft" && (
+                <div className="row" style={{ marginTop: 8 }}>
+                  <span className="muted">validation 合计 {caseTotal} / {caseDetail.maxScore}</span>
+                  <button
+                    disabled={caseSaving || caseTotal !== caseDetail.maxScore}
+                    onClick={() => void saveCasePoints()}
+                  >
+                    {caseSaving ? "保存中…" : "保存用例分值"}
+                  </button>
+                </div>
+              )}
+              <div className="muted" style={{ marginTop: 8 }}>
+                草稿可调整用例分值或勾选“覆盖同版本草稿”重新导入包；input/expected 文件内容通过覆盖草稿更新。
+                已发布版本不可覆盖，改题请导入新的 question_version。
+              </div>
             </div>
           )}
         </div>

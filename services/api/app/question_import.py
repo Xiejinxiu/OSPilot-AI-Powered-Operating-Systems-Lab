@@ -298,7 +298,16 @@ def _refresh_question_status(db: Session, question: Question) -> None:
         question.status = "archived"
 
 
-def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes, publish: bool = True) -> list[dict]:
+def _restore_replaced(replaced_dirs: list[tuple[Path, Path]]) -> None:
+    for dst, backup in replaced_dirs:
+        shutil.rmtree(dst, ignore_errors=True)
+        if backup.exists():
+            shutil.move(str(backup), str(dst))
+
+
+def import_question_batch(
+    db: Session, actor_id: uuid.UUID, content: bytes, publish: bool = True, replace_draft: bool = False
+) -> list[dict]:
     if not content:
         raise HTTPException(status_code=400, detail="uploaded file is empty")
     if len(content) > MAX_IMPORT_BYTES:
@@ -309,6 +318,7 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes, publ
     labs_root = Path(settings.labs_root)
     staging = Path(tempfile.mkdtemp(prefix="import-", dir=str(imports_root)))
     copied_dirs: list[Path] = []
+    replaced_dirs: list[tuple[Path, Path]] = []
     try:
         _extract_zip(content, staging)
         package_roots = _discover_packages(staging)
@@ -324,10 +334,14 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes, publ
             existing = _existing_version(db, question, item["version"])
             if existing is not None:
                 existing_lab = Path(existing.package_path) if existing.package_path else labs_root / str(existing.id)
-                if not existing_lab.is_dir() or _package_hash(existing_lab) != item["package_hash"]:
+                different = not existing_lab.is_dir() or _package_hash(existing_lab) != item["package_hash"]
+                if different and not (replace_draft and existing.status == "draft"):
                     raise HTTPException(
                         status_code=409,
-                        detail=f"question {key[0]} v{key[1]} already exists with different content",
+                        detail=(
+                            f"question {key[0]} v{key[1]} already exists with different content; "
+                            "only a draft can be replaced"
+                        ),
                     )
                 if existing.status == "archived" and publish:
                     raise HTTPException(
@@ -342,6 +356,102 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes, publ
             question = db.query(Question).filter(Question.slug == item["question_id"]).first()
             existing = _existing_version(db, question, item["version"])
             if existing is not None:
+                existing_lab = Path(existing.package_path) if existing.package_path else labs_root / str(existing.id)
+                different = not existing_lab.is_dir() or _package_hash(existing_lab) != item["package_hash"]
+                if different:
+                    # The validation phase guarantees this is a draft.
+                    category = db.query(QuestionCategory).filter(QuestionCategory.code == item["category_code"]).first()
+                    if category is None:
+                        category = QuestionCategory(code=item["category_code"], name=item["category_name"])
+                        db.add(category)
+                        db.flush()
+                    if question is not None:
+                        question.title = item["title"]
+                        question.category_id = category.id
+                        if publish:
+                            question.status = "published"
+                        elif question.status != "published":
+                            question.status = "draft"
+                    existing.content_hash = item["package_hash"]
+                    existing.max_score = item["max_score"]
+                    existing.rubric = {
+                        "partial_credit": item["partial_credit"],
+                        "env_profile": item["env_profile"],
+                    }
+                    existing.rubric_version = item["rubric_version"]
+                    existing.env_profile = item["env_profile"]
+                    existing.gdb_required = item["gdb_required"]
+                    if publish:
+                        existing.status = "published"
+                        existing.published_at = now
+                        if question is not None:
+                            _refresh_question_status(db, question)
+                    db.query(QuestionCase).filter(QuestionCase.question_version_id == existing.id).delete(
+                        synchronize_session=False
+                    )
+                    db.flush()
+                    for case in [*item["samples"], *item["validations"]]:
+                        db.add(
+                            QuestionCase(
+                                question_version_id=existing.id,
+                                test_id=case["test_id"],
+                                kind=case["kind"],
+                                points=case["points"],
+                                layer=case["layer"],
+                                validator=case["validator"],
+                                config=case["config"],
+                                input_key=case["input_key"],
+                                expected_key=case["expected_key"],
+                                ordinal=case["ordinal"],
+                                timeout_ms=case["timeout_ms"],
+                                dependencies=case["dependencies"],
+                            )
+                        )
+                    backup_dir = existing_lab.with_name(existing_lab.name + ".old")
+                    tmp_dir = existing_lab.with_name(existing_lab.name + ".replace")
+                    shutil.rmtree(backup_dir, ignore_errors=True)
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                    existing_lab.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copytree(package_root, tmp_dir)
+                    if existing_lab.exists():
+                        shutil.move(str(existing_lab), str(backup_dir))
+                    shutil.move(str(tmp_dir), str(existing_lab))
+                    existing.package_path = str(existing_lab)
+                    replaced_dirs.append((existing_lab, backup_dir))
+                    db.add(
+                        AuditLog(
+                            actor_id=actor_id,
+                            action="question.replace_draft",
+                            resource_type="question_version",
+                            resource_id=str(existing.id),
+                            request_id=str(uuid.uuid4()),
+                            after_summary={
+                                "question": item["question_id"],
+                                "version": item["version"],
+                                "title": item["title"],
+                                "maxScore": item["max_score"],
+                                "contentHash": item["package_hash"],
+                                "created": False,
+                                "replaced": True,
+                                "status": existing.status,
+                            },
+                            result="ok",
+                        )
+                    )
+                    results.append(
+                        {
+                            "questionId": str(question.id) if question else None,
+                            "questionVersionId": str(existing.id),
+                            "question": item["question_id"],
+                            "version": item["version"],
+                            "title": item["title"],
+                            "maxScore": item["max_score"],
+                            "created": False,
+                            "replaced": True,
+                            "status": existing.status,
+                        }
+                    )
+                    continue
                 if existing.status == "draft" and publish:
                     existing.status = "published"
                     existing.published_at = now
@@ -474,14 +584,18 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes, publ
                 }
             )
         db.commit()
+        for _dst, backup in replaced_dirs:
+            shutil.rmtree(backup, ignore_errors=True)
         return results
     except IntegrityError as exc:
         db.rollback()
+        _restore_replaced(replaced_dirs)
         for directory in copied_dirs:
             shutil.rmtree(directory, ignore_errors=True)
         raise HTTPException(status_code=409, detail=f"question import conflict: {exc.orig}") from exc
     except Exception:
         db.rollback()
+        _restore_replaced(replaced_dirs)
         for directory in copied_dirs:
             shutil.rmtree(directory, ignore_errors=True)
         raise

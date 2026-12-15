@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+import yaml
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
@@ -24,7 +25,7 @@ from .agent_client import agent_health, create_sandbox, delete_sandbox, health_s
 from .config import get_settings
 from .db import SessionLocal
 from .exports import export_file_path, export_view
-from .question_import import import_question_batch
+from .question_import import _package_hash, import_question_batch
 from .models import (
     Appeal,
     Assignment,
@@ -136,6 +137,16 @@ class AssignmentCreateRequest(BaseModel):
     opens_at: Optional[datetime] = Field(default=None, alias="opensAt")
     due_at: Optional[datetime] = Field(default=None, alias="dueAt")
     model_config = ConfigDict(populate_by_name=True)
+
+
+class QuestionCasePoints(BaseModel):
+    test_id: str = Field(alias="testId")
+    points: int = Field(ge=0)
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuestionCasePointsRequest(BaseModel):
+    cases: list[QuestionCasePoints]
 
 
 class NodeFenceRequest(BaseModel):
@@ -836,6 +847,68 @@ def question_version_detail(
     }
 
 
+@app.patch("/api/v1/questions/{question_id}/versions/{version}/cases")
+def update_question_case_points(
+    question_id: uuid.UUID,
+    version: int,
+    payload: QuestionCasePointsRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status_code=404, detail="question not found")
+    qv = (
+        db.query(QuestionVersion)
+        .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == version)
+        .first()
+    )
+    if not qv:
+        raise HTTPException(status_code=404, detail="question version not found")
+    if qv.status != "draft":
+        raise HTTPException(status_code=409, detail="published/archived question versions are immutable")
+    cases = (
+        db.query(QuestionCase)
+        .filter(QuestionCase.question_version_id == qv.id, QuestionCase.kind == "validation")
+        .all()
+    )
+    by_id = {case.test_id: case for case in cases}
+    submitted = {item.test_id: item.points for item in payload.cases}
+    if len(submitted) != len(payload.cases) or set(submitted) != set(by_id):
+        raise HTTPException(status_code=400, detail="all validation cases must be supplied exactly once")
+    if sum(submitted.values()) != qv.max_score:
+        raise HTTPException(status_code=409, detail="validation points must sum to max_score")
+    lab_dir = Path(qv.package_path) if qv.package_path else Path(settings.labs_root) / str(qv.id)
+    yaml_path = lab_dir / "question.yaml"
+    if not yaml_path.is_file():
+        raise HTTPException(status_code=409, detail="question package is missing")
+    manifest = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise HTTPException(status_code=409, detail="question.yaml is invalid")
+    validations = manifest.get("validations") or []
+    manifest_ids = {str(item.get("id")) for item in validations if isinstance(item, dict)}
+    if manifest_ids != set(by_id):
+        raise HTTPException(status_code=409, detail="question package cases do not match database")
+    before = {case.test_id: case.points for case in cases}
+    for item in validations:
+        if isinstance(item, dict) and str(item.get("id")) in submitted:
+            item["points"] = submitted[str(item.get("id"))]
+    for test_id, points in submitted.items():
+        by_id[test_id].points = points
+    yaml_path.write_text(yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    qv.content_hash = _package_hash(lab_dir)
+    audit(
+        db,
+        user.id,
+        "question.case_points",
+        "question_version",
+        str(qv.id),
+        after={"version": qv.version, "before": before, "after": submitted, "contentHash": qv.content_hash},
+    )
+    db.commit()
+    return question_version_detail(question_id, version, user, db)
+
+
 def refresh_question_status(db: Session, question: Question) -> None:
     statuses = {
         row[0]
@@ -919,11 +992,12 @@ def archive_question_version(
 async def import_questions(
     file: UploadFile = File(...),
     publish: bool = Form(True),
+    replace_draft: bool = Form(False, alias="replaceDraft"),
     user: User = Depends(require_roles("teacher", "admin")),
     db: Session = Depends(get_db),
 ) -> dict:
     content = await file.read()
-    imported = import_question_batch(db, user.id, content, publish=publish)
+    imported = import_question_batch(db, user.id, content, publish=publish, replace_draft=replace_draft)
     return {"imported": imported}
 
 

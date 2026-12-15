@@ -10,8 +10,10 @@ from sqlalchemy.orm import Session
 
 from .agent_client import delete_sandbox, grade_run, health_sandbox, stop_sandbox
 from .db import SessionLocal
+from .exports import process_export_job
 from .models import (
     AuditLog,
+    ExportJob,
     GradeEvent,
     GradeRun,
     LabSession,
@@ -366,6 +368,58 @@ def process_run(run_id: str, lease_token: str) -> None:
         db.close()
 
 
+def claim_export_job() -> Optional[str]:
+    db = SessionLocal()
+    try:
+        now = utcnow()
+        stale = (
+            db.query(ExportJob)
+            .filter(
+                ExportJob.status == "processing",
+                ExportJob.started_at.is_not(None),
+                ExportJob.started_at < now - timedelta(minutes=10),
+            )
+            .all()
+        )
+        for job in stale:
+            job.status = "failed"
+            job.error = "worker lease expired"
+            job.finished_at = now
+            db.add(
+                AuditLog(
+                    actor_id=job.requested_by,
+                    action="export.fail",
+                    resource_type="export_job",
+                    resource_id=str(job.id),
+                    course_id=job.course_id,
+                    request_id=WORKER_ID,
+                    before_summary={"status": "processing"},
+                    after_summary={"status": "failed", "error": job.error},
+                    result="error",
+                )
+            )
+        if stale:
+            db.commit()
+        job = (
+            db.query(ExportJob)
+            .filter(ExportJob.status == "queued")
+            .order_by(ExportJob.created_at.asc())
+            .with_for_update(skip_locked=True)
+            .first()
+        )
+        if job is None:
+            return None
+        job.status = "processing"
+        job.started_at = now
+        db.commit()
+        return str(job.id)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def main() -> None:
     last_reap = 0.0
     while True:
@@ -377,11 +431,22 @@ def main() -> None:
                 print(f"reaper loop error: {exc}", flush=True)
             last_reap = now
         claimed = claim_run()
-        if claimed is None:
-            time.sleep(1.0)
+        if claimed is not None:
+            run_id, lease_token = claimed
+            process_run(run_id, lease_token)
             continue
-        run_id, lease_token = claimed
-        process_run(run_id, lease_token)
+        try:
+            export_id = claim_export_job()
+        except Exception as exc:
+            print(f"export claim error: {exc}", flush=True)
+            export_id = None
+        if export_id is not None:
+            try:
+                process_export_job(export_id)
+            except Exception as exc:
+                print(f"export worker error: {exc}", flush=True)
+            continue
+        time.sleep(1.0)
 
 
 if __name__ == "__main__":

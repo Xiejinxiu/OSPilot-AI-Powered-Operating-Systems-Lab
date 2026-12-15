@@ -47,11 +47,15 @@ services:
     restart: unless-stopped
     env_file:
       - ../.env
+    environment:
+      DATA_ROOT: /data/oslab
     depends_on:
       postgres:
         condition: service_healthy
       api:
         condition: service_started
+    volumes:
+      - /data/oslab:/data/oslab
     command: ["python", "-m", "app.worker"]
 
   agent:

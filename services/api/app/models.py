@@ -390,6 +390,30 @@ class Appeal(Base):
     resolved_at = Column(DateTime(timezone=True), nullable=True)
 
 
+class ExportJob(Base):
+    __tablename__ = "export_jobs"
+    __table_args__ = (
+        Index("ix_export_jobs_requested_created", "requested_by", "created_at"),
+        Index("ix_export_jobs_status_created", "status", "created_at"),
+    )
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    requested_by = Column(PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    course_id = Column(PGUUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False)
+    type = Column(String(32), nullable=False)
+    format = Column(String(16), nullable=False)
+    filters = Column(JSONB, nullable=False, default=dict)
+    status = Column(String(16), nullable=False, default="queued")
+    file_key = Column(String(512), nullable=True)
+    file_name = Column(String(256), nullable=True)
+    row_count = Column(Integer, nullable=False, default=0)
+    error = Column(Text, nullable=True)
+    data_cutoff_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = (Index("ix_audit_course_created", "course_id", "created_at"),)

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { API, apiJson, authFetch, newIdempotencyKey, refreshAccessToken, setToken } from "./api";
 import StudentAppealPanel from "./StudentAppeals";
+import StudentExports from "./StudentExports";
 import TeacherWorkspace from "./TeacherWorkspace";
 
 type Role = "student" | "teacher" | "admin";
@@ -467,6 +468,7 @@ function App() {
               <div className="muted">
                 自动总分 {grade.student.autoTotal} · 人工调整 {grade.student.adjustmentTotal >= 0 ? `+${grade.student.adjustmentTotal}` : grade.student.adjustmentTotal}
               </div>
+              <StudentExports courseId={grade.courseId} />
             </div>
           ))}
         </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { apiJson } from "./api";
+import { apiJson, authFetch } from "./api";
 
 type Course = {
   id: string;
@@ -405,6 +405,270 @@ export function GradesPanel({ courses }: { courses: Course[] }) {
           </table>
           {gradebook.students.length === 0 && <div className="muted" style={{ marginTop: 12 }}>该课程没有学生。</div>}
         </>
+      )}
+    </div>
+  );
+}
+
+type ExportJob = {
+  id: string;
+  type: string;
+  format: string;
+  status: string;
+  fileName: string | null;
+  rowCount: number;
+  error: string | null;
+  createdAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  expiresAt: string | null;
+  downloadAvailable: boolean;
+};
+
+const EXPORT_TYPE_TEXT: Record<string, string> = {
+  gradebook: "成绩单",
+  question: "单题成绩",
+  submissions: "提交明细",
+  cases: "用例结果",
+};
+
+const EXPORT_STATUS_TEXT: Record<string, string> = {
+  queued: "排队中",
+  processing: "生成中",
+  done: "完成",
+  failed: "失败",
+};
+
+export function ExportsPanel({ courses }: { courses: Course[] }) {
+  const [courseId, setCourseId] = useState("");
+  const [type, setType] = useState("gradebook");
+  const [format, setFormat] = useState("xlsx");
+  const [questionId, setQuestionId] = useState("");
+  const [studentId, setStudentId] = useState("");
+  const [gradebook, setGradebook] = useState<Gradebook | null>(null);
+  const [jobs, setJobs] = useState<ExportJob[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const [pollKey, setPollKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (!courseId && courses.length > 0) setCourseId(courses[0].id);
+  }, [courseId, courses]);
+
+  useEffect(() => {
+    if (!courseId) {
+      setGradebook(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await apiJson<Gradebook>(`/teacher/courses/${courseId}/gradebook`);
+        if (cancelled) return;
+        setGradebook(data);
+        setQuestionId("");
+        setStudentId("");
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId]);
+
+  useEffect(() => {
+    if (!activeId) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const job = await apiJson<ExportJob>(`/exports/${activeId}`);
+        if (cancelled) return;
+        setJobs((prev) => [job, ...prev.filter((item) => item.id !== job.id)]);
+        if (job.status === "queued" || job.status === "processing") {
+          timer = window.setTimeout(() => void tick(), 1500);
+        }
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      }
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [activeId, pollKey]);
+
+  const create = async () => {
+    if (!courseId) {
+      setError("请选择课程");
+      return;
+    }
+    if (type === "question" && !questionId) {
+      setError("单题成绩导出必须选择题目");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const payload: Record<string, string> = { courseId, type, format };
+      if (questionId && type !== "gradebook") payload.assignmentQuestionId = questionId;
+      if (studentId) payload.studentId = studentId;
+      const job = await apiJson<ExportJob>("/exports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      setJobs((prev) => [job, ...prev.filter((item) => item.id !== job.id)]);
+      setActiveId(job.id);
+      setPollKey((value) => value + 1);
+      setNotice("导出任务已创建，正在后台生成");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retry = async (job: ExportJob) => {
+    setError("");
+    setNotice("");
+    try {
+      const newJob = await apiJson<ExportJob>(`/exports/${job.id}/retry`, { method: "POST" });
+      setJobs((prev) => [newJob, ...prev.filter((item) => item.id !== newJob.id)]);
+      setActiveId(newJob.id);
+      setPollKey((value) => value + 1);
+      setNotice("导出任务已重新排队");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const download = async (job: ExportJob) => {
+    setError("");
+    try {
+      const response = await authFetch(`/exports/${job.id}/download`);
+      if (!response.ok) {
+        let detail = String(response.status);
+        try {
+          const body = await response.json();
+          detail = body.detail ?? detail;
+        } catch {
+          // ignore
+        }
+        throw new Error(String(detail));
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = job.fileName ?? "export";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const showQuestionFilter = type === "question" || type === "submissions" || type === "cases";
+
+  return (
+    <div className="card">
+      <div className="row space">
+        <div>
+          <h3 style={{ margin: 0 }}>导出</h3>
+          <div className="muted">异步生成四类教学数据；XLSX/CSV；不导出源码或快照；下载链接 24 小时内有效。</div>
+        </div>
+      </div>
+      <div className="form-grid" style={{ marginTop: 12 }}>
+        <label className="field">
+          课程
+          <select value={courseId} onChange={(event) => setCourseId(event.target.value)}>
+            <option value="">请选择课程</option>
+            {courses.map((course) => (
+              <option key={course.id} value={course.id}>{course.code} {course.title}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          类型
+          <select value={type} onChange={(event) => setType(event.target.value)}>
+            <option value="gradebook">成绩单</option>
+            <option value="question">单题成绩</option>
+            <option value="submissions">提交明细</option>
+            <option value="cases">用例结果</option>
+          </select>
+        </label>
+        <label className="field">
+          格式
+          <select value={format} onChange={(event) => setFormat(event.target.value)}>
+            <option value="xlsx">XLSX</option>
+            <option value="csv">CSV</option>
+            <option value="both">XLSX + CSV（ZIP）</option>
+          </select>
+        </label>
+        {showQuestionFilter && (
+          <label className="field">
+            题目
+            <select value={questionId} onChange={(event) => setQuestionId(event.target.value)}>
+              <option value="">{type === "question" ? "请选择题目" : "全部题目"}</option>
+              {(gradebook?.questions ?? []).map((item) => (
+                <option key={item.assignmentQuestionId} value={item.assignmentQuestionId}>
+                  {item.assignmentTitle} / {item.questionTitle}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="field">
+          学生
+          <select value={studentId} onChange={(event) => setStudentId(event.target.value)}>
+            <option value="">全部学生</option>
+            {(gradebook?.students ?? []).map((student) => (
+              <option key={student.studentId} value={student.studentId}>{student.displayName}（{student.username}）</option>
+            ))}
+          </select>
+        </label>
+        <div className="field field-action">
+          <button disabled={busy || !courseId} onClick={() => void create()}>创建导出</button>
+        </div>
+      </div>
+      {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
+      {notice && <div className="success" style={{ marginTop: 12 }}>{notice}</div>}
+      {jobs.length > 0 && (
+        <table style={{ marginTop: 16 }}>
+          <thead>
+            <tr><th>类型</th><th>格式</th><th>状态</th><th>行数</th><th>过期时间</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            {jobs.map((job) => (
+              <tr key={job.id}>
+                <td>{EXPORT_TYPE_TEXT[job.type] ?? job.type}</td>
+                <td>{job.format}</td>
+                <td>{EXPORT_STATUS_TEXT[job.status] ?? job.status}</td>
+                <td>{job.rowCount}</td>
+                <td>{formatTime(job.expiresAt)}</td>
+                <td>
+                  {job.status === "done" && job.downloadAvailable && (
+                    <button onClick={() => void download(job)}>下载</button>
+                  )}
+                  {job.status === "failed" && (
+                    <>
+                      <span className="muted" title={job.error ?? ""}>{job.error ?? "失败"}</span>
+                      <button style={{ marginLeft: 6 }} onClick={() => void retry(job)}>重试</button>
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );

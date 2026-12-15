@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1869,17 +1870,28 @@ def submit(
     try:
         blob = db.query(SnapshotBlob).filter(SnapshotBlob.sha256 == sha).first()
         if blob is None:
-            blob = SnapshotBlob(
-                sha256=sha,
-                storage_key=snapshot_payload.get("storage_key", ""),
-                reliable_key=snapshot_payload.get("reliable_key"),
-                size=int(snapshot_payload.get("size", 0)),
-                manifest=snapshot_payload.get("manifest", {}),
-                reliable_status=snapshot_payload.get("reliable_status", "ok"),
+            # Multiple students can submit byte-identical workspaces at the same
+            # moment. Content-addressed blobs are shared, so insert idempotently
+            # instead of letting a sha256 unique collision abort the submission.
+            db.execute(
+                pg_insert(SnapshotBlob)
+                .values(
+                    sha256=sha,
+                    storage_key=snapshot_payload.get("storage_key", ""),
+                    reliable_key=snapshot_payload.get("reliable_key"),
+                    size=int(snapshot_payload.get("size", 0)),
+                    manifest=snapshot_payload.get("manifest", {}),
+                    reliable_status=snapshot_payload.get("reliable_status", "ok"),
+                )
+                .on_conflict_do_nothing(index_elements=["sha256"])
             )
-            db.add(blob)
-            db.flush()
+            blob = db.query(SnapshotBlob).filter(SnapshotBlob.sha256 == sha).one()
         ws = db.get(Workspace, session.workspace_id)
+        if ws is not None:
+            # Serialize only submissions for this user/assignment workspace.
+            # A global AssignmentQuestion row lock serializes every student and
+            # can deadlock under classroom-sized concurrent submits.
+            db.query(Workspace).filter(Workspace.id == ws.id).with_for_update().first()
         snap = WorkspaceSnapshot(
             workspace_id=session.workspace_id,
             user_id=user.id,
@@ -1889,7 +1901,6 @@ def submit(
         )
         db.add(snap)
         db.flush()
-        db.query(AssignmentQuestion).filter(AssignmentQuestion.id == aq.id).with_for_update().first()
         max_attempt = db.query(func.coalesce(func.max(Submission.attempt_no), 0)).filter(
             Submission.assignment_question_id == aq.id, Submission.user_id == user.id
         ).scalar()

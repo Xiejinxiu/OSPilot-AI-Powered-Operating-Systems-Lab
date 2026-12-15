@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import secrets
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -862,6 +863,9 @@ def assignment_detail(
 
 
 _NODE_HEALTH_CACHE: dict[str, tuple[float, bool]] = {}
+_NODE_RESERVATION_LOCK = threading.Lock()
+_NODE_RESERVATIONS = {"A": 0, "B": 0}
+_NODE_IDE_RESERVATIONS = {"A": 0, "B": 0}
 
 
 def node_healthy(node_id: str) -> bool:
@@ -878,10 +882,6 @@ def choose_workspace_node(db: Session, mode: str) -> str:
     nodes = ["A"]
     if settings.agent_url_b:
         nodes.append("B")
-    if len(nodes) == 1:
-        if not node_healthy("A"):
-            raise HTTPException(status_code=503, detail="agent unavailable")
-        return "A"
     active = {
         node: int(
             db.query(func.count(LabSession.id))
@@ -889,12 +889,19 @@ def choose_workspace_node(db: Session, mode: str) -> str:
             .scalar()
             or 0
         )
+        + int(_NODE_RESERVATIONS.get(node, 0))
         for node in nodes
     }
+    capacity = max(1, settings.node_session_capacity)
+    if len(nodes) == 1:
+        if not node_healthy("A"):
+            raise HTTPException(status_code=503, detail="agent unavailable")
+        if active["A"] >= capacity:
+            raise HTTPException(status_code=409, detail="node capacity full")
+        return "A"
     healthy = [node for node in nodes if node_healthy(node)]
     if not healthy:
         raise HTTPException(status_code=503, detail="no agent available")
-    capacity = max(1, settings.node_session_capacity)
     available = [node for node in healthy if active[node] < capacity]
     if not available:
         raise HTTPException(status_code=409, detail="node capacity full")
@@ -910,6 +917,7 @@ def choose_workspace_node(db: Session, mode: str) -> str:
                 .scalar()
                 or 0
             )
+            + int(_NODE_IDE_RESERVATIONS.get(node, 0))
             for node in nodes
         }
         available = [node for node in available if ide_active[node] < max(1, settings.ide_quota)]
@@ -917,6 +925,22 @@ def choose_workspace_node(db: Session, mode: str) -> str:
             raise HTTPException(status_code=409, detail="IDE_QUOTA_FULL")
         return sorted(available, key=lambda node: (ide_active[node], active[node], 0 if node == "B" else 1))[0]
     return sorted(available, key=lambda node: (active[node], 0 if node == "B" else 1))[0]
+
+
+def reserve_workspace_node(db: Session, mode: str) -> str:
+    with _NODE_RESERVATION_LOCK:
+        node_id = choose_workspace_node(db, mode)
+        _NODE_RESERVATIONS[node_id] = int(_NODE_RESERVATIONS.get(node_id, 0)) + 1
+        if mode == "ide":
+            _NODE_IDE_RESERVATIONS[node_id] = int(_NODE_IDE_RESERVATIONS.get(node_id, 0)) + 1
+        return node_id
+
+
+def release_workspace_node(node_id: str, mode: str) -> None:
+    with _NODE_RESERVATION_LOCK:
+        _NODE_RESERVATIONS[node_id] = max(0, int(_NODE_RESERVATIONS.get(node_id, 0)) - 1)
+        if mode == "ide":
+            _NODE_IDE_RESERVATIONS[node_id] = max(0, int(_NODE_IDE_RESERVATIONS.get(node_id, 0)) - 1)
 
 
 def launch_or_resume_session(
@@ -947,92 +971,98 @@ def launch_or_resume_session(
     workspace = db.query(Workspace).filter(
         Workspace.user_id == user.id, Workspace.assignment_question_id == aq.id
     ).first()
+    reserved_node = None
     if session is not None:
         node_id = session.node_id or "A"
     elif workspace is not None:
         node_id = workspace.node_id or "A"
     else:
-        node_id = choose_workspace_node(db, mode)
-    if workspace is None:
-        workspace = Workspace(
-            user_id=user.id,
-            course_id=a.course_id,
-            node_id=node_id,
-            assignment_question_id=aq.id,
-            quota_bytes=settings.session_default_quota_bytes,
+        node_id = reserve_workspace_node(db, mode)
+        reserved_node = node_id
+    try:
+        if workspace is None:
+            workspace = Workspace(
+                user_id=user.id,
+                course_id=a.course_id,
+                node_id=node_id,
+                assignment_question_id=aq.id,
+                quota_bytes=settings.session_default_quota_bytes,
+            )
+            db.add(workspace)
+            db.flush()
+        elif not workspace.node_id:
+            workspace.node_id = node_id
+            db.flush()
+        if session and session.status in ("ready", "idle") and session.mode == mode and session.gdb_enabled == gdb:
+            ticket = issue_terminal_ticket(db, session)
+            db.commit()
+            return session_view(session, ticket)
+        if session:
+            delete_sandbox(str(session.id), node_id=session.node_id or "A")
+            session.generation += 1
+            session.mode = mode
+            session.gdb_enabled = gdb
+            session.assignment_question_version_id = aqv.id
+            session.question_version_id = aqv.question_version_id
+            session.status = "creating"
+            session.updated_at = now_utc()
+            db.flush()
+        else:
+            session = LabSession(
+                user_id=user.id,
+                course_id=a.course_id,
+                assignment_id=a.id,
+                assignment_question_id=aq.id,
+                assignment_question_version_id=aqv.id,
+                question_version_id=aqv.question_version_id,
+                workspace_id=workspace.id,
+                generation=1,
+                params_seed=secrets.token_urlsafe(16),
+                mode=mode,
+                gdb_enabled=gdb,
+                status="creating",
+                node_id=node_id,
+            )
+            db.add(session)
+            db.flush()
+        try:
+            created = create_sandbox(
+                {
+                    "session_id": str(session.id),
+                    "user_id": str(user.id),
+                    "assignment_question_id": str(aq.id),
+                    "question_version_id": str(aqv.question_version_id),
+                    "mode": mode,
+                    "gdb": gdb,
+                },
+                node_id=session.node_id or "A",
+            )
+        except HTTPException:
+            session.status = "failed"
+            db.commit()
+            raise
+        db.add(
+            SandboxInstance(
+                session_id=session.id,
+                generation=session.generation,
+                node_id=session.node_id or "A",
+                container_id=str(created.get("container_id", "")),
+                host_port=created.get("host_port"),
+                profile_digest=str(created.get("profile_digest", "")),
+                status=str(created.get("status", "running")),
+                health={"agent": "ok"},
+            )
         )
-        db.add(workspace)
-        db.flush()
-    elif not workspace.node_id:
-        workspace.node_id = node_id
-        db.flush()
-    if session and session.status in ("ready", "idle") and session.mode == mode and session.gdb_enabled == gdb:
+        session.status = "ready"
+        session.updated_at = now_utc()
         ticket = issue_terminal_ticket(db, session)
+        action = "session.resume" if was_stopped else "session.create"
+        audit(db, user.id, action, "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb, "generation": session.generation})
         db.commit()
         return session_view(session, ticket)
-    if session:
-        delete_sandbox(str(session.id), node_id=session.node_id or "A")
-        session.generation += 1
-        session.mode = mode
-        session.gdb_enabled = gdb
-        session.assignment_question_version_id = aqv.id
-        session.question_version_id = aqv.question_version_id
-        session.status = "creating"
-        session.updated_at = now_utc()
-        db.flush()
-    else:
-        session = LabSession(
-            user_id=user.id,
-            course_id=a.course_id,
-            assignment_id=a.id,
-            assignment_question_id=aq.id,
-            assignment_question_version_id=aqv.id,
-            question_version_id=aqv.question_version_id,
-            workspace_id=workspace.id,
-            generation=1,
-            params_seed=secrets.token_urlsafe(16),
-            mode=mode,
-            gdb_enabled=gdb,
-            status="creating",
-            node_id=node_id,
-        )
-        db.add(session)
-        db.flush()
-    try:
-        created = create_sandbox(
-            {
-                "session_id": str(session.id),
-                "user_id": str(user.id),
-                "assignment_question_id": str(aq.id),
-                "question_version_id": str(aqv.question_version_id),
-                "mode": mode,
-                "gdb": gdb,
-            },
-            node_id=session.node_id or "A",
-        )
-    except HTTPException:
-        session.status = "failed"
-        db.commit()
-        raise
-    db.add(
-        SandboxInstance(
-            session_id=session.id,
-            generation=session.generation,
-            node_id=session.node_id or "A",
-            container_id=str(created.get("container_id", "")),
-            host_port=created.get("host_port"),
-            profile_digest=str(created.get("profile_digest", "")),
-            status=str(created.get("status", "running")),
-            health={"agent": "ok"},
-        )
-    )
-    session.status = "ready"
-    session.updated_at = now_utc()
-    ticket = issue_terminal_ticket(db, session)
-    action = "session.resume" if was_stopped else "session.create"
-    audit(db, user.id, action, "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb, "generation": session.generation})
-    db.commit()
-    return session_view(session, ticket)
+    finally:
+        if reserved_node is not None:
+            release_workspace_node(reserved_node, mode)
 
 
 def invalidate_question_sessions(db: Session, aq_id: uuid.UUID, now: datetime) -> int:

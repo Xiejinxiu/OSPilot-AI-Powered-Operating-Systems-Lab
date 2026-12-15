@@ -3,7 +3,12 @@ set -euo pipefail
 
 cd /opt/ospilot
 
-chmod +x ops/backup/pg_backup.sh ops/backup/replicate.sh ops/backup/encrypt_backups.sh ops/backup/backup-gpg-setup.sh ops/backup/gc_snapshots.sh ops/security/generate_image_sbom.py ops/monitoring/install.sh
+chmod +x ops/backup/pg_backup.sh ops/backup/replicate.sh ops/backup/encrypt_backups.sh ops/backup/backup-gpg-setup.sh ops/backup/gc_snapshots.sh ops/security/generate_image_sbom.py ops/security/workspace_quota.sh ops/monitoring/install.sh
+
+install -m 0644 ops/security/ospilot-workspace-quota.service /etc/systemd/system/
+install -m 0644 ops/security/ospilot-workspace-quota.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now ospilot-workspace-quota.timer
 
 docker run --rm -v /opt/ospilot/apps/web:/app -w /app node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 \
   sh -c "npm ci --no-audit --no-fund && npm run build"

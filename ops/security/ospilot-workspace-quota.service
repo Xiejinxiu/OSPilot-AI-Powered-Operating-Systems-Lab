@@ -1,0 +1,7 @@
+[Unit]
+Description=Reconcile OSPilot per-workspace XFS project quotas
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ospilot/ops/security/workspace_quota.sh

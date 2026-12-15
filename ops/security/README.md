@@ -17,3 +17,10 @@ docker run --rm -v /opt/ospilot/artifacts/sbom-syft:/sbom:ro -v /root/.cache/gry
 ```
 
 已知限制：Prometheus 系列 Go 二进制镜像在使用 SBOM 扫描时可能因缺少函数符号而按模块粒度匹配，可能产生误报；扫描结果包含未修复 CVE，见 `vuln-scan-summary.json`。
+
+## 工作区硬配额
+
+- A/B 的 `/data/oslab/ws` 是独立 40 GiB loop XFS，挂载参数 `loop,prjquota`（`/etc/fstab` 持久化）；旧工作区已迁移，原 93/94 个目录保留。
+- `workspace_quota.sh` 维护 `/etc/ospilot/workspace-projects.tsv`，按 user_id 建 project，每工作区 `bhard=1g`、`ihard=100000`。
+- `ospilot-workspace-quota.timer` 每 10 秒重跑；新工作区绑定最多延迟约 10 秒，绑定后为 XFS 硬限制。
+- 失败演练：临时 8 MiB/200 inode 限制下 A/B 写入与 inode 创建均受控失败；其他工作区仍可写；测试后恢复 1 GiB/100k。详见 [S13 记录](../../docs/implementation/S13工作区配额记录.md)。

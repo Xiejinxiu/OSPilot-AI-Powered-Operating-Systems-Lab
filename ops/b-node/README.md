@@ -17,6 +17,7 @@ B 节点运行 `sandbox-agent`、`worker` 与私有 Nginx；不运行 API、Post
 ## SSH 隧道（安全组未开放时的临时验证）
 
 - 节点 fence：`POST /api/v1/teacher/nodes/B/fence` 写 `node_fences` 并终止 B 会话；B worker 领取前与结果提交前检查 fence，B 上已处理到提交前的 run 会标记 `cancelled`（`node_fenced`）。恢复后用 `/unfence`；B 角色需要 `SELECT ON node_fences`。
+- 工作区配额：B 的 `/data/oslab/ws` 是 40 GiB loop XFS，`/etc/fstab` 使用 `loop,prjquota`；每 10 秒运行 `ospilot-workspace-quota.timer`，按 user_id 设置 1 GiB/100k inode。首次配置/迁移步骤见 [S13 工作区配额记录](../../docs/implementation/S13工作区配额记录.md)。
 - B→A PostgreSQL：在 B 上执行 `ssh -N -L 127.0.0.1:15432:127.0.0.1:5432 root@10.2.0.3`，worker 的 `DATABASE_URL` 使用 `127.0.0.1:15432`。已用 `ospilot-db-tunnel.service` 做成 systemd 服务。
 - A→B agent：在 A 上执行 `ssh -N -L 172.18.0.1:18070:127.0.0.1:8081 root@10.2.4.11`，A API/worker 与 Nginx 使用 `172.18.0.1:18070`，由 B 私有 Nginx 8081 转发到 agent 8100。已用 `ospilot-agent-tunnel.service` 做成 systemd 服务。
 

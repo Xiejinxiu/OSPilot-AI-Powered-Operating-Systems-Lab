@@ -16,7 +16,7 @@ from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .agent_client import create_sandbox, delete_sandbox, health_sandbox, snapshot_sandbox
+from .agent_client import create_sandbox, delete_sandbox, health_sandbox, snapshot_sandbox, stop_sandbox
 from .config import get_settings
 from .db import SessionLocal
 from .models import (
@@ -34,6 +34,7 @@ from .models import (
     QuestionCategory,
     QuestionVersion,
     RefreshToken,
+    RegradeBatch,
     Role,
     SandboxInstance,
     SnapshotBlob,
@@ -104,6 +105,19 @@ class SubmitRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class ScheduleRequest(BaseModel):
+    opens_at: Optional[datetime] = Field(default=None, alias="opensAt")
+    due_at: Optional[datetime] = Field(default=None, alias="dueAt")
+    reason: Optional[str] = None
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AssignmentQuestionUpdateRequest(BaseModel):
+    question_version_id: Optional[uuid.UUID] = Field(default=None, alias="questionVersionId")
+    max_score: Optional[int] = Field(default=None, alias="maxScore", ge=1, le=100000)
+    model_config = ConfigDict(populate_by_name=True)
+
+
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -118,6 +132,20 @@ def as_utc(value: Optional[datetime]) -> Optional[datetime]:
 
 def iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
+
+
+def normalize_dt(value: Optional[datetime]) -> Optional[datetime]:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def clear_terminal_ticket(session: LabSession) -> None:
+    session.terminal_ticket_hash = None
+    session.terminal_ticket_expires_at = None
+    session.terminal_ticket_consumed_at = None
 
 
 def request_fingerprint(
@@ -713,6 +741,8 @@ def launch_or_resume_session(
         session.generation += 1
         session.mode = mode
         session.gdb_enabled = gdb
+        session.assignment_question_version_id = aqv.id
+        session.question_version_id = aqv.question_version_id
         session.status = "creating"
         session.updated_at = now_utc()
         db.flush()
@@ -768,6 +798,105 @@ def launch_or_resume_session(
     audit(db, user.id, action, "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb, "generation": session.generation})
     db.commit()
     return session_view(session, ticket)
+
+
+def invalidate_question_sessions(db: Session, aq_id: uuid.UUID, now: datetime) -> int:
+    sessions = (
+        db.query(LabSession)
+        .filter(
+            LabSession.assignment_question_id == aq_id,
+            LabSession.status.in_(["creating", "ready", "idle"]),
+        )
+        .with_for_update()
+        .all()
+    )
+    for session in sessions:
+        if session.status in ("ready", "idle"):
+            try:
+                stop_sandbox(str(session.id))
+            except Exception:
+                pass
+        session.status = "stopped"
+        session.updated_at = now
+        clear_terminal_ticket(session)
+    return len(sessions)
+
+
+def enqueue_auto_regrade(
+    db: Session,
+    user: User,
+    aq: AssignmentQuestion,
+    from_aqv: AssignmentQuestionVersion,
+    to_aqv: AssignmentQuestionVersion,
+    question_version: QuestionVersion,
+    trigger: str,
+    now: datetime,
+) -> RegradeBatch:
+    existing = (
+        db.query(RegradeBatch)
+        .filter(
+            RegradeBatch.assignment_question_id == aq.id,
+            RegradeBatch.to_assignment_question_version_id == to_aqv.id,
+            RegradeBatch.trigger == trigger,
+        )
+        .first()
+    )
+    if existing:
+        return existing
+    submissions = (
+        db.query(Submission)
+        .filter(Submission.assignment_question_id == aq.id)
+        .order_by(Submission.created_at.asc())
+        .all()
+    )
+    batch = RegradeBatch(
+        assignment_question_id=aq.id,
+        from_assignment_question_version_id=from_aqv.id,
+        to_assignment_question_version_id=to_aqv.id,
+        trigger=trigger,
+        status="done" if not submissions else "queued",
+        total_submissions=len(submissions),
+        created_by=user.id,
+        finished_at=now if not submissions else None,
+    )
+    db.add(batch)
+    db.flush()
+    for submission in submissions:
+        current = db.get(GradeRun, submission.current_grade_run_id) if submission.current_grade_run_id else None
+        if current is None:
+            current = (
+                db.query(GradeRun)
+                .filter(GradeRun.submission_id == submission.id)
+                .order_by(GradeRun.queued_at.desc())
+                .first()
+            )
+        if current is not None and current.question_version_id == question_version.id:
+            rubric_snapshot = current.rubric_snapshot or {}
+        else:
+            rubric_snapshot = {
+                "questionVersionId": str(question_version.id),
+                "rubricVersion": question_version.rubric_version,
+                "rubric": question_version.rubric or {},
+                "maxScore": to_aqv.max_score,
+            }
+        db.add(
+            GradeRun(
+                submission_id=submission.id,
+                kind="auto_regrade",
+                status="queued",
+                assignment_question_version_id=to_aqv.id,
+                question_version_id=question_version.id,
+                rubric_version=to_aqv.rubric_version,
+                rubric_snapshot=rubric_snapshot,
+                regrade_batch_id=batch.id,
+                params_seed=(current.params_seed if current else "seed") or "seed",
+                image_digest=(current.image_digest if current else "") or "",
+                result_schema=(current.result_schema if current else "2.0") or "2.0",
+                max_score=to_aqv.max_score,
+                queued_at=now,
+            )
+        )
+    return batch
 
 
 @app.post("/api/v1/assignment-questions/{aq_id}/sessions")
@@ -1219,6 +1348,263 @@ def teacher_assignments(
             "status": a.status,
             "opensAt": iso(a.opens_at),
             "dueAt": iso(a.due_at),
+            "scheduleVersion": a.schedule_version,
         }
         for a in rows
     ]
+
+
+@app.get("/api/v1/teacher/assignments/{assignment_id}")
+def teacher_assignment_detail(
+    assignment_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    aqs = (
+        db.query(AssignmentQuestion)
+        .filter(AssignmentQuestion.assignment_id == assignment.id, AssignmentQuestion.status == "active")
+        .order_by(AssignmentQuestion.ordinal.asc())
+        .all()
+    )
+    questions = []
+    for aq in aqs:
+        aqv = current_aqv(db, aq)
+        if not aqv:
+            continue
+        qv = db.get(QuestionVersion, aqv.question_version_id)
+        q = db.get(Question, qv.question_id) if qv else None
+        questions.append(
+            {
+                "assignmentQuestionId": str(aq.id),
+                "ordinal": aq.ordinal,
+                "status": aq.status,
+                "title": q.title if q else "",
+                "questionVersionId": str(aqv.question_version_id),
+                "assignmentQuestionVersionId": str(aqv.id),
+                "version": aqv.version,
+                "maxScore": aqv.max_score,
+                "gdbRequired": bool(qv.gdb_required) if qv else False,
+            }
+        )
+    return {
+        "id": str(assignment.id),
+        "courseId": str(assignment.course_id),
+        "title": assignment.title,
+        "status": assignment.status,
+        "opensAt": iso(assignment.opens_at),
+        "dueAt": iso(assignment.due_at),
+        "scheduleVersion": assignment.schedule_version,
+        "questions": questions,
+    }
+
+
+@app.put("/api/v1/teacher/assignments/{assignment_id}/schedule")
+def update_assignment_schedule(
+    assignment_id: uuid.UUID,
+    payload: ScheduleRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    provided = payload.model_fields_set & {"opens_at", "due_at"}
+    if not provided:
+        raise HTTPException(status_code=400, detail="opensAt or dueAt is required")
+    before = {"opensAt": iso(assignment.opens_at), "dueAt": iso(assignment.due_at)}
+    if "opens_at" in payload.model_fields_set:
+        assignment.opens_at = normalize_dt(payload.opens_at)
+    if "due_at" in payload.model_fields_set:
+        assignment.due_at = normalize_dt(payload.due_at)
+    if assignment.opens_at and assignment.due_at and as_utc(assignment.due_at) <= as_utc(assignment.opens_at):
+        raise HTTPException(status_code=400, detail="dueAt must be after opensAt")
+    assignment.schedule_version += 1
+    assignment.updated_at = now_utc()
+    after = {"opensAt": iso(assignment.opens_at), "dueAt": iso(assignment.due_at)}
+    audit(
+        db,
+        user.id,
+        "assignment.schedule",
+        "assignment",
+        str(assignment.id),
+        assignment.course_id,
+        before=before,
+        after={**after, "scheduleVersion": assignment.schedule_version, "reason": payload.reason},
+    )
+    db.commit()
+    return {"id": str(assignment.id), **after, "scheduleVersion": assignment.schedule_version}
+
+
+@app.put("/api/v1/teacher/assignments/{assignment_id}/questions/{aq_id}")
+def update_assignment_question(
+    assignment_id: uuid.UUID,
+    aq_id: uuid.UUID,
+    payload: AssignmentQuestionUpdateRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    if assignment.status != "published":
+        raise HTTPException(status_code=409, detail="assignment is not published")
+    aq = db.get(AssignmentQuestion, aq_id)
+    if not aq or aq.assignment_id != assignment.id:
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    if aq.status != "active":
+        raise HTTPException(status_code=409, detail="assignment question is archived")
+    if payload.question_version_id is None and payload.max_score is None:
+        raise HTTPException(status_code=400, detail="questionVersionId or maxScore is required")
+    current = current_aqv(db, aq)
+    if not current:
+        raise HTTPException(status_code=409, detail="assignment question has no published version")
+    current_qv = db.get(QuestionVersion, current.question_version_id)
+    if not current_qv:
+        raise HTTPException(status_code=409, detail="current question version missing")
+    new_qv = current_qv
+    if payload.question_version_id is not None:
+        new_qv = db.get(QuestionVersion, payload.question_version_id)
+        if not new_qv:
+            raise HTTPException(status_code=404, detail="question version not found")
+        if new_qv.status != "published":
+            raise HTTPException(status_code=409, detail="question version is not published")
+        if new_qv.question_id != current_qv.question_id:
+            raise HTTPException(status_code=400, detail="question version must belong to the same question")
+    new_max_score = payload.max_score if payload.max_score is not None else current.max_score
+    if new_qv.id == current_qv.id and new_max_score == current.max_score:
+        raise HTTPException(status_code=400, detail="no effective change")
+    now = now_utc()
+    max_version = (
+        db.query(func.max(AssignmentQuestionVersion.version))
+        .filter(AssignmentQuestionVersion.assignment_question_id == aq.id)
+        .scalar()
+        or 0
+    )
+    new_aqv = AssignmentQuestionVersion(
+        assignment_question_id=aq.id,
+        version=int(max_version) + 1,
+        question_version_id=new_qv.id,
+        max_score=new_max_score,
+        rubric_version=new_qv.rubric_version,
+        status="published",
+        created_by=user.id,
+        published_at=now,
+    )
+    db.add(new_aqv)
+    db.flush()
+    aq.current_version_id = new_aqv.id
+    invalidated = invalidate_question_sessions(db, aq.id, now)
+    trigger = "question_change" if new_qv.id != current_qv.id else "max_score_change"
+    batch = enqueue_auto_regrade(db, user, aq, current, new_aqv, new_qv, trigger, now)
+    audit(
+        db,
+        user.id,
+        "assignment_question.update",
+        "assignment_question",
+        str(aq.id),
+        assignment.course_id,
+        before={
+            "assignmentQuestionVersionId": str(current.id),
+            "questionVersionId": str(current_qv.id),
+            "maxScore": current.max_score,
+        },
+        after={
+            "assignmentQuestionVersionId": str(new_aqv.id),
+            "questionVersionId": str(new_qv.id),
+            "maxScore": new_max_score,
+            "version": new_aqv.version,
+            "trigger": trigger,
+            "regradeBatchId": str(batch.id),
+            "invalidatedSessions": invalidated,
+        },
+    )
+    db.commit()
+    return {
+        "assignmentQuestionId": str(aq.id),
+        "assignmentQuestionVersionId": str(new_aqv.id),
+        "version": new_aqv.version,
+        "questionVersionId": str(new_qv.id),
+        "maxScore": new_max_score,
+        "regradeBatchId": str(batch.id),
+        "regradeStatus": batch.status,
+        "totalSubmissions": batch.total_submissions,
+        "invalidatedSessions": invalidated,
+    }
+
+
+@app.get("/api/v1/teacher/regrade-batches/{batch_id}")
+def get_regrade_batch(
+    batch_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    batch = db.get(RegradeBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="regrade batch not found")
+    runs = (
+        db.query(GradeRun)
+        .filter(GradeRun.regrade_batch_id == batch.id)
+        .order_by(GradeRun.queued_at.asc())
+        .all()
+    )
+    total = len(runs)
+    completed = sum(1 for r in runs if r.status == "done")
+    failed = sum(1 for r in runs if r.status in {"error", "timeout", "cancelled"})
+    active = total - completed - failed
+    if total == 0:
+        status = "done"
+    elif active > 0:
+        status = "running" if completed + failed > 0 else "queued"
+    elif failed == 0:
+        status = "done"
+    elif completed == 0:
+        status = "failed"
+    else:
+        status = "partial_failed"
+    batch.status = status
+    batch.completed = completed
+    batch.failed = failed
+    batch.total_submissions = total
+    if active == 0:
+        batch.finished_at = batch.finished_at or now_utc()
+    db.commit()
+    rows = []
+    for run in runs:
+        submission = db.get(Submission, run.submission_id)
+        student = db.get(User, submission.user_id) if submission else None
+        rows.append(
+            {
+                "runId": str(run.id),
+                "submissionId": str(run.submission_id),
+                "studentId": str(student.id) if student else None,
+                "username": student.username if student else None,
+                "displayName": student.display_name if student else None,
+                "attemptNo": submission.attempt_no if submission else None,
+                "status": run.status,
+                "score": run.score,
+                "maxScore": run.max_score,
+                "errorKind": run.error_code,
+                "createdAt": iso(run.queued_at),
+                "finishedAt": iso(run.finished_at),
+            }
+        )
+    return {
+        "id": str(batch.id),
+        "assignmentQuestionId": str(batch.assignment_question_id),
+        "fromAssignmentQuestionVersionId": str(batch.from_assignment_question_version_id) if batch.from_assignment_question_version_id else None,
+        "toAssignmentQuestionVersionId": str(batch.to_assignment_question_version_id),
+        "trigger": batch.trigger,
+        "status": status,
+        "totalSubmissions": total,
+        "completed": completed,
+        "failed": failed,
+        "active": active,
+        "createdAt": iso(batch.created_at),
+        "startedAt": iso(batch.started_at),
+        "finishedAt": iso(batch.finished_at),
+        "lastError": batch.last_error,
+        "runs": rows,
+    }

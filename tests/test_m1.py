@@ -72,6 +72,19 @@ def test_assignment_window_still_blocks_before_open():
     assert exc.value.status_code == 403
 
 
+def test_schedule_request_supports_partial_fields():
+    from app.main import AssignmentQuestionUpdateRequest, ScheduleRequest
+
+    request = ScheduleRequest.model_validate({"dueAt": "2027-01-14T12:33:02+00:00"})
+    assert request.opens_at is None
+    assert request.due_at is not None
+    assert "due_at" in request.model_fields_set
+    assert "opens_at" not in request.model_fields_set
+    update = AssignmentQuestionUpdateRequest.model_validate({"maxScore": 50})
+    assert update.question_version_id is None
+    assert update.max_score == 50
+
+
 @pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
 def test_sample_expected_is_reproducible():
     solver = load_solver()

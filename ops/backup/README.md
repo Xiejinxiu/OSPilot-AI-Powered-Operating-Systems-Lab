@@ -1,0 +1,49 @@
+# PostgreSQL / 快照备份
+
+## 组成
+
+- `pg_backup.sh`：每日逻辑 dump（`pg_dump -Fc`）+ 物理 base backup（`pg_basebackup -Ft -z -X fetch`），并强制切换 WAL；本地保留 7 天。
+- `replicate.sh`：把 A 的 base/logical/WAL/labs 复制到独立 B 机，并双向复制不可变快照；B 保留 14 天。
+- `ospilot-pg-backup.timer`：每日 03:00 运行 `pg_backup.sh`。
+- `ospilot-replicate.timer`：每分钟运行 `replicate.sh`。
+- WAL 归档由 PostgreSQL 的 `archive_mode=on` 直接写到 A 的 `/data/oslab/pgdata/wal_archive`。
+
+## 启用 WAL 归档（A 机，一次性）
+
+```bash
+docker exec -u root ospilot-postgres mkdir -p /var/lib/postgresql/data/wal_archive
+docker exec -u root ospilot-postgres chown postgres:postgres /var/lib/postgresql/data/wal_archive
+docker exec -i ospilot-postgres psql -U ospilot -d ospilot <<'SQL'
+ALTER SYSTEM SET archive_mode = 'on';
+ALTER SYSTEM SET archive_command = 'test ! -f /var/lib/postgresql/data/wal_archive/%f && cp %p /var/lib/postgresql/data/wal_archive/%f';
+ALTER SYSTEM SET archive_timeout = '900';
+SQL
+docker restart ospilot-postgres
+```
+
+`archive_timeout=900` 用于在低写入时也至少每 15 分钟产生一个可归档 WAL 段；归档副本随后由 `replicate.sh` 复制到 B。WAL 老于 7 天在 A 清理，老于 14 天在 B 清理。
+
+## 安装 timer
+
+```bash
+install -m 0644 /opt/ospilot/ops/backup/ospilot-pg-backup.{service,timer} /etc/systemd/system/
+install -m 0644 /opt/ospilot/ops/backup/ospilot-replicate.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now ospilot-pg-backup.timer ospilot-replicate.timer
+```
+
+手工执行：`systemctl start ospilot-pg-backup.service` / `systemctl start ospilot-replicate.service`。
+
+## 恢复验证
+
+逻辑备份恢复到临时库：
+
+```bash
+docker exec ospilot-postgres dropdb -U ospilot --if-exists ospilot_restore_test
+docker exec ospilot-postgres createdb -U ospilot ospilot_restore_test
+docker exec -i ospilot-postgres pg_restore -U ospilot -d ospilot_restore_test < /data/backups/pg/logical/oslab-YYYY...dump
+docker exec ospilot-postgres psql -U ospilot -d ospilot_restore_test -c "select count(*) from users;"
+docker exec ospilot-postgres dropdb -U ospilot ospilot_restore_test
+```
+
+物理恢复需要 base backup + 归档 WAL；当前已完成 base/WAL 产出与 B 副本，完整 PITR 恢复演练尚未执行。

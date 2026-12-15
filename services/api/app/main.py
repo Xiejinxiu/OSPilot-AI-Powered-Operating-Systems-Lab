@@ -38,6 +38,7 @@ from .models import (
     GradeEvent,
     GradeRun,
     LabSession,
+    NodeFence,
     Question,
     QuestionCase,
     QuestionCategory,
@@ -134,6 +135,10 @@ class AssignmentCreateRequest(BaseModel):
     opens_at: Optional[datetime] = Field(default=None, alias="opensAt")
     due_at: Optional[datetime] = Field(default=None, alias="dueAt")
     model_config = ConfigDict(populate_by_name=True)
+
+
+class NodeFenceRequest(BaseModel):
+    reason: str = Field(default="", max_length=512)
 
 
 class AssignmentQuestionAddRequest(BaseModel):
@@ -1031,6 +1036,11 @@ def choose_workspace_node(db: Session, mode: str) -> str:
     nodes = ["A"]
     if settings.agent_url_b:
         nodes.append("B")
+    fenced = {
+        row[0]
+        for row in db.query(NodeFence.node_id).filter(NodeFence.fenced.is_(True)).all()
+    }
+    nodes = [node for node in nodes if node not in fenced]
     active = {
         node: int(
             db.query(func.count(LabSession.id))
@@ -1090,6 +1100,62 @@ def release_workspace_node(node_id: str, mode: str) -> None:
         _NODE_RESERVATIONS[node_id] = max(0, int(_NODE_RESERVATIONS.get(node_id, 0)) - 1)
         if mode == "ide":
             _NODE_IDE_RESERVATIONS[node_id] = max(0, int(_NODE_IDE_RESERVATIONS.get(node_id, 0)) - 1)
+
+
+def set_node_fence(db: Session, node_id: str, fenced: bool, reason: str, user: User) -> dict:
+    if node_id not in {"A", "B"}:
+        raise HTTPException(status_code=400, detail="invalid node id")
+    row = db.get(NodeFence, node_id)
+    if row is None:
+        row = NodeFence(node_id=node_id, fenced=False)
+        db.add(row)
+    row.fenced = fenced
+    row.reason = reason.strip()[:512]
+    row.updated_by = user.id
+    row.updated_at = now_utc()
+    terminated = 0
+    if fenced:
+        now = now_utc()
+        sessions = (
+            db.query(LabSession)
+            .filter(LabSession.node_id == node_id, LabSession.status.in_(ACTIVE_SESSION_STATES))
+            .all()
+        )
+        for session in sessions:
+            session.status = "terminated"
+            session.updated_at = now
+            clear_terminal_ticket(session)
+            terminated += 1
+    audit(
+        db,
+        user.id,
+        "node.fence" if fenced else "node.unfence",
+        "node",
+        node_id,
+        after={"fenced": fenced, "reason": row.reason, "terminatedSessions": terminated},
+    )
+    db.commit()
+    return {"nodeId": node_id, "fenced": fenced, "terminatedSessions": terminated}
+
+
+@app.post("/api/v1/teacher/nodes/{node_id}/fence")
+def fence_node(
+    node_id: str,
+    payload: NodeFenceRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return set_node_fence(db, node_id.upper(), True, payload.reason, user)
+
+
+@app.post("/api/v1/teacher/nodes/{node_id}/unfence")
+def unfence_node(
+    node_id: str,
+    payload: NodeFenceRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return set_node_fence(db, node_id.upper(), False, payload.reason, user)
 
 
 def launch_or_resume_session(

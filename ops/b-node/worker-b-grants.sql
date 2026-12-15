@@ -3,7 +3,7 @@
 GRANT CONNECT ON DATABASE ospilot TO ospilot_worker_b;
 GRANT USAGE ON SCHEMA public TO ospilot_worker_b;
 
-GRANT SELECT ON grade_runs, grade_events, test_results, submissions, workspace_snapshots, snapshot_blobs TO ospilot_worker_b;
+GRANT SELECT ON grade_runs, grade_events, test_results, submissions, workspace_snapshots, snapshot_blobs, node_fences TO ospilot_worker_b;
 GRANT INSERT ON grade_events, test_results TO ospilot_worker_b;
 GRANT DELETE ON test_results TO ospilot_worker_b;
 

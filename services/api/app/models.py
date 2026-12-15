@@ -93,6 +93,15 @@ class AuthSession(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
+class NodeFence(Base):
+    __tablename__ = "node_fences"
+    node_id = Column(String(32), primary_key=True)
+    fenced = Column(Boolean, nullable=False, default=False, server_default="false")
+    reason = Column(String(512), nullable=True)
+    updated_by = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
 class QuestionCategory(Base):
     __tablename__ = "question_categories"
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

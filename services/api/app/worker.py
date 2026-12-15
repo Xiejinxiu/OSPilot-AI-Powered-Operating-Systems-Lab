@@ -17,6 +17,7 @@ from .models import (
     GradeEvent,
     GradeRun,
     LabSession,
+    NodeFence,
     SnapshotBlob,
     Submission,
     TestResult,
@@ -165,9 +166,17 @@ def add_event(db: Session, run_id, event_type: str, student: dict, teacher: dict
     return seq
 
 
+def node_is_fenced(db: Session, node_id: str) -> bool:
+    row = db.get(NodeFence, node_id)
+    return bool(row and row.fenced)
+
+
 def claim_run() -> Optional[tuple]:
     db = SessionLocal()
     try:
+        if node_is_fenced(db, WORKER_NODE):
+            db.rollback()
+            return None
         now = utcnow()
         run = (
             db.query(GradeRun)
@@ -333,6 +342,19 @@ def process_run(run_id: str, lease_token: str) -> None:
                     detail=t.get("detail") if isinstance(t.get("detail"), dict) else {},
                 )
             )
+        if node_is_fenced(db, WORKER_NODE):
+            run.status = "cancelled"
+            run.error_code = "node_fenced"
+            run.finished_at = utcnow()
+            run.lease_expires_at = None
+            add_event(
+                db,
+                run.id,
+                "error",
+                {"runId": str(run.id), "errorKind": "node_fenced", "message": "node fenced before result commit"},
+            )
+            db.commit()
+            return
         run.status = "done"
         run.score = total_score
         run.by_layer = by_layer

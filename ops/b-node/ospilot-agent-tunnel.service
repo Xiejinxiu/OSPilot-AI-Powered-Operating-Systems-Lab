@@ -1,0 +1,16 @@
+# Temporary workaround while A cannot reach B 8100 through the cloud security group.
+# Install as /etc/systemd/system/ospilot-agent-tunnel.service on A, then daemon-reload/enable --now.
+# Bind to the compose bridge gateway so API/worker containers and host Nginx can use it.
+[Unit]
+Description=OSPilot A to B sandbox-agent tunnel
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -N -L 172.18.0.1:18070:127.0.0.1:8100 -i /root/.ssh/oslab_a_to_b -o StrictHostKeyChecking=no -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 root@10.2.4.11
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

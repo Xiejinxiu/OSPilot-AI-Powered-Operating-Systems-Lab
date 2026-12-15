@@ -10,9 +10,17 @@ def _headers() -> dict[str, str]:
     return {"X-Agent-Token": settings.agent_token}
 
 
-def _request(method: str, path: str, json: dict | None = None, timeout: float = 30.0) -> dict:
+def _base_url(node_id: str = "A") -> str:
+    if node_id == "B" and settings.agent_url_b:
+        return settings.agent_url_b
+    if node_id not in {"A", "B"}:
+        raise HTTPException(status_code=400, detail=f"unknown node: {node_id}")
+    return settings.agent_url
+
+
+def _request(method: str, path: str, json: dict | None = None, timeout: float = 30.0, node_id: str = "A") -> dict:
     try:
-        with httpx.Client(base_url=settings.agent_url, timeout=timeout) as client:
+        with httpx.Client(base_url=_base_url(node_id), timeout=timeout) as client:
             resp = client.request(method, path, json=json, headers=_headers())
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail=f"agent unavailable: {exc}") from exc
@@ -30,29 +38,29 @@ def _request(method: str, path: str, json: dict | None = None, timeout: float = 
     return resp.json()
 
 
-def create_sandbox(payload: dict) -> dict:
-    return _request("POST", "/v1/sandboxes", payload, timeout=120.0)
+def create_sandbox(payload: dict, node_id: str = "A") -> dict:
+    return _request("POST", "/v1/sandboxes", payload, timeout=120.0, node_id=node_id)
 
 
-def snapshot_sandbox(session_id: str, payload: dict | None = None) -> dict:
-    return _request("POST", f"/v1/sandboxes/{session_id}/snapshot", payload or {}, timeout=120.0)
+def snapshot_sandbox(session_id: str, payload: dict | None = None, node_id: str = "A") -> dict:
+    return _request("POST", f"/v1/sandboxes/{session_id}/snapshot", payload or {}, timeout=120.0, node_id=node_id)
 
 
-def delete_sandbox(session_id: str) -> dict:
-    return _request("DELETE", f"/v1/sandboxes/{session_id}", timeout=60.0)
+def delete_sandbox(session_id: str, node_id: str = "A") -> dict:
+    return _request("DELETE", f"/v1/sandboxes/{session_id}", timeout=60.0, node_id=node_id)
 
 
-def resume_sandbox(session_id: str, payload: dict | None = None) -> dict:
-    return _request("POST", f"/v1/sandboxes/{session_id}/resume", payload or {}, timeout=120.0)
+def resume_sandbox(session_id: str, payload: dict | None = None, node_id: str = "A") -> dict:
+    return _request("POST", f"/v1/sandboxes/{session_id}/resume", payload or {}, timeout=120.0, node_id=node_id)
 
 
-def stop_sandbox(session_id: str) -> dict:
-    return _request("POST", f"/v1/sandboxes/{session_id}/stop", timeout=60.0)
+def stop_sandbox(session_id: str, node_id: str = "A") -> dict:
+    return _request("POST", f"/v1/sandboxes/{session_id}/stop", timeout=60.0, node_id=node_id)
 
 
-def health_sandbox(session_id: str) -> dict:
-    return _request("GET", f"/v1/sandboxes/{session_id}/health", timeout=15.0)
+def health_sandbox(session_id: str, node_id: str = "A") -> dict:
+    return _request("GET", f"/v1/sandboxes/{session_id}/health", timeout=15.0, node_id=node_id)
 
 
-def grade_run(payload: dict) -> dict:
-    return _request("POST", "/v1/grade-runs", payload, timeout=600.0)
+def grade_run(payload: dict, node_id: str = "A") -> dict:
+    return _request("POST", "/v1/grade-runs", payload, timeout=600.0, node_id=node_id)

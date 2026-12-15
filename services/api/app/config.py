@@ -13,7 +13,11 @@ class Settings(BaseSettings):
     refresh_token_days: int = 7
 
     agent_url: str = "http://agent:8100"
+    agent_url_b: str = ""
     agent_token: str = "change-me-in-env"
+    agent_upstream_a: str = "127.0.0.1:8100"
+    agent_upstream_b: str = ""
+    ide_quota: int = 4
     data_root: str = "/data/oslab"
     question_root: str = "/questions"
     labs_root: str = "/data/oslab/labs"

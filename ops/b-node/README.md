@@ -7,7 +7,7 @@ B 节点只运行 `sandbox-agent` 与 `worker`，不运行 API、PostgreSQL、Ng
 
 - `docker-compose.yml`：B 节点 agent/worker。
 - `.env.agent` / `.env.worker`：运行期密钥，不提交（`.env.*` 已被忽略）。
-- 镜像：`ospilot-agent:dev`、`ospilot-api:dev`（worker 使用）、`ospilot-toolchain:dev`。
+- 镜像：`ospilot-agent:dev`、`ospilot-api:dev`（worker 使用）、`ospilot-toolchain:dev`、`ospilot-ide:dev`。
 
 ## 低权限数据库角色
 
@@ -17,6 +17,6 @@ B 节点只运行 `sandbox-agent` 与 `worker`，不运行 API、PostgreSQL、Ng
 ## SSH 隧道（安全组未开放时的临时验证）
 
 - B→A PostgreSQL：在 B 上执行 `ssh -N -L 127.0.0.1:15432:127.0.0.1:5432 root@10.2.0.3`，worker 的 `DATABASE_URL` 使用 `127.0.0.1:15432`。已用 `ospilot-db-tunnel.service` 做成 systemd 服务。
-- A→B agent：在 A 上执行 `ssh -N -L 127.0.0.1:18070:127.0.0.1:8100 root@10.2.4.11`，A 侧访问 B agent 时使用该本地端口。
+- A→B agent：在 A 上执行 `ssh -N -L 172.18.0.1:18070:127.0.0.1:8100 root@10.2.4.11`，A API/worker 与 Nginx 使用 `172.18.0.1:18070`。已用 `ospilot-agent-tunnel.service` 做成 systemd 服务。
 
-正式运行前应改为安全组放行，不使用隧道。当前 A 控制面尚未注册/路由到 B，A→B 隧道只用于后续接入验证。
+正式运行前应改为安全组放行，不使用隧道。当前 A 控制面已按 `workspace.node_id`/`session.node_id` 路由 B，B 终端、IDE、提交与 B worker 判分已实机验证；节点健康检查/容量档案和 B 私有 Nginx 尚未实现。

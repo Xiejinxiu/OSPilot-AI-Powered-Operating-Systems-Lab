@@ -198,6 +198,7 @@ class Workspace(Base):
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     course_id = Column(PGUUID(as_uuid=True), ForeignKey("courses.id"), nullable=False)
+    node_id = Column(String(32), nullable=False, default="A", server_default="A")
     assignment_question_id = Column(PGUUID(as_uuid=True), ForeignKey("assignment_questions.id"), nullable=False)
     quota_bytes = Column(Integer, nullable=False, default=1024 * 1024 * 1024)
     used_bytes = Column(Integer, nullable=False, default=0)

@@ -77,6 +77,7 @@ app.add_middleware(
 
 TERMINAL_READY_STATES = {"ready", "idle"}
 ACTIVE_SESSION_STATES = ("creating", "ready", "idle", "stopped")
+LIVE_SESSION_STATES = ("creating", "ready", "idle")
 TERMINAL_EVENT_TYPES = {"done", "error"}
 RUN_TERMINAL_STATES = {"done", "timeout", "error", "cancelled"}
 
@@ -345,6 +346,7 @@ def session_view(session: LabSession, ticket: str | None = None) -> dict:
         "mode": session.mode,
         "gdbEnabled": session.gdb_enabled,
         "status": session.status,
+        "nodeId": session.node_id,
     }
     if ticket:
         data["terminalUrl"] = terminal_url(session.id, ticket)
@@ -858,6 +860,42 @@ def assignment_detail(
     }
 
 
+def choose_workspace_node(db: Session, mode: str) -> str:
+    nodes = ["A"]
+    if settings.agent_url_b:
+        nodes.append("B")
+    if len(nodes) == 1:
+        return "A"
+    active = {
+        node: int(
+            db.query(func.count(LabSession.id))
+            .filter(LabSession.node_id == node, LabSession.status.in_(LIVE_SESSION_STATES))
+            .scalar()
+            or 0
+        )
+        for node in nodes
+    }
+    if mode == "ide":
+        ide_active = {
+            node: int(
+                db.query(func.count(LabSession.id))
+                .filter(
+                    LabSession.node_id == node,
+                    LabSession.status.in_(LIVE_SESSION_STATES),
+                    LabSession.mode == "ide",
+                )
+                .scalar()
+                or 0
+            )
+            for node in nodes
+        }
+        eligible = [node for node in nodes if ide_active[node] < max(1, settings.ide_quota)]
+        if not eligible:
+            eligible = nodes
+        return sorted(eligible, key=lambda node: (ide_active[node], active[node], 0 if node == "B" else 1))[0]
+    return sorted(nodes, key=lambda node: (active[node], 0 if node == "B" else 1))[0]
+
+
 def launch_or_resume_session(
     db: Session,
     user: User,
@@ -886,21 +924,31 @@ def launch_or_resume_session(
     workspace = db.query(Workspace).filter(
         Workspace.user_id == user.id, Workspace.assignment_question_id == aq.id
     ).first()
+    if session is not None:
+        node_id = session.node_id or "A"
+    elif workspace is not None:
+        node_id = workspace.node_id or "A"
+    else:
+        node_id = choose_workspace_node(db, mode)
     if workspace is None:
         workspace = Workspace(
             user_id=user.id,
             course_id=a.course_id,
+            node_id=node_id,
             assignment_question_id=aq.id,
             quota_bytes=settings.session_default_quota_bytes,
         )
         db.add(workspace)
+        db.flush()
+    elif not workspace.node_id:
+        workspace.node_id = node_id
         db.flush()
     if session and session.status in ("ready", "idle") and session.mode == mode and session.gdb_enabled == gdb:
         ticket = issue_terminal_ticket(db, session)
         db.commit()
         return session_view(session, ticket)
     if session:
-        delete_sandbox(str(session.id))
+        delete_sandbox(str(session.id), node_id=session.node_id or "A")
         session.generation += 1
         session.mode = mode
         session.gdb_enabled = gdb
@@ -923,7 +971,7 @@ def launch_or_resume_session(
             mode=mode,
             gdb_enabled=gdb,
             status="creating",
-            node_id="A",
+            node_id=node_id,
         )
         db.add(session)
         db.flush()
@@ -936,7 +984,8 @@ def launch_or_resume_session(
                 "question_version_id": str(aqv.question_version_id),
                 "mode": mode,
                 "gdb": gdb,
-            }
+            },
+            node_id=session.node_id or "A",
         )
     except HTTPException:
         session.status = "failed"
@@ -946,7 +995,7 @@ def launch_or_resume_session(
         SandboxInstance(
             session_id=session.id,
             generation=session.generation,
-            node_id="A",
+            node_id=session.node_id or "A",
             container_id=str(created.get("container_id", "")),
             host_port=created.get("host_port"),
             profile_digest=str(created.get("profile_digest", "")),
@@ -976,7 +1025,7 @@ def invalidate_question_sessions(db: Session, aq_id: uuid.UUID, now: datetime) -
     for session in sessions:
         if session.status in ("ready", "idle"):
             try:
-                stop_sandbox(str(session.id))
+                stop_sandbox(str(session.id), node_id=session.node_id or "A")
             except Exception:
                 pass
         session.status = "stopped"
@@ -1378,7 +1427,7 @@ def end_session(
         raise HTTPException(status_code=404, detail="session not found")
     if session.user_id != user.id and not (current_role_set(db, user.id) & {"teacher", "admin"}):
         raise HTTPException(status_code=403, detail="forbidden")
-    delete_sandbox(str(session.id))
+    delete_sandbox(str(session.id), node_id=session.node_id or "A")
     session.status = "terminated"
     session.terminal_ticket_hash = None
     session.updated_at = now_utc()
@@ -1454,7 +1503,12 @@ def terminal_auth(
     if not session.updated_at or now - as_utc(session.updated_at) >= timedelta(seconds=60):
         session.updated_at = now
         db.commit()
-    return JSONResponse(status_code=204, content=None)
+    upstream = settings.agent_upstream_a
+    if session.node_id == "B" and settings.agent_upstream_b:
+        upstream = settings.agent_upstream_b
+    response = JSONResponse(status_code=204, content=None)
+    response.headers["X-Agent-Upstream"] = upstream
+    return response
 
 
 @app.get("/api/v1/assignments/{assignment_id}/progress")
@@ -1533,7 +1587,7 @@ def submit(
         raise HTTPException(status_code=403, detail="assignment not open")
     if a.due_at and now_utc() >= as_utc(a.due_at):
         raise HTTPException(status_code=403, detail="assignment closed")
-    snapshot_payload = snapshot_sandbox(str(session.id), {})
+    snapshot_payload = snapshot_sandbox(str(session.id), {}, node_id=session.node_id or "A")
     sha = snapshot_payload.get("sha256")
     if not sha:
         raise HTTPException(status_code=503, detail="snapshot failed")

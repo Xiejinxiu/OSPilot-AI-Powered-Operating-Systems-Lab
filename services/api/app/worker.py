@@ -81,7 +81,7 @@ def reap_sessions() -> None:
         )
         for session in active:
             try:
-                health = health_sandbox(str(session.id))
+                health = health_sandbox(str(session.id), node_id=session.node_id or "A")
             except Exception as exc:
                 print(f"reaper: health failed {session.id}: {exc}", flush=True)
                 continue
@@ -102,7 +102,7 @@ def reap_sessions() -> None:
             if now - latest_activity < timedelta(seconds=SESSION_IDLE_SECONDS):
                 continue
             try:
-                stop_sandbox(str(session.id))
+                stop_sandbox(str(session.id), node_id=session.node_id or "A")
             except Exception as exc:
                 print(f"reaper: stop failed {session.id}: {exc}", flush=True)
                 db.rollback()
@@ -122,7 +122,7 @@ def reap_sessions() -> None:
         )
         for session in stopped:
             try:
-                delete_sandbox(str(session.id))
+                delete_sandbox(str(session.id), node_id=session.node_id or "A")
             except Exception as exc:
                 print(f"reaper: destroy failed {session.id}: {exc}", flush=True)
                 db.rollback()
@@ -259,7 +259,8 @@ def process_run(run_id: str, lease_token: str) -> None:
                     "snapshot_sha256": blob.sha256,
                     "question_version_id": str(run.question_version_id),
                     "max_score": run.max_score,
-                }
+                },
+                node_id=WORKER_NODE,
             )
         except Exception as exc:
             run = db.get(GradeRun, run.id)

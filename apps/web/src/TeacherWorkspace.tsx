@@ -106,6 +106,8 @@ type RegradeBatch = {
   completed: number;
   failed: number;
   active: number;
+  totalRuns?: number;
+  retryCount?: number;
   runs: RegradeRun[];
 };
 
@@ -143,6 +145,8 @@ async function responseError(response: Response): Promise<string> {
 function RegradeBatchView({ batchId }: { batchId: string }) {
   const [batch, setBatch] = useState<RegradeBatch | null>(null);
   const [error, setError] = useState("");
+  const [retryBusy, setRetryBusy] = useState(false);
+  const [pollKey, setPollKey] = useState(0);
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
@@ -164,7 +168,20 @@ function RegradeBatchView({ batchId }: { batchId: string }) {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [batchId]);
+  }, [batchId, pollKey]);
+  const retry = async () => {
+    setRetryBusy(true);
+    setError("");
+    try {
+      const data = await apiJson<RegradeBatch>(`/teacher/regrade-batches/${batchId}/retry`, { method: "POST" });
+      setBatch(data);
+      setPollKey((value) => value + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRetryBusy(false);
+    }
+  };
   if (error) return <div className="error">重判批次查询失败：{error}</div>;
   if (!batch) return <div className="muted">正在查询重判批次…</div>;
   return (
@@ -173,9 +190,15 @@ function RegradeBatchView({ batchId }: { batchId: string }) {
         <span>
           重判批次 <code>{batch.id.slice(0, 8)}</code> · {batch.trigger} · <strong>{batch.status}</strong>
         </span>
-        <span className="muted">
-          {batch.completed}/{batch.totalSubmissions} 完成 · {batch.failed} 失败
-        </span>
+        <div className="row">
+          <span className="muted">
+            {batch.completed}/{batch.totalSubmissions} 完成 · {batch.failed} 失败
+            {batch.retryCount ? ` · 已重试 ${batch.retryCount} 次` : ""}
+          </span>
+          {(batch.status === "failed" || batch.status === "partial_failed") && (
+            <button disabled={retryBusy} onClick={() => void retry()}>重试失败项</button>
+          )}
+        </div>
       </div>
       {batch.runs.length > 0 && (
         <table style={{ marginTop: 8 }}>

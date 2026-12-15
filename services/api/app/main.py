@@ -2208,80 +2208,6 @@ def publish_assignment(
     return teacher_assignment_detail(assignment_id, user, db)
 
 
-@app.get("/api/v1/teacher/regrade-batches/{batch_id}")
-def get_regrade_batch(
-    batch_id: uuid.UUID,
-    user: User = Depends(require_roles("teacher", "admin")),
-    db: Session = Depends(get_db),
-) -> dict:
-    batch = db.get(RegradeBatch, batch_id)
-    if not batch:
-        raise HTTPException(status_code=404, detail="regrade batch not found")
-    runs = (
-        db.query(GradeRun)
-        .filter(GradeRun.regrade_batch_id == batch.id)
-        .order_by(GradeRun.queued_at.asc())
-        .all()
-    )
-    total = len(runs)
-    completed = sum(1 for r in runs if r.status == "done")
-    failed = sum(1 for r in runs if r.status in {"error", "timeout", "cancelled"})
-    active = total - completed - failed
-    if total == 0:
-        status = "done"
-    elif active > 0:
-        status = "running" if completed + failed > 0 else "queued"
-    elif failed == 0:
-        status = "done"
-    elif completed == 0:
-        status = "failed"
-    else:
-        status = "partial_failed"
-    batch.status = status
-    batch.completed = completed
-    batch.failed = failed
-    batch.total_submissions = total
-    if active == 0:
-        batch.finished_at = batch.finished_at or now_utc()
-    db.commit()
-    rows = []
-    for run in runs:
-        submission = db.get(Submission, run.submission_id)
-        student = db.get(User, submission.user_id) if submission else None
-        rows.append(
-            {
-                "runId": str(run.id),
-                "submissionId": str(run.submission_id),
-                "studentId": str(student.id) if student else None,
-                "username": student.username if student else None,
-                "displayName": student.display_name if student else None,
-                "attemptNo": submission.attempt_no if submission else None,
-                "status": run.status,
-                "score": run.score,
-                "maxScore": run.max_score,
-                "errorKind": run.error_code,
-                "createdAt": iso(run.queued_at),
-                "finishedAt": iso(run.finished_at),
-            }
-        )
-    return {
-        "id": str(batch.id),
-        "assignmentQuestionId": str(batch.assignment_question_id),
-        "fromAssignmentQuestionVersionId": str(batch.from_assignment_question_version_id) if batch.from_assignment_question_version_id else None,
-        "toAssignmentQuestionVersionId": str(batch.to_assignment_question_version_id),
-        "trigger": batch.trigger,
-        "status": status,
-        "totalSubmissions": total,
-        "completed": completed,
-        "failed": failed,
-        "active": active,
-        "createdAt": iso(batch.created_at),
-        "startedAt": iso(batch.started_at),
-        "finishedAt": iso(batch.finished_at),
-        "lastError": batch.last_error,
-        "runs": rows,
-    }
-
 @app.post("/api/v1/submissions/{submission_id}/appeals", status_code=201)
 def create_appeal(
     submission_id: uuid.UUID,
@@ -2746,3 +2672,191 @@ def retry_export(
     )
     db.commit()
     return export_view(job)
+def latest_runs_by_submission(runs: list[GradeRun]) -> list[GradeRun]:
+    latest: dict[uuid.UUID, GradeRun] = {}
+    for run in runs:
+        current = latest.get(run.submission_id)
+        if current is None or (
+            (as_utc(run.queued_at), str(run.id)) > (as_utc(current.queued_at), str(current.id))
+        ):
+            latest[run.submission_id] = run
+    return sorted(latest.values(), key=lambda item: as_utc(item.queued_at))
+
+
+@app.get("/api/v1/teacher/regrade-batches/{batch_id}")
+def get_regrade_batch(
+    batch_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    batch = db.get(RegradeBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="regrade batch not found")
+    all_runs = (
+        db.query(GradeRun)
+        .filter(GradeRun.regrade_batch_id == batch.id)
+        .order_by(GradeRun.queued_at.asc(), GradeRun.id.asc())
+        .all()
+    )
+    runs = latest_runs_by_submission(all_runs)
+    total = len(runs)
+    completed = sum(1 for r in runs if r.status == "done")
+    failed = sum(1 for r in runs if r.status in {"error", "timeout", "cancelled"})
+    active = total - completed - failed
+    if total == 0:
+        status = "done"
+    elif active > 0:
+        status = "running" if completed + failed > 0 else "queued"
+    elif failed == 0:
+        status = "done"
+    elif completed == 0:
+        status = "failed"
+    else:
+        status = "partial_failed"
+    batch.status = status
+    batch.completed = completed
+    batch.failed = failed
+    batch.total_submissions = total
+    if active == 0:
+        batch.finished_at = batch.finished_at or now_utc()
+    db.commit()
+    rows = []
+    for run in runs:
+        submission = db.get(Submission, run.submission_id)
+        student = db.get(User, submission.user_id) if submission else None
+        rows.append(
+            {
+                "runId": str(run.id),
+                "submissionId": str(run.submission_id),
+                "studentId": str(student.id) if student else None,
+                "username": student.username if student else None,
+                "displayName": student.display_name if student else None,
+                "attemptNo": submission.attempt_no if submission else None,
+                "status": run.status,
+                "score": run.score,
+                "maxScore": run.max_score,
+                "errorKind": run.error_code,
+                "createdAt": iso(run.queued_at),
+                "finishedAt": iso(run.finished_at),
+            }
+        )
+    return {
+        "id": str(batch.id),
+        "assignmentQuestionId": str(batch.assignment_question_id),
+        "fromAssignmentQuestionVersionId": str(batch.from_assignment_question_version_id) if batch.from_assignment_question_version_id else None,
+        "toAssignmentQuestionVersionId": str(batch.to_assignment_question_version_id),
+        "trigger": batch.trigger,
+        "status": status,
+        "totalSubmissions": total,
+        "completed": completed,
+        "failed": failed,
+        "active": active,
+        "totalRuns": len(all_runs),
+        "retryCount": max(0, len(all_runs) - total),
+        "createdAt": iso(batch.created_at),
+        "startedAt": iso(batch.started_at),
+        "finishedAt": iso(batch.finished_at),
+        "lastError": batch.last_error,
+        "runs": rows,
+    }
+
+
+@app.post("/api/v1/teacher/regrade-batches/{batch_id}/retry")
+def retry_regrade_batch(
+    batch_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    batch = (
+        db.query(RegradeBatch)
+        .filter(RegradeBatch.id == batch_id)
+        .with_for_update()
+        .first()
+    )
+    if not batch:
+        raise HTTPException(status_code=404, detail="regrade batch not found")
+    all_runs = (
+        db.query(GradeRun)
+        .filter(GradeRun.regrade_batch_id == batch.id)
+        .order_by(GradeRun.queued_at.asc(), GradeRun.id.asc())
+        .all()
+    )
+    latest = latest_runs_by_submission(all_runs)
+    if any(run.status in {"queued", "running"} for run in latest):
+        raise HTTPException(status_code=409, detail="batch has active runs")
+    latest_by_submission = {run.submission_id: run for run in latest}
+    to_aqv = db.get(AssignmentQuestionVersion, batch.to_assignment_question_version_id)
+    if not to_aqv:
+        raise HTTPException(status_code=409, detail="target assignment question version unavailable")
+    question_version = db.get(QuestionVersion, to_aqv.question_version_id)
+    if not question_version:
+        raise HTTPException(status_code=409, detail="target question version unavailable")
+    submissions = (
+        db.query(Submission)
+        .filter(
+            Submission.assignment_question_id == batch.assignment_question_id,
+            Submission.created_at <= batch.created_at,
+        )
+        .order_by(Submission.created_at.asc())
+        .all()
+    )
+    now = now_utc()
+    created: list[GradeRun] = []
+    for submission in submissions:
+        previous = latest_by_submission.get(submission.id)
+        if previous is not None and previous.status == "done":
+            continue
+        if previous is not None and previous.status not in {"error", "timeout", "cancelled"}:
+            continue
+        if previous is not None and previous.rubric_snapshot:
+            rubric_snapshot = previous.rubric_snapshot
+        else:
+            rubric_snapshot = {
+                "questionVersionId": str(question_version.id),
+                "rubricVersion": to_aqv.rubric_version,
+                "rubric": question_version.rubric or {},
+                "maxScore": to_aqv.max_score,
+            }
+        run = GradeRun(
+            submission_id=submission.id,
+            kind="auto_regrade",
+            status="queued",
+            assignment_question_version_id=to_aqv.id,
+            question_version_id=to_aqv.question_version_id,
+            rubric_version=to_aqv.rubric_version,
+            rubric_snapshot=rubric_snapshot,
+            regrade_batch_id=batch.id,
+            params_seed=(previous.params_seed if previous else "seed") or "seed",
+            image_digest=(previous.image_digest if previous else "") or "",
+            result_schema=(previous.result_schema if previous else "2.0") or "2.0",
+            max_score=to_aqv.max_score,
+            queued_at=now,
+        )
+        db.add(run)
+        db.flush()
+        created.append(run)
+    if not created:
+        raise HTTPException(status_code=409, detail="no retryable submissions")
+    assignment = db.get(Assignment, db.get(AssignmentQuestion, batch.assignment_question_id).assignment_id)
+    before = {
+        "status": batch.status,
+        "completed": batch.completed,
+        "failed": batch.failed,
+        "totalSubmissions": batch.total_submissions,
+    }
+    batch.status = "queued"
+    batch.finished_at = None
+    batch.last_error = None
+    batch.started_at = batch.started_at or now
+    audit(
+        db,
+        user.id,
+        "regrade.retry",
+        "regrade_batch",
+        str(batch.id),
+        assignment.course_id if assignment else None,
+        before=before,
+        after={"newRuns": len(created), "runIds": [str(run.id) for run in created]},
+    )
+    db.commit()
+    return get_regrade_batch(batch_id, user, db)

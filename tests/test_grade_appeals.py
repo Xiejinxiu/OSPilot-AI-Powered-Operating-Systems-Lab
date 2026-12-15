@@ -17,6 +17,40 @@ def test_final_total_is_clamped_to_course_bounds():
     assert clamp_final_total(80, 0, 100) == 80
 
 
+def test_latest_regrade_runs_by_submission_uses_newest_run():
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    from app.main import latest_runs_by_submission
+    from app.models import GradeRun
+
+    submission_id = uuid4()
+    first = GradeRun(
+        id=uuid4(),
+        submission_id=submission_id,
+        status="error",
+        regrade_batch_id=uuid4(),
+        queued_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+    )
+    second = GradeRun(
+        id=uuid4(),
+        submission_id=submission_id,
+        status="done",
+        regrade_batch_id=first.regrade_batch_id,
+        queued_at=datetime.now(timezone.utc),
+    )
+    other = GradeRun(
+        id=uuid4(),
+        submission_id=uuid4(),
+        status="timeout",
+        regrade_batch_id=first.regrade_batch_id,
+        queued_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    latest = latest_runs_by_submission([first, second, other])
+    assert len(latest) == 2
+    assert {run.submission_id: run.status for run in latest} == {submission_id: "done", other.submission_id: "timeout"}
+
+
 def test_appeal_and_adjustment_request_validation():
     from app.main import AppealCreateRequest, AppealResolveRequest, GradeAdjustmentCreateRequest
 

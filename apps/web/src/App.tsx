@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
+import { API, apiJson, authFetch, newIdempotencyKey, refreshAccessToken, setToken } from "./api";
+import TeacherWorkspace from "./TeacherWorkspace";
+
 type Role = "student" | "teacher" | "admin";
 
 type User = {
@@ -68,69 +71,6 @@ type Submission = {
   run: Run | null;
 };
 
-type TeacherSubmission = {
-  submissionId: string;
-  username: string;
-  displayName: string;
-  attemptNo: number;
-  createdAt: string;
-  run: Run | null;
-};
-
-const API = "/api/v1";
-const TOKEN_KEY = "ospilot_access_token";
-
-function getToken(): string | null {
-  return sessionStorage.getItem(TOKEN_KEY);
-}
-
-function setToken(token: string | null) {
-  if (token) sessionStorage.setItem(TOKEN_KEY, token);
-  else sessionStorage.removeItem(TOKEN_KEY);
-}
-
-async function refreshAccessToken(): Promise<string | null> {
-  const response = await fetch(`${API}/auth/refresh`, { method: "POST", credentials: "include" });
-  if (!response.ok) {
-    setToken(null);
-    return null;
-  }
-  const data = await response.json();
-  setToken(data.accessToken);
-  return data.accessToken;
-}
-
-async function authFetch(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
-  const token = getToken();
-  const headers = new Headers(init.headers);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${API}${path}`, { ...init, headers, credentials: "include" });
-  if (response.status === 401 && retry) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) return authFetch(path, init, false);
-  }
-  return response;
-}
-
-async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await authFetch(path, init);
-  if (!response.ok) {
-    let detail = `${response.status}`;
-    try {
-      const body = await response.json();
-      detail = body.detail ?? detail;
-    } catch {
-      // ignore non-json errors
-    }
-    throw new Error(String(detail));
-  }
-  return (await response.json()) as T;
-}
-
-function newIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  return `s-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
 
 function ChangePassword({ user, onChanged }: { user: User; onChanged: () => void }) {
   const [oldPassword, setOldPassword] = useState("");
@@ -292,19 +232,19 @@ function App() {
   const [gdbFlags, setGdbFlags] = useState<Record<string, boolean>>({});
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [eventStatus, setEventStatus] = useState("");
-  const [teacherSubs, setTeacherSubs] = useState<TeacherSubmission[]>([]);
   const streamRef = useRef<AbortController | null>(null);
   const idemRef = useRef<Record<string, string>>({});
 
   const loadAll = async (currentUser: User) => {
+    if (!currentUser.roles.includes("student")) {
+      setAssignments([]);
+      return;
+    }
     setError("");
     try {
       const list = await apiJson<Assignment[]>("/assignments");
       const details = await Promise.all(list.map((a) => apiJson<AssignmentDetail>(`/assignments/${a.id}`)));
       setAssignments(details);
-      if (currentUser.roles.includes("teacher") || currentUser.roles.includes("admin")) {
-        setTeacherSubs(await apiJson<TeacherSubmission[]>("/teacher/submissions"));
-      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -432,10 +372,14 @@ function App() {
 
       {error && <div className="error" style={{ marginBottom: 16 }}>{error}</div>}
 
-      <div className="card">
-        <div className="row space">
-          <div>
-            <h2 style={{ margin: 0 }}>作业</h2>
+      {isTeacher ? (
+        <TeacherWorkspace />
+      ) : (
+        <>
+          <div className="card">
+            <div className="row space">
+              <div>
+                <h2 style={{ margin: 0 }}>作业</h2>
             <div className="muted">开始终端 → 在容器内编辑/编译 → 提交并等待判分</div>
           </div>
           <button className="secondary" onClick={() => loadAll(user)}>刷新</button>
@@ -523,21 +467,6 @@ function App() {
                         <pre>{submission.run.compileError}</pre>
                       </>
                     )}
-                    {isTeacher && submission.run.tests && (
-                      <table style={{ marginTop: 12 }}>
-                        <thead><tr><th>用例</th><th>状态</th><th>得分</th><th>消息</th></tr></thead>
-                        <tbody>
-                          {submission.run.tests.map((test) => (
-                            <tr key={test.testId}>
-                              <td>{test.testId}</td>
-                              <td>{test.status}</td>
-                              <td>{test.points}/{test.maxPoints}</td>
-                              <td>{test.message ?? ""}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
                   </div>
                 )}
               </div>
@@ -545,29 +474,7 @@ function App() {
           })}
         </div>
       ))}
-
-      {isTeacher && (
-        <div className="card">
-          <div className="row space">
-            <h3 style={{ margin: 0 }}>教师 / 管理员：提交记录</h3>
-            <button className="secondary" onClick={() => loadAll(user)}>刷新</button>
-          </div>
-          <table style={{ marginTop: 12 }}>
-            <thead><tr><th>学生</th><th>提交</th><th>状态</th><th>分数</th><th>尝试</th></tr></thead>
-            <tbody>
-              {teacherSubs.map((item) => (
-                <tr key={item.submissionId}>
-                  <td>{item.displayName}（{item.username}）</td>
-                  <td>{item.submissionId.slice(0, 8)}</td>
-                  <td>{item.run?.status ?? "queued"}</td>
-                  <td>{item.run?.score ?? "—"} / {item.run?.maxScore ?? "—"}</td>
-                  <td>{item.attemptNo}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {teacherSubs.length === 0 && <div className="muted" style={{ marginTop: 12 }}>暂无提交。</div>}
-        </div>
+        </>
       )}
     </div>
   );

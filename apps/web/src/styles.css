@@ -5,7 +5,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
-button, input { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button {
   border: 1px solid #2563eb;
   background: #2563eb;
@@ -17,12 +17,30 @@ button {
 button:disabled { opacity: .55; cursor: not-allowed; }
 button.secondary { background: white; color: #2563eb; }
 button.danger { background: #dc2626; border-color: #dc2626; }
-input {
+input, select {
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   padding: 8px 10px;
   width: 100%;
+  background: white;
 }
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #475569;
+  font-size: 13px;
+}
+.field-action { justify-content: flex-end; }
+.tabs { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.tab { background: white; color: #2563eb; border-color: #cbd5e1; padding: 6px 14px; }
+.tab.active { background: #2563eb; color: white; border-color: #2563eb; }
 .page { max-width: 980px; margin: 0 auto; padding: 28px 18px 60px; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
 .brand { font-size: 22px; font-weight: 700; color: #1d4ed8; }

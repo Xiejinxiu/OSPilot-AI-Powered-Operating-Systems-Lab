@@ -46,4 +46,15 @@ docker exec ospilot-postgres psql -U ospilot -d ospilot_restore_test -c "select 
 docker exec ospilot-postgres dropdb -U ospilot ospilot_restore_test
 ```
 
-物理恢复需要 base backup + 归档 WAL；当前已完成 base/WAL 产出与 B 副本，完整 PITR 恢复演练尚未执行。
+物理 base backup 恢复（临时容器，验证后删除）：
+
+```bash
+rm -rf /tmp/pg-base-restore && mkdir -p /tmp/pg-base-restore
+tar -xzf /data/backups/pg/base/base-YYYY...tar.gz -C /tmp/pg-base-restore
+docker run -d --name pg-base-restore -p 127.0.0.1:15433:5432 \
+  -v /tmp/pg-base-restore:/var/lib/postgresql/data postgres:16-alpine
+docker exec pg-base-restore psql -U ospilot -d ospilot -c "select count(*) from users;"
+docker rm -f pg-base-restore && rm -rf /tmp/pg-base-restore
+```
+
+当前已完成 base/WAL 产出与 B 副本、逻辑恢复和物理 base 恢复；基于归档 WAL 的完整 PITR（恢复到任意时间点）尚未演练。

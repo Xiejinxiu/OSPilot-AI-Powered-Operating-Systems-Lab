@@ -18,6 +18,7 @@ import docker
 import httpx
 import websockets
 from docker.errors import DockerException, NotFound
+from docker.types import Ulimit
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -43,6 +44,8 @@ TERMINAL_CPUS = float(os.environ.get("TERMINAL_CPUS", "0.3"))
 GRADER_MEMORY = os.environ.get("GRADER_MEMORY", "512m")
 GRADER_CPUS = float(os.environ.get("GRADER_CPUS", "0.5"))
 GRADER_TIMEOUT = int(os.environ.get("GRADER_TIMEOUT", "240"))
+SANDBOX_FSIZE_BYTES = int(os.environ.get("SANDBOX_FSIZE_BYTES", str(128 * 1024 * 1024)))
+FSIZE_ULIMITS = [Ulimit(name="fsize", soft=SANDBOX_FSIZE_BYTES, hard=SANDBOX_FSIZE_BYTES)]
 
 _origin_text = os.environ.get("ALLOWED_ORIGINS") or os.environ.get("PUBLIC_ORIGIN") or ""
 ALLOWED_ORIGINS = {item.strip().rstrip("/") for item in _origin_text.split(",") if item.strip()}
@@ -239,7 +242,7 @@ def create_sandbox(payload: SandboxCreate) -> dict:
     port = find_free_port()
     caps = ["SYS_PTRACE"] if payload.gdb else []
 
-    def launch(image, command, env, tmpfs, pids_limit, mem_limit, cpus, container_port):
+    def launch(image, command, env, tmpfs, pids_limit, mem_limit, cpus, container_port, ulimits):
         return client.containers.run(
             image,
             command=command,
@@ -258,6 +261,8 @@ def create_sandbox(payload: SandboxCreate) -> dict:
             security_opt=["no-new-privileges:true"],
             pids_limit=pids_limit,
             mem_limit=mem_limit,
+            memswap_limit=mem_limit,
+            ulimits=ulimits,
             nano_cpus=int(cpus * 1_000_000_000),
             labels={
                 "ospilot.session_id": sid,
@@ -297,6 +302,7 @@ def create_sandbox(payload: SandboxCreate) -> dict:
             TERMINAL_MEMORY,
             TERMINAL_CPUS,
             TERMINAL_PORT,
+            FSIZE_ULIMITS,
         )
     else:
         with IDE_LOCK:
@@ -345,6 +351,7 @@ def create_sandbox(payload: SandboxCreate) -> dict:
                 IDE_MEMORY,
                 IDE_CPUS,
                 IDE_PORT,
+                FSIZE_ULIMITS,
             )
     try:
         container.reload()
@@ -677,6 +684,8 @@ def grade_run(payload: GradeRequest) -> dict:
         security_opt=["no-new-privileges:true"],
         pids_limit=64,
         mem_limit=GRADER_MEMORY,
+        memswap_limit=GRADER_MEMORY,
+        ulimits=FSIZE_ULIMITS,
         nano_cpus=int(GRADER_CPUS * 1_000_000_000),
         labels={"ospilot.run_id": run_id, "ospilot.kind": "grade"},
     )

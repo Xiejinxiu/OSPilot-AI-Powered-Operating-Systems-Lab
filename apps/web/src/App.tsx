@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { API, apiJson, authFetch, newIdempotencyKey, refreshAccessToken, setToken } from "./api";
+import StudentAppealPanel from "./StudentAppeals";
 import TeacherWorkspace from "./TeacherWorkspace";
 
 type Role = "student" | "teacher" | "admin";
@@ -67,8 +68,49 @@ type Run = {
 
 type Submission = {
   id: string;
+  assignmentQuestionId: string;
   attemptNo: number;
   run: Run | null;
+};
+
+type StudentCourse = {
+  id: string;
+  code: string;
+  title: string;
+  term: string;
+  status: string;
+  role?: string;
+};
+
+type GradeAdjustment = {
+  id: string;
+  delta: number;
+  autoTotal: number;
+  adjustmentTotal: number;
+  courseMax: number;
+  finalTotal: number;
+  reason: string;
+  createdAt: string;
+};
+
+type MyGrade = {
+  courseId: string;
+  courseCode: string;
+  courseTitle: string;
+  courseMax: number;
+  questions: unknown[];
+  student: {
+    studentId: string;
+    username: string;
+    displayName: string;
+    autoTotal: number;
+    adjustmentTotal: number;
+    courseMax: number;
+    finalTotal: number;
+    attempts: number;
+    items: unknown[];
+    adjustments: GradeAdjustment[];
+  };
 };
 
 
@@ -231,6 +273,7 @@ function App() {
   const [sessions, setSessions] = useState<Record<string, Session>>({});
   const [gdbFlags, setGdbFlags] = useState<Record<string, boolean>>({});
   const [submission, setSubmission] = useState<Submission | null>(null);
+  const [grades, setGrades] = useState<MyGrade[]>([]);
   const [eventStatus, setEventStatus] = useState("");
   const streamRef = useRef<AbortController | null>(null);
   const idemRef = useRef<Record<string, string>>({});
@@ -238,13 +281,19 @@ function App() {
   const loadAll = async (currentUser: User) => {
     if (!currentUser.roles.includes("student")) {
       setAssignments([]);
+      setGrades([]);
       return;
     }
     setError("");
     try {
       const list = await apiJson<Assignment[]>("/assignments");
       const details = await Promise.all(list.map((a) => apiJson<AssignmentDetail>(`/assignments/${a.id}`)));
+      const courses = await apiJson<StudentCourse[]>("/courses");
+      const gradeRows = await Promise.all(
+        courses.map((course) => apiJson<MyGrade>(`/courses/${course.id}/my-grade`)),
+      );
       setAssignments(details);
+      setGrades(gradeRows);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -339,12 +388,30 @@ function App() {
     }
   };
 
+  const openLatestSubmission = async (assignmentId: string, aqid: string) => {
+    setError("");
+    try {
+      const progress = await apiJson<{ questions: { assignmentQuestionId: string; latestSubmissionId: string | null }[] }>(
+        `/assignments/${assignmentId}/progress`,
+      );
+      const item = progress.questions.find((row) => row.assignmentQuestionId === aqid);
+      if (!item?.latestSubmissionId) {
+        setError("暂无提交");
+        return;
+      }
+      await fetchSubmission(item.latestSubmissionId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const logout = async () => {
     await fetch(`${API}/auth/logout`, { method: "POST", credentials: "include" });
     setToken(null);
     streamRef.current?.abort();
     setUser(null);
     setAssignments([]);
+    setGrades([]);
     setSessions({});
     setSubmission(null);
   };
@@ -385,6 +452,25 @@ function App() {
           <button className="secondary" onClick={() => loadAll(user)}>刷新</button>
         </div>
       </div>
+
+      {grades.length > 0 && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>课程成绩</h2>
+          {grades.map((grade) => (
+            <div key={grade.courseId} style={{ borderTop: "1px solid #e2e8f0", paddingTop: 10, marginTop: 10 }}>
+              <div className="row space">
+                <strong>{grade.courseCode} · {grade.courseTitle}</strong>
+                <span className="score" style={{ fontSize: 22 }}>
+                  {grade.student.finalTotal}<span style={{ fontSize: 14 }}> / {grade.courseMax}</span>
+                </span>
+              </div>
+              <div className="muted">
+                自动总分 {grade.student.autoTotal} · 人工调整 {grade.student.adjustmentTotal >= 0 ? `+${grade.student.adjustmentTotal}` : grade.student.adjustmentTotal}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {assignments.length === 0 && <div className="card muted">暂无已发布作业。</div>}
 
@@ -438,6 +524,12 @@ function App() {
                       >
                         提交
                       </button>
+                      <button
+                        className="secondary"
+                        onClick={() => void openLatestSubmission(assignment.id, question.assignmentQuestionId)}
+                      >
+                        最近提交 / 申诉
+                      </button>
                     </div>
                   )}
                 </div>
@@ -447,7 +539,7 @@ function App() {
                     <div className="muted">会话状态：{session.status} · generation {session.generation}</div>
                   </div>
                 )}
-                {submission && submission.run && (
+                {submission && submission.assignmentQuestionId === question.assignmentQuestionId && submission.run && (
                   <div className="result">
                     <div className="row space">
                       <div>
@@ -468,6 +560,9 @@ function App() {
                       </>
                     )}
                   </div>
+                )}
+                {submission && submission.assignmentQuestionId === question.assignmentQuestionId && (
+                  <StudentAppealPanel submissionId={submission.id} />
                 )}
               </div>
             );

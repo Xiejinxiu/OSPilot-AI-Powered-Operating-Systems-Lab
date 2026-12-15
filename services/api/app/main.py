@@ -21,12 +21,14 @@ from .config import get_settings
 from .db import SessionLocal
 from .question_import import import_question_batch
 from .models import (
+    Appeal,
     Assignment,
     AssignmentQuestion,
     AssignmentQuestionVersion,
     AuditLog,
     Course,
     Enrollment,
+    GradeAdjustment,
     GradeEvent,
     GradeRun,
     LabSession,
@@ -131,6 +133,28 @@ class AssignmentQuestionAddRequest(BaseModel):
     question_id: Optional[uuid.UUID] = Field(default=None, alias="questionId")
     question_version_id: Optional[uuid.UUID] = Field(default=None, alias="questionVersionId")
     max_score: Optional[int] = Field(default=None, alias="maxScore", ge=1, le=100000)
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AppealCreateRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=4000)
+    target: str = Field(default="review", pattern="^(review|regrade)$")
+
+
+class AppealResolveRequest(BaseModel):
+    action: str = Field(pattern="^(uphold|reject|regrade)$")
+    note: str = Field(min_length=1, max_length=4000)
+
+
+class ManualRegradeRequest(BaseModel):
+    reason: str = Field(default="manual regrade", max_length=4000)
+
+
+class GradeAdjustmentCreateRequest(BaseModel):
+    course_id: uuid.UUID = Field(alias="courseId")
+    student_id: uuid.UUID = Field(alias="studentId")
+    delta: int = Field(ge=-100000, le=100000)
+    reason: str = Field(min_length=1, max_length=4000)
     model_config = ConfigDict(populate_by_name=True)
 
 
@@ -1028,6 +1052,252 @@ def enqueue_auto_regrade(
     return batch
 
 
+def clamp_final_total(auto_total: int, adjustment_total: int, course_max: int) -> int:
+    return max(0, min(course_max, auto_total + adjustment_total))
+
+
+def course_grade_questions(db: Session, course_id: uuid.UUID):
+    return (
+        db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion, QuestionVersion, Question)
+        .join(Assignment, Assignment.id == AssignmentQuestion.assignment_id)
+        .join(AssignmentQuestionVersion, AssignmentQuestionVersion.id == AssignmentQuestion.current_version_id)
+        .join(QuestionVersion, QuestionVersion.id == AssignmentQuestionVersion.question_version_id)
+        .join(Question, Question.id == QuestionVersion.question_id)
+        .filter(
+            Assignment.course_id == course_id,
+            Assignment.status == "published",
+            AssignmentQuestion.status == "active",
+        )
+        .order_by(Assignment.created_at.asc(), AssignmentQuestion.ordinal.asc())
+        .all()
+    )
+
+
+def grade_adjustment_view(db: Session, adjustment: GradeAdjustment) -> dict:
+    actor = db.get(User, adjustment.actor_id) if adjustment.actor_id else None
+    return {
+        "id": str(adjustment.id),
+        "delta": adjustment.delta,
+        "autoTotal": adjustment.auto_total,
+        "adjustmentTotal": adjustment.adjustment_total,
+        "courseMax": adjustment.course_max,
+        "finalTotal": adjustment.final_total,
+        "reason": adjustment.reason,
+        "actorId": str(adjustment.actor_id) if adjustment.actor_id else None,
+        "actorName": actor.display_name if actor else None,
+        "createdAt": iso(adjustment.created_at),
+    }
+
+
+def build_course_gradebook(
+    db: Session,
+    course_id: uuid.UUID,
+    only_user_id: Optional[uuid.UUID] = None,
+) -> dict:
+    course = db.get(Course, course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="course not found")
+    question_rows = course_grade_questions(db, course_id)
+    course_max = sum(row[2].max_score for row in question_rows)
+    student_query = (
+        db.query(User)
+        .join(Enrollment, Enrollment.user_id == User.id)
+        .filter(Enrollment.course_id == course_id, Enrollment.role == "student")
+    )
+    if only_user_id is not None:
+        student_query = student_query.filter(User.id == only_user_id)
+    students = student_query.order_by(User.username.asc()).all()
+
+    per_question = []
+    for aq, assignment, aqv, qv, question in question_rows:
+        attempts: dict[uuid.UUID, int] = {}
+        best: dict[uuid.UUID, tuple[int, datetime]] = {}
+        submissions = db.query(Submission).filter(Submission.assignment_question_id == aq.id).all()
+        for submission in submissions:
+            attempts[submission.user_id] = attempts.get(submission.user_id, 0) + 1
+            if not submission.current_grade_run_id:
+                continue
+            if (
+                submission.due_at_snapshot
+                and submission.created_at
+                and as_utc(submission.created_at) > as_utc(submission.due_at_snapshot)
+            ):
+                continue
+            run = db.get(GradeRun, submission.current_grade_run_id)
+            if not run or run.status != "done" or run.score is None:
+                continue
+            current = best.get(submission.user_id)
+            if (
+                current is None
+                or run.score > current[0]
+                or (run.score == current[0] and as_utc(submission.created_at) < as_utc(current[1]))
+            ):
+                best[submission.user_id] = (run.score, submission.created_at)
+        per_question.append((aq, assignment, aqv, qv, question, attempts, best))
+
+    out_students = []
+    for student in students:
+        items = []
+        auto_total = 0
+        total_attempts = 0
+        for aq, assignment, aqv, qv, question, attempts, best in per_question:
+            best_value = best.get(student.id)
+            best_score = best_value[0] if best_value else None
+            if best_score is not None:
+                auto_total += best_score
+            item_attempts = attempts.get(student.id, 0)
+            total_attempts += item_attempts
+            items.append(
+                {
+                    "assignmentId": str(assignment.id),
+                    "assignmentTitle": assignment.title,
+                    "assignmentQuestionId": str(aq.id),
+                    "questionTitle": question.title,
+                    "maxScore": aqv.max_score,
+                    "bestScore": best_score,
+                    "attempts": item_attempts,
+                }
+            )
+        adjustments = (
+            db.query(GradeAdjustment)
+            .filter(GradeAdjustment.course_id == course_id, GradeAdjustment.user_id == student.id)
+            .order_by(GradeAdjustment.created_at.asc(), GradeAdjustment.id.asc())
+            .all()
+        )
+        adjustment_total = sum(item.delta for item in adjustments)
+        final_total = clamp_final_total(auto_total, adjustment_total, course_max)
+        out_students.append(
+            {
+                "studentId": str(student.id),
+                "username": student.username,
+                "displayName": student.display_name,
+                "autoTotal": auto_total,
+                "adjustmentTotal": adjustment_total,
+                "courseMax": course_max,
+                "finalTotal": final_total,
+                "attempts": total_attempts,
+                "items": items,
+                "adjustments": [grade_adjustment_view(db, item) for item in adjustments],
+            }
+        )
+    return {
+        "courseId": str(course.id),
+        "courseCode": course.code,
+        "courseTitle": course.title,
+        "courseMax": course_max,
+        "questions": [
+            {
+                "assignmentId": str(assignment.id),
+                "assignmentTitle": assignment.title,
+                "assignmentQuestionId": str(aq.id),
+                "questionTitle": question.title,
+                "maxScore": aqv.max_score,
+            }
+            for aq, assignment, aqv, qv, question in question_rows
+        ],
+        "students": out_students,
+    }
+
+
+def appeal_view(db: Session, appeal: Appeal) -> dict:
+    submission = db.get(Submission, appeal.submission_id)
+    student = db.get(User, appeal.student_id)
+    handler = db.get(User, appeal.handler_id) if appeal.handler_id else None
+    assignment = db.get(Assignment, submission.assignment_id) if submission else None
+    aqv = db.get(AssignmentQuestionVersion, submission.assignment_question_version_id) if submission else None
+    qv = db.get(QuestionVersion, aqv.question_version_id) if aqv else None
+    question = db.get(Question, qv.question_id) if qv else None
+    run = (
+        db.get(GradeRun, submission.current_grade_run_id)
+        if submission and submission.current_grade_run_id
+        else None
+    )
+    return {
+        "id": str(appeal.id),
+        "submissionId": str(appeal.submission_id),
+        "courseId": str(appeal.course_id),
+        "assignmentQuestionId": str(appeal.assignment_question_id),
+        "studentId": str(appeal.student_id),
+        "username": student.username if student else None,
+        "displayName": student.display_name if student else None,
+        "attemptNo": submission.attempt_no if submission else None,
+        "assignmentTitle": assignment.title if assignment else None,
+        "questionTitle": question.title if question else None,
+        "reason": appeal.reason,
+        "target": appeal.target,
+        "status": appeal.status,
+        "handlerId": str(appeal.handler_id) if appeal.handler_id else None,
+        "handlerName": handler.display_name if handler else None,
+        "resolutionNote": appeal.resolution_note,
+        "resolvedAt": iso(appeal.resolved_at),
+        "regradeRunId": str(appeal.regrade_run_id) if appeal.regrade_run_id else None,
+        "createdAt": iso(appeal.created_at),
+        "updatedAt": iso(appeal.updated_at),
+        "currentScore": run.score if run else None,
+        "currentMaxScore": run.max_score if run else None,
+        "currentRunStatus": run.status if run else None,
+    }
+
+
+def enqueue_manual_regrade(db: Session, submission: Submission, actor_id: uuid.UUID, reason: str) -> GradeRun:
+    aq = db.get(AssignmentQuestion, submission.assignment_question_id)
+    if not aq:
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    aqv = current_aqv(db, aq)
+    if not aqv:
+        raise HTTPException(status_code=409, detail="question version unavailable")
+    question_version = db.get(QuestionVersion, aqv.question_version_id)
+    if not question_version:
+        raise HTTPException(status_code=409, detail="question version unavailable")
+    current = db.get(GradeRun, submission.current_grade_run_id) if submission.current_grade_run_id else None
+    if current is None:
+        current = (
+            db.query(GradeRun)
+            .filter(GradeRun.submission_id == submission.id)
+            .order_by(GradeRun.queued_at.desc())
+            .first()
+        )
+    now = now_utc()
+    run = GradeRun(
+        submission_id=submission.id,
+        kind="regrade",
+        status="queued",
+        assignment_question_version_id=aqv.id,
+        question_version_id=aqv.question_version_id,
+        rubric_version=aqv.rubric_version,
+        rubric_snapshot={
+            "questionVersionId": str(question_version.id),
+            "rubricVersion": aqv.rubric_version,
+            "rubric": question_version.rubric or {},
+            "maxScore": aqv.max_score,
+        },
+        params_seed=(current.params_seed if current else "seed") or "seed",
+        image_digest=(current.image_digest if current else "") or "",
+        result_schema=(current.result_schema if current else "2.0") or "2.0",
+        max_score=aqv.max_score,
+        queued_at=now,
+    )
+    db.add(run)
+    db.flush()
+    db.add(
+        GradeEvent(
+            grade_run_id=run.id,
+            seq=1,
+            type="stage",
+            student_payload={"runId": str(run.id), "stage": "queued", "seq": 1, "ts": iso(now)},
+            teacher_payload={
+                "runId": str(run.id),
+                "stage": "queued",
+                "seq": 1,
+                "ts": iso(now),
+                "reason": reason[:500],
+                "actorId": str(actor_id),
+            },
+        )
+    )
+    return run
+
+
 @app.post("/api/v1/assignment-questions/{aq_id}/sessions")
 def create_session(
     aq_id: uuid.UUID,
@@ -1185,7 +1455,10 @@ def assignment_progress(
             Submission.user_id == user.id, Submission.assignment_question_id == aq.id
         ).all()
         best = None
+        latest = None
         for s in submissions:
+            if latest is None or as_utc(s.created_at) > as_utc(latest.created_at):
+                latest = s
             run = get_latest_run(db, s)
             if run and run.status == "done" and run.score is not None:
                 if best is None or run.score > best:
@@ -1195,6 +1468,7 @@ def assignment_progress(
                 "assignmentQuestionId": str(aq.id),
                 "attempts": len(submissions),
                 "bestScore": best,
+                "latestSubmissionId": str(latest.id) if latest else None,
             }
         )
     return {"assignmentId": str(a.id), "questions": out}
@@ -1994,4 +2268,290 @@ def get_regrade_batch(
         "finishedAt": iso(batch.finished_at),
         "lastError": batch.last_error,
         "runs": rows,
+    }
+
+@app.post("/api/v1/submissions/{submission_id}/appeals", status_code=201)
+def create_appeal(
+    submission_id: uuid.UUID,
+    payload: AppealCreateRequest,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> dict:
+    submission = db.get(Submission, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404, detail="submission not found")
+    if submission.user_id != user.id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="reason is required")
+    appeal = Appeal(
+        submission_id=submission.id,
+        course_id=submission.course_id,
+        assignment_question_id=submission.assignment_question_id,
+        student_id=user.id,
+        reason=reason,
+        target=payload.target,
+        status="open",
+    )
+    db.add(appeal)
+    db.flush()
+    audit(
+        db,
+        user.id,
+        "appeal.create",
+        "appeal",
+        str(appeal.id),
+        submission.course_id,
+        after={"submissionId": str(submission.id), "target": payload.target},
+    )
+    db.commit()
+    return appeal_view(db, appeal)
+
+
+@app.get("/api/v1/submissions/{submission_id}/appeals")
+def list_submission_appeals(
+    submission_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    submission = db.get(Submission, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404, detail="submission not found")
+    roles = current_role_set(db, user.id)
+    teacher_view = bool(roles & {"teacher", "admin"})
+    if not teacher_view and submission.user_id != user.id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    appeals = (
+        db.query(Appeal)
+        .filter(Appeal.submission_id == submission.id)
+        .order_by(Appeal.created_at.desc())
+        .all()
+    )
+    return [appeal_view(db, appeal) for appeal in appeals]
+
+
+@app.get("/api/v1/teacher/appeals")
+def teacher_appeals(
+    status: str | None = None,
+    courseId: uuid.UUID | None = None,
+    studentId: uuid.UUID | None = None,
+    limit: int = 200,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    if status and status not in {"open", "upheld", "rejected", "regraded"}:
+        raise HTTPException(status_code=422, detail="invalid appeal status")
+    q = db.query(Appeal)
+    if status:
+        q = q.filter(Appeal.status == status)
+    if courseId:
+        q = q.filter(Appeal.course_id == courseId)
+    if studentId:
+        q = q.filter(Appeal.student_id == studentId)
+    rows = q.order_by(Appeal.created_at.desc()).limit(max(1, min(limit, 200))).all()
+    return [appeal_view(db, appeal) for appeal in rows]
+
+
+@app.get("/api/v1/teacher/appeals/{appeal_id}")
+def teacher_appeal_detail(
+    appeal_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    appeal = db.get(Appeal, appeal_id)
+    if not appeal:
+        raise HTTPException(status_code=404, detail="appeal not found")
+    return appeal_view(db, appeal)
+
+
+@app.post("/api/v1/teacher/appeals/{appeal_id}")
+def resolve_appeal(
+    appeal_id: uuid.UUID,
+    payload: AppealResolveRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    appeal = db.get(Appeal, appeal_id)
+    if not appeal:
+        raise HTTPException(status_code=404, detail="appeal not found")
+    if appeal.status != "open":
+        raise HTTPException(status_code=409, detail="appeal already resolved")
+    note = payload.note.strip()
+    if not note:
+        raise HTTPException(status_code=422, detail="note is required")
+    now = now_utc()
+    before = {"status": appeal.status}
+    run = None
+    if payload.action == "regrade":
+        submission = db.get(Submission, appeal.submission_id)
+        if not submission:
+            raise HTTPException(status_code=409, detail="submission unavailable")
+        run = enqueue_manual_regrade(db, submission, user.id, note)
+        appeal.regrade_run_id = run.id
+    status_map = {"uphold": "upheld", "reject": "rejected", "regrade": "regraded"}
+    appeal.status = status_map[payload.action]
+    appeal.handler_id = user.id
+    appeal.resolution_note = note
+    appeal.resolved_at = now
+    appeal.updated_at = now
+    audit(
+        db,
+        user.id,
+        "appeal.resolve",
+        "appeal",
+        str(appeal.id),
+        appeal.course_id,
+        before=before,
+        after={
+            "status": appeal.status,
+            "action": payload.action,
+            "regradeRunId": str(run.id) if run else None,
+        },
+    )
+    db.commit()
+    return appeal_view(db, appeal)
+
+
+@app.post("/api/v1/teacher/submissions/{submission_id}/regrades")
+def manual_regrade(
+    submission_id: uuid.UUID,
+    payload: ManualRegradeRequest | None = None,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    submission = db.get(Submission, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404, detail="submission not found")
+    reason = (payload.reason.strip() if payload and payload.reason else "") or "manual regrade"
+    current = db.get(GradeRun, submission.current_grade_run_id) if submission.current_grade_run_id else None
+    run = enqueue_manual_regrade(db, submission, user.id, reason)
+    audit(
+        db,
+        user.id,
+        "submission.regrade",
+        "submission",
+        str(submission.id),
+        submission.course_id,
+        before={
+            "currentGradeRunId": str(submission.current_grade_run_id) if submission.current_grade_run_id else None,
+            "score": current.score if current else None,
+        },
+        after={"runId": str(run.id), "kind": run.kind, "reason": reason[:500]},
+    )
+    db.commit()
+    return {"submissionId": str(submission.id), "runId": str(run.id), "status": "queued", "kind": "regrade"}
+
+
+@app.get("/api/v1/teacher/courses/{course_id}/gradebook")
+def teacher_course_gradebook(
+    course_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return build_course_gradebook(db, course_id)
+
+
+@app.post("/api/v1/teacher/grade-adjustments", status_code=201)
+def create_grade_adjustment(
+    payload: GradeAdjustmentCreateRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="reason is required")
+    if payload.delta == 0:
+        raise HTTPException(status_code=422, detail="delta must be non-zero")
+    course = db.get(Course, payload.course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="course not found")
+    student = db.get(User, payload.student_id)
+    if not student:
+        raise HTTPException(status_code=404, detail="student not found")
+    enrollment = (
+        db.query(Enrollment)
+        .filter(
+            Enrollment.course_id == course.id,
+            Enrollment.user_id == student.id,
+            Enrollment.role == "student",
+        )
+        .first()
+    )
+    if not enrollment:
+        raise HTTPException(status_code=404, detail="student not enrolled in course")
+    book = build_course_gradebook(db, course.id, only_user_id=student.id)
+    if not book["students"]:
+        raise HTTPException(status_code=404, detail="student not enrolled in course")
+    row = book["students"][0]
+    new_adjustment_total = row["adjustmentTotal"] + payload.delta
+    final_total = clamp_final_total(row["autoTotal"], new_adjustment_total, book["courseMax"])
+    adjustment = GradeAdjustment(
+        course_id=course.id,
+        user_id=student.id,
+        actor_id=user.id,
+        auto_total=row["autoTotal"],
+        adjustment_total=new_adjustment_total,
+        course_max=book["courseMax"],
+        delta=payload.delta,
+        final_total=final_total,
+        reason=reason,
+    )
+    db.add(adjustment)
+    db.flush()
+    audit(
+        db,
+        user.id,
+        "grade_adjustment.create",
+        "grade_adjustment",
+        str(adjustment.id),
+        course.id,
+        before={
+            "studentId": str(student.id),
+            "autoTotal": row["autoTotal"],
+            "adjustmentTotal": row["adjustmentTotal"],
+            "finalTotal": row["finalTotal"],
+        },
+        after={
+            "studentId": str(student.id),
+            "autoTotal": row["autoTotal"],
+            "adjustmentTotal": new_adjustment_total,
+            "finalTotal": final_total,
+            "delta": payload.delta,
+        },
+    )
+    db.commit()
+    return {
+        "adjustment": grade_adjustment_view(db, adjustment),
+        "student": {
+            "studentId": str(student.id),
+            "autoTotal": row["autoTotal"],
+            "adjustmentTotal": new_adjustment_total,
+            "courseMax": book["courseMax"],
+            "finalTotal": final_total,
+        },
+    }
+
+
+@app.get("/api/v1/courses/{course_id}/my-grade")
+def my_course_grade(
+    course_id: uuid.UUID,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> dict:
+    course = db.get(Course, course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="course not found")
+    if not course_roles(db, user.id, course.id):
+        raise HTTPException(status_code=403, detail="not enrolled")
+    book = build_course_gradebook(db, course.id, only_user_id=user.id)
+    if not book["students"]:
+        raise HTTPException(status_code=403, detail="not enrolled")
+    return {
+        "courseId": book["courseId"],
+        "courseCode": book["courseCode"],
+        "courseTitle": book["courseTitle"],
+        "courseMax": book["courseMax"],
+        "questions": book["questions"],
+        "student": book["students"][0],
     }

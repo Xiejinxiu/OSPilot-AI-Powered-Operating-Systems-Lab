@@ -350,6 +350,46 @@ class GradeEvent(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
+class GradeAdjustment(Base):
+    __tablename__ = "grade_adjustments"
+    __table_args__ = (
+        Index("ix_grade_adjustments_course_user_created", "course_id", "user_id", "created_at"),
+    )
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    course_id = Column(PGUUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    actor_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    auto_total = Column(Integer, nullable=False)
+    adjustment_total = Column(Integer, nullable=False, default=0)
+    course_max = Column(Integer, nullable=False, default=0)
+    delta = Column(Integer, nullable=False)
+    final_total = Column(Integer, nullable=False)
+    reason = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+class Appeal(Base):
+    __tablename__ = "appeals"
+    __table_args__ = (
+        Index("ix_appeals_status_created", "status", "created_at"),
+        Index("ix_appeals_submission_created", "submission_id", "created_at"),
+    )
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    submission_id = Column(PGUUID(as_uuid=True), ForeignKey("submissions.id", ondelete="CASCADE"), nullable=False)
+    course_id = Column(PGUUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False)
+    assignment_question_id = Column(PGUUID(as_uuid=True), ForeignKey("assignment_questions.id", ondelete="CASCADE"), nullable=False)
+    student_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    reason = Column(Text, nullable=False)
+    target = Column(String(16), nullable=False, default="review")
+    status = Column(String(16), nullable=False, default="open")
+    handler_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    resolution_note = Column(Text, nullable=True)
+    regrade_run_id = Column(PGUUID(as_uuid=True), ForeignKey("grade_runs.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = (Index("ix_audit_course_created", "course_id", "created_at"),)

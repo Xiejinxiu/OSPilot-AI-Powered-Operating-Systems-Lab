@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { apiJson, authFetch } from "./api";
+import { AppealsPanel, GradesPanel } from "./TeacherGovernance";
 
 type Course = {
   id: string;
@@ -581,7 +582,7 @@ function SubmissionsPanel({ submissions }: { submissions: TeacherSubmission[] })
 }
 
 export default function TeacherWorkspace() {
-  const [tab, setTab] = useState<"assignments" | "questions" | "submissions">("assignments");
+  const [tab, setTab] = useState<"assignments" | "questions" | "submissions" | "appeals" | "grades">("assignments");
   const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
@@ -661,7 +662,7 @@ export default function TeacherWorkspace() {
         <div className="row space">
           <div>
             <h2 style={{ margin: 0 }}>教师 / 管理员工作台</h2>
-            <div className="muted">题库、作业组题、日程、改题重判、提交记录</div>
+            <div className="muted">题库、作业组题、日程、改题重判、提交记录、申诉与人工调分</div>
           </div>
           <button className="secondary" onClick={() => void refresh()}>刷新</button>
         </div>
@@ -671,6 +672,8 @@ export default function TeacherWorkspace() {
           <button className={tab === "assignments" ? "tab active" : "tab"} onClick={() => setTab("assignments")}>作业</button>
           <button className={tab === "questions" ? "tab active" : "tab"} onClick={() => setTab("questions")}>题库</button>
           <button className={tab === "submissions" ? "tab active" : "tab"} onClick={() => setTab("submissions")}>提交记录</button>
+          <button className={tab === "appeals" ? "tab active" : "tab"} onClick={() => setTab("appeals")}>申诉</button>
+          <button className={tab === "grades" ? "tab active" : "tab"} onClick={() => setTab("grades")}>成绩 / 调分</button>
         </div>
       </div>
 
@@ -723,6 +726,8 @@ export default function TeacherWorkspace() {
 
       {!loading && tab === "questions" && <QuestionBankPanel questions={questions} onRefresh={refresh} />}
       {!loading && tab === "submissions" && <SubmissionsPanel submissions={submissions} />}
+      {!loading && tab === "appeals" && <AppealsPanel courses={courses} />}
+      {!loading && tab === "grades" && <GradesPanel courses={courses} />}
     </>
   );
 }

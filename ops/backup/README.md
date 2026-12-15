@@ -57,4 +57,4 @@ docker exec pg-base-restore psql -U ospilot -d ospilot -c "select count(*) from 
 docker rm -f pg-base-restore && rm -rf /tmp/pg-base-restore
 ```
 
-当前已完成 base/WAL 产出与 B 副本、逻辑恢复和物理 base 恢复；基于归档 WAL 的完整 PITR（恢复到任意时间点）尚未演练。
+当前已完成 base/WAL 产出与 B 副本、逻辑恢复、物理 base 恢复和基于归档 WAL 的 PITR 冷恢复；详见 [PITR 恢复演练](../../docs/implementation/PITR恢复演练.md)。

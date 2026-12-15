@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from .agent_client import create_sandbox, delete_sandbox, health_sandbox, snapshot_sandbox, stop_sandbox
 from .config import get_settings
 from .db import SessionLocal
+from .question_import import import_question_batch
 from .models import (
     Assignment,
     AssignmentQuestion,
@@ -601,6 +602,119 @@ async def import_roster(
 @app.get("/api/v1/question-categories")
 def question_categories(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
     return [{"id": str(c.id), "code": c.code, "name": c.name} for c in db.query(QuestionCategory).order_by(QuestionCategory.code).all()]
+
+
+@app.get("/api/v1/questions")
+def list_questions(
+    category: str | None = None,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    query = db.query(Question)
+    if category:
+        query = query.join(QuestionCategory).filter(QuestionCategory.code == category)
+    rows = query.order_by(Question.slug.asc()).all()
+    out = []
+    for question in rows:
+        qcategory = db.get(QuestionCategory, question.category_id)
+        versions = (
+            db.query(QuestionVersion)
+            .filter(QuestionVersion.question_id == question.id)
+            .order_by(QuestionVersion.version.desc())
+            .all()
+        )
+        out.append(
+            {
+                "id": str(question.id),
+                "slug": question.slug,
+                "title": question.title,
+                "status": question.status,
+                "category": {"code": qcategory.code, "name": qcategory.name} if qcategory else None,
+                "versions": [
+                    {
+                        "id": str(v.id),
+                        "version": v.version,
+                        "maxScore": v.max_score,
+                        "status": v.status,
+                        "gdbRequired": v.gdb_required,
+                        "envProfile": v.env_profile,
+                        "rubricVersion": v.rubric_version,
+                        "contentHash": v.content_hash,
+                        "publishedAt": iso(v.published_at),
+                    }
+                    for v in versions
+                ],
+            }
+        )
+    return out
+
+
+@app.get("/api/v1/questions/{question_id}/versions/{version}")
+def question_version_detail(
+    question_id: uuid.UUID,
+    version: int,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status_code=404, detail="question not found")
+    qv = (
+        db.query(QuestionVersion)
+        .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == version)
+        .first()
+    )
+    if not qv:
+        raise HTTPException(status_code=404, detail="question version not found")
+    cases = (
+        db.query(QuestionCase)
+        .filter(QuestionCase.question_version_id == qv.id)
+        .order_by(QuestionCase.kind.asc(), QuestionCase.ordinal.asc())
+        .all()
+    )
+    return {
+        "id": str(qv.id),
+        "questionId": str(question.id),
+        "slug": question.slug,
+        "title": question.title,
+        "version": qv.version,
+        "maxScore": qv.max_score,
+        "status": qv.status,
+        "gdbRequired": qv.gdb_required,
+        "envProfile": qv.env_profile,
+        "rubric": qv.rubric,
+        "rubricVersion": qv.rubric_version,
+        "contentHash": qv.content_hash,
+        "publishedAt": iso(qv.published_at),
+        "cases": [
+            {
+                "id": str(c.id),
+                "testId": c.test_id,
+                "kind": c.kind,
+                "points": c.points,
+                "layer": c.layer,
+                "validator": c.validator,
+                "config": c.config,
+                "inputKey": c.input_key,
+                "expectedKey": c.expected_key,
+                "ordinal": c.ordinal,
+                "timeoutMs": c.timeout_ms,
+                "dependencies": c.dependencies,
+            }
+            for c in cases
+        ],
+    }
+
+
+@app.post("/api/v1/questions/import")
+async def import_questions(
+    file: UploadFile = File(...),
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    content = await file.read()
+    imported = import_question_batch(db, user.id, content)
+    return {"imported": imported}
 
 
 @app.get("/api/v1/assignments")

@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -83,6 +85,84 @@ def test_schedule_request_supports_partial_fields():
     update = AssignmentQuestionUpdateRequest.model_validate({"maxScore": 50})
     assert update.question_version_id is None
     assert update.max_score == 50
+
+
+def make_minimal_question_package(root: Path, *, check_points: int = 5) -> Path:
+    (root / "public").mkdir(parents=True, exist_ok=True)
+    (root / "private").mkdir(parents=True, exist_ok=True)
+    (root / "public" / "sample.in").write_text("sample in\n", encoding="utf-8")
+    (root / "public" / "sample.out").write_text("sample out\n", encoding="utf-8")
+    (root / "private" / "check.in").write_text("check in\n", encoding="utf-8")
+    (root / "private" / "check.out").write_text("check out\n", encoding="utf-8")
+    manifest = {
+        "schema_version": "1.0",
+        "id": "unit-q",
+        "version": 1,
+        "title": "Unit question",
+        "category": "unit",
+        "env_profile": "cpp-toolchain",
+        "max_score": 10,
+        "partial_credit": True,
+        "gdb_required": False,
+        "samples": [
+            {
+                "id": "sample",
+                "layer": "L2",
+                "points": 0,
+                "input": "sample.in",
+                "expected": "sample.out",
+                "validator": "stdout",
+            }
+        ],
+        "validations": [
+            {"id": "build", "layer": "L1", "points": 5, "validator": "stdout", "config": {"check": "build"}},
+            {
+                "id": "check",
+                "layer": "L2",
+                "points": check_points,
+                "input": "check.in",
+                "expected": "check.out",
+                "validator": "stdout",
+            },
+        ],
+    }
+    (root / "question.yaml").write_text(json.dumps(manifest), encoding="utf-8")
+    return root
+
+
+def test_question_import_package_validation():
+    from fastapi import HTTPException
+
+    from app.question_import import _prepare_package
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = make_minimal_question_package(Path(tmp) / "unit-q")
+        prepared = _prepare_package(root)
+        assert prepared["question_id"] == "unit-q"
+        assert prepared["max_score"] == 10
+        assert sum(item["points"] for item in prepared["validations"]) == 10
+    with tempfile.TemporaryDirectory() as tmp:
+        root = make_minimal_question_package(Path(tmp) / "bad-q", check_points=4)
+        with pytest.raises(HTTPException) as exc:
+            _prepare_package(root)
+        assert exc.value.status_code == 400
+        assert "does not equal max_score" in str(exc.value.detail)
+
+
+def test_question_import_rejects_zip_path_traversal():
+    from fastapi import HTTPException
+
+    from app.question_import import _extract_zip
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("../escape.txt", "nope")
+    with tempfile.TemporaryDirectory() as tmp:
+        with pytest.raises(HTTPException) as exc:
+            _extract_zip(buffer.getvalue(), Path(tmp))
+        assert exc.value.status_code == 400
+        assert "unsafe zip entry" in str(exc.value.detail)
+        assert not (Path(tmp).parent / "escape.txt").exists()
 
 
 @pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")

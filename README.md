@@ -40,7 +40,7 @@
 - `ops/`：Compose、Nginx、Dockerfile、防火墙与部署脚本；
 - 判分队列、租约、`current run`、幂等、快照、编译错误可见、5 终端并行已验证。
 
-验收入口与证据见 [M1 验收记录](docs/implementation/M1验收记录.md)。服务器安全组当前只放行 22，验收需使用 SSH 隧道（文档中有命令）；域名/HTTPS、4 h 稳定性、M2 教师端/自动重判/导出等尚未完成。
+验收入口与证据见 [M1 验收记录](docs/implementation/M1验收记录.md)。服务器安全组当前只放行 22，验收需使用 SSH 隧道（文档中有命令）；4 h 稳定性已通过，域名/HTTPS、真实 5 人教学试用、M2 教师端/自动重判/导出等尚未完成。
 
 > 不要依据旧 README/`docs/archive/18` 判断历史状态；当前进度以 [M1 验收记录](docs/implementation/M1验收记录.md) 与 [11 项目进度](docs/project-plan/11_项目进度跟踪.md) 为准；范围仍以 `docs/project-plan/13` 为准。
 

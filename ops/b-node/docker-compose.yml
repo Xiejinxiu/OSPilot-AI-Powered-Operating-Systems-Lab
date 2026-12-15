@@ -10,7 +10,7 @@ services:
       NODE_ID: B
       TERMINAL_IMAGE: ospilot-toolchain:dev
       IDE_IMAGE: ospilot-ide:dev
-      IDE_QUOTA: "4"
+      IDE_QUOTA: "${IDE_QUOTA:-4}"
       SANDBOX_NETWORK: ospilot-sandbox
       SANDBOX_SUBNET: 172.30.0.0/24
       CONTROL_NETWORK: bridge

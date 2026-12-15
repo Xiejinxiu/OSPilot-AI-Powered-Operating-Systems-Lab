@@ -119,6 +119,21 @@ class AssignmentQuestionUpdateRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class AssignmentCreateRequest(BaseModel):
+    course_id: uuid.UUID = Field(alias="courseId")
+    title: str
+    opens_at: Optional[datetime] = Field(default=None, alias="opensAt")
+    due_at: Optional[datetime] = Field(default=None, alias="dueAt")
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AssignmentQuestionAddRequest(BaseModel):
+    question_id: Optional[uuid.UUID] = Field(default=None, alias="questionId")
+    question_version_id: Optional[uuid.UUID] = Field(default=None, alias="questionVersionId")
+    max_score: Optional[int] = Field(default=None, alias="maxScore", ge=1, le=100000)
+    model_config = ConfigDict(populate_by_name=True)
+
+
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -1468,6 +1483,53 @@ def teacher_assignments(
     ]
 
 
+@app.post("/api/v1/teacher/assignments")
+def create_assignment(
+    payload: AssignmentCreateRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    course = db.get(Course, payload.course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="course not found")
+    title = payload.title.strip()
+    if not title or len(title) > 256:
+        raise HTTPException(status_code=400, detail="title is required and must be <= 256 chars")
+    opens_at = normalize_dt(payload.opens_at)
+    due_at = normalize_dt(payload.due_at)
+    if opens_at and due_at and due_at <= opens_at:
+        raise HTTPException(status_code=400, detail="dueAt must be after opensAt")
+    assignment = Assignment(
+        course_id=course.id,
+        title=title,
+        status="draft",
+        opens_at=opens_at,
+        due_at=due_at,
+        created_by=user.id,
+    )
+    db.add(assignment)
+    db.flush()
+    audit(
+        db,
+        user.id,
+        "assignment.create",
+        "assignment",
+        str(assignment.id),
+        course.id,
+        after={"title": title, "opensAt": iso(opens_at), "dueAt": iso(due_at)},
+    )
+    db.commit()
+    return {
+        "id": str(assignment.id),
+        "courseId": str(course.id),
+        "title": assignment.title,
+        "status": assignment.status,
+        "opensAt": iso(assignment.opens_at),
+        "dueAt": iso(assignment.due_at),
+        "scheduleVersion": assignment.schedule_version,
+    }
+
+
 @app.get("/api/v1/teacher/assignments/{assignment_id}")
 def teacher_assignment_detail(
     assignment_id: uuid.UUID,
@@ -1498,6 +1560,7 @@ def teacher_assignment_detail(
                 "title": q.title if q else "",
                 "questionVersionId": str(aqv.question_version_id),
                 "assignmentQuestionVersionId": str(aqv.id),
+                "assignmentQuestionVersionStatus": aqv.status,
                 "version": aqv.version,
                 "maxScore": aqv.max_score,
                 "gdbRequired": bool(qv.gdb_required) if qv else False,
@@ -1563,8 +1626,8 @@ def update_assignment_question(
     assignment = db.get(Assignment, assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="assignment not found")
-    if assignment.status != "published":
-        raise HTTPException(status_code=409, detail="assignment is not published")
+    if assignment.status not in ("draft", "published"):
+        raise HTTPException(status_code=409, detail="assignment is not editable")
     aq = db.get(AssignmentQuestion, aq_id)
     if not aq or aq.assignment_id != assignment.id:
         raise HTTPException(status_code=404, detail="assignment question not found")
@@ -1591,6 +1654,41 @@ def update_assignment_question(
     if new_qv.id == current_qv.id and new_max_score == current.max_score:
         raise HTTPException(status_code=400, detail="no effective change")
     now = now_utc()
+    if assignment.status == "draft":
+        current.question_version_id = new_qv.id
+        current.max_score = new_max_score
+        current.rubric_version = new_qv.rubric_version
+        current.status = "draft"
+        current.published_at = None
+        invalidated = invalidate_question_sessions(db, aq.id, now)
+        audit(
+            db,
+            user.id,
+            "assignment_question.update",
+            "assignment_question",
+            str(aq.id),
+            assignment.course_id,
+            before={"questionVersionId": str(current_qv.id), "maxScore": current.max_score},
+            after={
+                "questionVersionId": str(new_qv.id),
+                "maxScore": new_max_score,
+                "version": current.version,
+                "trigger": "draft_edit",
+                "invalidatedSessions": invalidated,
+            },
+        )
+        db.commit()
+        return {
+            "assignmentQuestionId": str(aq.id),
+            "assignmentQuestionVersionId": str(current.id),
+            "version": current.version,
+            "questionVersionId": str(new_qv.id),
+            "maxScore": new_max_score,
+            "regradeBatchId": None,
+            "regradeStatus": "not_applicable",
+            "totalSubmissions": 0,
+            "invalidatedSessions": invalidated,
+        }
     max_version = (
         db.query(func.max(AssignmentQuestionVersion.version))
         .filter(AssignmentQuestionVersion.assignment_question_id == aq.id)
@@ -1647,6 +1745,181 @@ def update_assignment_question(
         "totalSubmissions": batch.total_submissions,
         "invalidatedSessions": invalidated,
     }
+
+
+@app.post("/api/v1/teacher/assignments/{assignment_id}/questions")
+def add_assignment_question(
+    assignment_id: uuid.UUID,
+    payload: AssignmentQuestionAddRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    if assignment.status not in ("draft", "published"):
+        raise HTTPException(status_code=409, detail="assignment is not editable")
+    if payload.question_id is None and payload.question_version_id is None:
+        raise HTTPException(status_code=400, detail="questionId or questionVersionId is required")
+    if payload.question_version_id is not None:
+        qv = db.get(QuestionVersion, payload.question_version_id)
+        if not qv:
+            raise HTTPException(status_code=404, detail="question version not found")
+        if qv.status != "published":
+            raise HTTPException(status_code=409, detail="question version is not published")
+        if payload.question_id is not None and qv.question_id != payload.question_id:
+            raise HTTPException(status_code=400, detail="questionId does not match questionVersionId")
+    else:
+        qv = (
+            db.query(QuestionVersion)
+            .filter(
+                QuestionVersion.question_id == payload.question_id,
+                QuestionVersion.status == "published",
+            )
+            .order_by(QuestionVersion.version.desc())
+            .first()
+        )
+        if not qv:
+            raise HTTPException(status_code=409, detail="question has no published version")
+    for existing_aq in (
+        db.query(AssignmentQuestion)
+        .filter(AssignmentQuestion.assignment_id == assignment.id, AssignmentQuestion.status == "active")
+        .all()
+    ):
+        existing_aqv = current_aqv(db, existing_aq)
+        if not existing_aqv:
+            continue
+        existing_qv = db.get(QuestionVersion, existing_aqv.question_version_id)
+        if existing_qv and existing_qv.question_id == qv.question_id:
+            raise HTTPException(status_code=409, detail="question is already in the assignment")
+    max_score = payload.max_score if payload.max_score is not None else qv.max_score
+    now = now_utc()
+    max_ordinal = (
+        db.query(func.max(AssignmentQuestion.ordinal))
+        .filter(AssignmentQuestion.assignment_id == assignment.id)
+        .scalar()
+    )
+    aq = AssignmentQuestion(
+        assignment_id=assignment.id,
+        ordinal=int(max_ordinal) + 1 if max_ordinal is not None else 0,
+        status="active",
+    )
+    db.add(aq)
+    db.flush()
+    aqv = AssignmentQuestionVersion(
+        assignment_question_id=aq.id,
+        version=1,
+        question_version_id=qv.id,
+        max_score=max_score,
+        rubric_version=qv.rubric_version,
+        status="published" if assignment.status == "published" else "draft",
+        created_by=user.id,
+        published_at=now if assignment.status == "published" else None,
+    )
+    db.add(aqv)
+    db.flush()
+    aq.current_version_id = aqv.id
+    assignment.updated_at = now
+    audit(
+        db,
+        user.id,
+        "assignment_question.add",
+        "assignment_question",
+        str(aq.id),
+        assignment.course_id,
+        after={
+            "assignmentId": str(assignment.id),
+            "questionVersionId": str(qv.id),
+            "maxScore": max_score,
+            "ordinal": aq.ordinal,
+            "assignmentQuestionVersionId": str(aqv.id),
+        },
+    )
+    db.commit()
+    return {
+        "assignmentQuestionId": str(aq.id),
+        "assignmentQuestionVersionId": str(aqv.id),
+        "assignmentId": str(assignment.id),
+        "ordinal": aq.ordinal,
+        "questionVersionId": str(qv.id),
+        "maxScore": max_score,
+        "status": aqv.status,
+    }
+
+
+@app.delete("/api/v1/teacher/assignments/{assignment_id}/questions/{aq_id}")
+def archive_assignment_question(
+    assignment_id: uuid.UUID,
+    aq_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    aq = db.get(AssignmentQuestion, aq_id)
+    if not aq or aq.assignment_id != assignment.id:
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    if aq.status == "archived":
+        return {"ok": True, "assignmentQuestionId": str(aq.id), "status": "archived"}
+    now = now_utc()
+    aq.status = "archived"
+    assignment.updated_at = now
+    invalidated = invalidate_question_sessions(db, aq.id, now)
+    audit(
+        db,
+        user.id,
+        "assignment_question.archive",
+        "assignment_question",
+        str(aq.id),
+        assignment.course_id,
+        after={"assignmentId": str(assignment.id), "invalidatedSessions": invalidated},
+    )
+    db.commit()
+    return {"ok": True, "assignmentQuestionId": str(aq.id), "status": "archived", "invalidatedSessions": invalidated}
+
+
+@app.post("/api/v1/teacher/assignments/{assignment_id}/publish")
+def publish_assignment(
+    assignment_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    if assignment.status == "published":
+        return teacher_assignment_detail(assignment_id, user, db)
+    if assignment.status != "draft":
+        raise HTTPException(status_code=409, detail="assignment cannot be published")
+    active_aqs = (
+        db.query(AssignmentQuestion)
+        .filter(AssignmentQuestion.assignment_id == assignment.id, AssignmentQuestion.status == "active")
+        .all()
+    )
+    if not active_aqs:
+        raise HTTPException(status_code=409, detail="assignment has no active questions")
+    now = now_utc()
+    for aq in active_aqs:
+        aqv = current_aqv(db, aq)
+        if aqv is None:
+            raise HTTPException(status_code=409, detail="assignment question has no version")
+        if aqv.status == "draft":
+            aqv.status = "published"
+            aqv.published_at = now
+    assignment.status = "published"
+    assignment.updated_at = now
+    audit(
+        db,
+        user.id,
+        "assignment.publish",
+        "assignment",
+        str(assignment.id),
+        assignment.course_id,
+        after={"questions": len(active_aqs)},
+    )
+    db.commit()
+    return teacher_assignment_detail(assignment_id, user, db)
 
 
 @app.get("/api/v1/teacher/regrade-batches/{batch_id}")

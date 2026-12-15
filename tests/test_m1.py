@@ -149,6 +149,21 @@ def test_question_import_package_validation():
         assert "does not equal max_score" in str(exc.value.detail)
 
 
+def test_assignment_request_models_accept_camel_case():
+    from app.main import AssignmentCreateRequest, AssignmentQuestionAddRequest
+
+    course_id = "00000000-0000-0000-0000-000000000001"
+    create = AssignmentCreateRequest.model_validate({"courseId": course_id, "title": "New assignment"})
+    assert str(create.course_id) == course_id
+    assert create.title == "New assignment"
+    add = AssignmentQuestionAddRequest.model_validate({
+        "questionVersionId": "00000000-0000-0000-0000-000000000002",
+        "maxScore": 80,
+    })
+    assert add.max_score == 80
+    assert add.question_id is None
+
+
 def test_question_import_rejects_zip_path_traversal():
     from fastapi import HTTPException
 

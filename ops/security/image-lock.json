@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-15T05:34:04.399158+00:00",
+  "pinnedBaseImages": [
+    {
+      "image": "postgres:16-alpine",
+      "digest": "sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6"
+    },
+    {
+      "image": "nginx:1.27-alpine",
+      "digest": "sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
+    },
+    {
+      "image": "ubuntu:24.04",
+      "digest": "sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+    },
+    {
+      "image": "python:3.11-slim",
+      "digest": "sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34"
+    },
+    {
+      "image": "node:22-alpine",
+      "digest": "sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498"
+    },
+    {
+      "image": "codercom/code-server:4.146.0",
+      "digest": "sha256:fc708b18f6c613b5a9d00f1d1801e58376d3df9c5b5de77f5c02d67b711f99c9"
+    },
+    {
+      "image": "prom/prometheus:v2.54.1",
+      "digest": "sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94"
+    },
+    {
+      "image": "prom/alertmanager:v0.27.0",
+      "digest": "sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5"
+    },
+    {
+      "image": "prom/node-exporter:v1.8.2",
+      "digest": "sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706"
+    },
+    {
+      "image": "quay.io/prometheuscommunity/postgres-exporter:v0.15.0",
+      "digest": "sha256:386b12d19eab2a37d7cd8ca8b4c7491cc7a830d9581f49af6c98a393da9605e6"
+    },
+    {
+      "image": "prom/blackbox-exporter:v0.25.0",
+      "digest": "sha256:b04a9fef4fa086a02fc7fcd8dcdbc4b7b35cc30cdee860fdc6a19dd8b208d63e"
+    }
+  ],
+  "localImages": {
+    "ospilot-api": "sha256:dc481385400362b5f8d3a042785a02a031d3b747f2f55db0cc5e5bec042b03f5",
+    "ospilot-agent": "sha256:8a54a8bc4a6862c1c93ad2dd6edf59add0a5aaacad0fc89d92d435e2f4ffdcbf",
+    "ospilot-toolchain": "sha256:11a5606f7ee46a9ee312a366149bc8ceb7cdaf1b29441d13abf02d909cd84db5",
+    "ospilot-ide": "sha256:7c8c7f8200798ac1c1e1c63069a307b80af7fa5ccf5957d4e4223e88016fe881"
+  },
+  "sbomManifest": "sbom/manifest.json",
+  "sbomGenerator": "generate_image_sbom.py"
+}

@@ -1,0 +1,914 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:03d34eb6-c58a-408e-81c4-8bdd303dc9db",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-15T05:33:59.394869+00:00",
+    "tools": [
+      {
+        "vendor": "OSPilot",
+        "name": "image-inventory",
+        "version": "1.0"
+      }
+    ],
+    "component": {
+      "type": "container",
+      "bom-ref": "container:nginx",
+      "name": "nginx:1.27-alpine",
+      "version": "sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine-baselayout@3.6.8-r1",
+      "name": "alpine-baselayout",
+      "version": "3.6.8-r1",
+      "purl": "pkg:apk/alpine-baselayout@3.6.8-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine-baselayout-data@3.6.8-r1",
+      "name": "alpine-baselayout-data",
+      "version": "3.6.8-r1",
+      "purl": "pkg:apk/alpine-baselayout-data@3.6.8-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine-keys@2.5-r0",
+      "name": "alpine-keys",
+      "version": "2.5-r0",
+      "purl": "pkg:apk/alpine-keys@2.5-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine-release@3.21.3-r0",
+      "name": "alpine-release",
+      "version": "3.21.3-r0",
+      "purl": "pkg:apk/alpine-release@3.21.3-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/aom-libs@3.11.0-r0",
+      "name": "aom-libs",
+      "version": "3.11.0-r0",
+      "purl": "pkg:apk/aom-libs@3.11.0-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/apk-tools@2.14.6-r3",
+      "name": "apk-tools",
+      "version": "2.14.6-r3",
+      "purl": "pkg:apk/apk-tools@2.14.6-r3",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/brotli-libs@1.1.0-r2",
+      "name": "brotli-libs",
+      "version": "1.1.0-r2",
+      "purl": "pkg:apk/brotli-libs@1.1.0-r2",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/busybox@1.37.0-r12",
+      "name": "busybox",
+      "version": "1.37.0-r12",
+      "purl": "pkg:apk/busybox@1.37.0-r12",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/busybox-binsh@1.37.0-r12",
+      "name": "busybox-binsh",
+      "version": "1.37.0-r12",
+      "purl": "pkg:apk/busybox-binsh@1.37.0-r12",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/c-ares@1.34.5-r0",
+      "name": "c-ares",
+      "version": "1.34.5-r0",
+      "purl": "pkg:apk/c-ares@1.34.5-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/ca-certificates@20241121-r1",
+      "name": "ca-certificates",
+      "version": "20241121-r1",
+      "purl": "pkg:apk/ca-certificates@20241121-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/ca-certificates-bundle@20241121-r1",
+      "name": "ca-certificates-bundle",
+      "version": "20241121-r1",
+      "purl": "pkg:apk/ca-certificates-bundle@20241121-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/curl@8.12.1-r1",
+      "name": "curl",
+      "version": "8.12.1-r1",
+      "purl": "pkg:apk/curl@8.12.1-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/fontconfig@2.15.0-r1",
+      "name": "fontconfig",
+      "version": "2.15.0-r1",
+      "purl": "pkg:apk/fontconfig@2.15.0-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/freetype@2.13.3-r0",
+      "name": "freetype",
+      "version": "2.13.3-r0",
+      "purl": "pkg:apk/freetype@2.13.3-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/geoip@1.6.12-r5",
+      "name": "geoip",
+      "version": "1.6.12-r5",
+      "purl": "pkg:apk/geoip@1.6.12-r5",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/gettext-envsubst@0.22.5-r0",
+      "name": "gettext-envsubst",
+      "version": "0.22.5-r0",
+      "purl": "pkg:apk/gettext-envsubst@0.22.5-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libavif@1.0.4-r0",
+      "name": "libavif",
+      "version": "1.0.4-r0",
+      "purl": "pkg:apk/libavif@1.0.4-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libbsd@0.12.2-r0",
+      "name": "libbsd",
+      "version": "0.12.2-r0",
+      "purl": "pkg:apk/libbsd@0.12.2-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libbz2@1.0.8-r6",
+      "name": "libbz2",
+      "version": "1.0.8-r6",
+      "purl": "pkg:apk/libbz2@1.0.8-r6",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libcrypto3@3.3.3-r0",
+      "name": "libcrypto3",
+      "version": "3.3.3-r0",
+      "purl": "pkg:apk/libcrypto3@3.3.3-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libcurl@8.12.1-r1",
+      "name": "libcurl",
+      "version": "8.12.1-r1",
+      "purl": "pkg:apk/libcurl@8.12.1-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libdav1d@1.5.0-r0",
+      "name": "libdav1d",
+      "version": "1.5.0-r0",
+      "purl": "pkg:apk/libdav1d@1.5.0-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libedit@20240808.3.1-r0",
+      "name": "libedit",
+      "version": "20240808.3.1-r0",
+      "purl": "pkg:apk/libedit@20240808.3.1-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libexpat@2.7.0-r0",
+      "name": "libexpat",
+      "version": "2.7.0-r0",
+      "purl": "pkg:apk/libexpat@2.7.0-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libgcrypt@1.10.3-r1",
+      "name": "libgcrypt",
+      "version": "1.10.3-r1",
+      "purl": "pkg:apk/libgcrypt@1.10.3-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libgd@2.3.3-r9",
+      "name": "libgd",
+      "version": "2.3.3-r9",
+      "purl": "pkg:apk/libgd@2.3.3-r9",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libgpg-error@1.51-r0",
+      "name": "libgpg-error",
+      "version": "1.51-r0",
+      "purl": "pkg:apk/libgpg-error@1.51-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libice@1.1.1-r6",
+      "name": "libice",
+      "version": "1.1.1-r6",
+      "purl": "pkg:apk/libice@1.1.1-r6",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libidn2@2.3.7-r0",
+      "name": "libidn2",
+      "version": "2.3.7-r0",
+      "purl": "pkg:apk/libidn2@2.3.7-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libintl@0.22.5-r0",
+      "name": "libintl",
+      "version": "0.22.5-r0",
+      "purl": "pkg:apk/libintl@0.22.5-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libjpeg-turbo@3.0.4-r0",
+      "name": "libjpeg-turbo",
+      "version": "3.0.4-r0",
+      "purl": "pkg:apk/libjpeg-turbo@3.0.4-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libmd@1.1.0-r0",
+      "name": "libmd",
+      "version": "1.1.0-r0",
+      "purl": "pkg:apk/libmd@1.1.0-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libncursesw@6.5_p20241006-r3",
+      "name": "libncursesw",
+      "version": "6.5_p20241006-r3",
+      "purl": "pkg:apk/libncursesw@6.5_p20241006-r3",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libpng@1.6.47-r0",
+      "name": "libpng",
+      "version": "1.6.47-r0",
+      "purl": "pkg:apk/libpng@1.6.47-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libpsl@0.21.5-r3",
+      "name": "libpsl",
+      "version": "0.21.5-r3",
+      "purl": "pkg:apk/libpsl@0.21.5-r3",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libsharpyuv@1.4.0-r0",
+      "name": "libsharpyuv",
+      "version": "1.4.0-r0",
+      "purl": "pkg:apk/libsharpyuv@1.4.0-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libsm@1.2.4-r4",
+      "name": "libsm",
+      "version": "1.2.4-r4",
+      "purl": "pkg:apk/libsm@1.2.4-r4",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libssl3@3.3.3-r0",
+      "name": "libssl3",
+      "version": "3.3.3-r0",
+      "purl": "pkg:apk/libssl3@3.3.3-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libunistring@1.2-r0",
+      "name": "libunistring",
+      "version": "1.2-r0",
+      "purl": "pkg:apk/libunistring@1.2-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libuuid@2.40.4-r1",
+      "name": "libuuid",
+      "version": "2.40.4-r1",
+      "purl": "pkg:apk/libuuid@2.40.4-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libwebp@1.4.0-r0",
+      "name": "libwebp",
+      "version": "1.4.0-r0",
+      "purl": "pkg:apk/libwebp@1.4.0-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libx11@1.8.10-r0",
+      "name": "libx11",
+      "version": "1.8.10-r0",
+      "purl": "pkg:apk/libx11@1.8.10-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libxau@1.0.11-r4",
+      "name": "libxau",
+      "version": "1.0.11-r4",
+      "purl": "pkg:apk/libxau@1.0.11-r4",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libxcb@1.16.1-r0",
+      "name": "libxcb",
+      "version": "1.16.1-r0",
+      "purl": "pkg:apk/libxcb@1.16.1-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libxdmcp@1.1.5-r1",
+      "name": "libxdmcp",
+      "version": "1.1.5-r1",
+      "purl": "pkg:apk/libxdmcp@1.1.5-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libxext@1.3.6-r2",
+      "name": "libxext",
+      "version": "1.3.6-r2",
+      "purl": "pkg:apk/libxext@1.3.6-r2",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libxml2@2.13.4-r5",
+      "name": "libxml2",
+      "version": "2.13.4-r5",
+      "purl": "pkg:apk/libxml2@2.13.4-r5",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libxpm@3.5.17-r0",
+      "name": "libxpm",
+      "version": "3.5.17-r0",
+      "purl": "pkg:apk/libxpm@3.5.17-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libxslt@1.1.42-r2",
+      "name": "libxslt",
+      "version": "1.1.42-r2",
+      "purl": "pkg:apk/libxslt@1.1.42-r2",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/libxt@1.3.1-r0",
+      "name": "libxt",
+      "version": "1.3.1-r0",
+      "purl": "pkg:apk/libxt@1.3.1-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/musl@1.2.5-r9",
+      "name": "musl",
+      "version": "1.2.5-r9",
+      "purl": "pkg:apk/musl@1.2.5-r9",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/musl-utils@1.2.5-r9",
+      "name": "musl-utils",
+      "version": "1.2.5-r9",
+      "purl": "pkg:apk/musl-utils@1.2.5-r9",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/ncurses-terminfo-base@6.5_p20241006-r3",
+      "name": "ncurses-terminfo-base",
+      "version": "6.5_p20241006-r3",
+      "purl": "pkg:apk/ncurses-terminfo-base@6.5_p20241006-r3",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/nghttp2-libs@1.64.0-r0",
+      "name": "nghttp2-libs",
+      "version": "1.64.0-r0",
+      "purl": "pkg:apk/nghttp2-libs@1.64.0-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/nginx@1.27.5-r1",
+      "name": "nginx",
+      "version": "1.27.5-r1",
+      "purl": "pkg:apk/nginx@1.27.5-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/nginx-module-geoip@1.27.5-r1",
+      "name": "nginx-module-geoip",
+      "version": "1.27.5-r1",
+      "purl": "pkg:apk/nginx-module-geoip@1.27.5-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/nginx-module-image-filter@1.27.5-r1",
+      "name": "nginx-module-image-filter",
+      "version": "1.27.5-r1",
+      "purl": "pkg:apk/nginx-module-image-filter@1.27.5-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/nginx-module-njs@1.27.5.0.8.10-r1",
+      "name": "nginx-module-njs",
+      "version": "1.27.5.0.8.10-r1",
+      "purl": "pkg:apk/nginx-module-njs@1.27.5.0.8.10-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/nginx-module-xslt@1.27.5-r1",
+      "name": "nginx-module-xslt",
+      "version": "1.27.5-r1",
+      "purl": "pkg:apk/nginx-module-xslt@1.27.5-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/pcre2@10.43-r0",
+      "name": "pcre2",
+      "version": "10.43-r0",
+      "purl": "pkg:apk/pcre2@10.43-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/scanelf@1.3.8-r1",
+      "name": "scanelf",
+      "version": "1.3.8-r1",
+      "purl": "pkg:apk/scanelf@1.3.8-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/ssl_client@1.37.0-r12",
+      "name": "ssl_client",
+      "version": "1.37.0-r12",
+      "purl": "pkg:apk/ssl_client@1.37.0-r12",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/tiff@4.7.0-r0",
+      "name": "tiff",
+      "version": "4.7.0-r0",
+      "purl": "pkg:apk/tiff@4.7.0-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/tzdata@2025b-r0",
+      "name": "tzdata",
+      "version": "2025b-r0",
+      "purl": "pkg:apk/tzdata@2025b-r0",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/xz-libs@5.6.3-r1",
+      "name": "xz-libs",
+      "version": "5.6.3-r1",
+      "purl": "pkg:apk/xz-libs@5.6.3-r1",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/zlib@1.3.1-r2",
+      "name": "zlib",
+      "version": "1.3.1-r2",
+      "purl": "pkg:apk/zlib@1.3.1-r2",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/zstd-libs@1.5.6-r2",
+      "name": "zstd-libs",
+      "version": "1.5.6-r2",
+      "purl": "pkg:apk/zstd-libs@1.5.6-r2",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "apk"
+        }
+      ]
+    }
+  ]
+}

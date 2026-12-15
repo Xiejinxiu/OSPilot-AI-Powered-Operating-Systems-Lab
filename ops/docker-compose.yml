@@ -2,7 +2,7 @@ name: ospilot
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     container_name: ospilot-postgres
     restart: unless-stopped
     environment:
@@ -82,7 +82,7 @@ services:
       - "127.0.0.1:8100:8100"
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     container_name: ospilot-nginx
     restart: unless-stopped
     network_mode: host

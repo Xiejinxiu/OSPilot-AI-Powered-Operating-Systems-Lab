@@ -1,0 +1,3254 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:6b11f508-2ebc-432f-9203-ddf4e40b984f",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-15T05:34:04.395287+00:00",
+    "tools": [
+      {
+        "vendor": "OSPilot",
+        "name": "image-inventory",
+        "version": "1.0"
+      }
+    ],
+    "component": {
+      "type": "container",
+      "bom-ref": "container:ospilot-ide",
+      "name": "ospilot-ide:dev",
+      "version": "sha256:7c8c7f8200798ac1c1e1c63069a307b80af7fa5ccf5957d4e4223e88016fe881",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7c8c7f8200798ac1c1e1c63069a307b80af7fa5ccf5957d4e4223e88016fe881"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/adduser@3.152?arch=all",
+      "name": "adduser",
+      "version": "3.152",
+      "purl": "pkg:deb/adduser@3.152?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/apt@3.0.4?arch=amd64",
+      "name": "apt",
+      "version": "3.0.4",
+      "purl": "pkg:deb/apt@3.0.4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/base-files@13.8%2Bdeb13u7?arch=amd64",
+      "name": "base-files",
+      "version": "13.8+deb13u7",
+      "purl": "pkg:deb/base-files@13.8%2Bdeb13u7?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/base-passwd@3.6.7?arch=amd64",
+      "name": "base-passwd",
+      "version": "3.6.7",
+      "purl": "pkg:deb/base-passwd@3.6.7?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/bash@5.2.37-2%2Bb10?arch=amd64",
+      "name": "bash",
+      "version": "5.2.37-2+b10",
+      "purl": "pkg:deb/bash@5.2.37-2%2Bb10?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/bash-completion@1%3A2.16.0-7?arch=all",
+      "name": "bash-completion",
+      "version": "1:2.16.0-7",
+      "purl": "pkg:deb/bash-completion@1%3A2.16.0-7?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/binutils@2.44-3?arch=amd64",
+      "name": "binutils",
+      "version": "2.44-3",
+      "purl": "pkg:deb/binutils@2.44-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/binutils-common@2.44-3?arch=amd64",
+      "name": "binutils-common",
+      "version": "2.44-3",
+      "purl": "pkg:deb/binutils-common@2.44-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/binutils-x86-64-linux-gnu@2.44-3?arch=amd64",
+      "name": "binutils-x86-64-linux-gnu",
+      "version": "2.44-3",
+      "purl": "pkg:deb/binutils-x86-64-linux-gnu@2.44-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/bsdextrautils@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "bsdextrautils",
+      "version": "2.41.5-0+deb13u1",
+      "purl": "pkg:deb/bsdextrautils@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/bsdutils@1%3A2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "bsdutils",
+      "version": "1:2.41.5-0+deb13u1",
+      "purl": "pkg:deb/bsdutils@1%3A2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/build-essential@12.12?arch=amd64",
+      "name": "build-essential",
+      "version": "12.12",
+      "purl": "pkg:deb/build-essential@12.12?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/bzip2@1.0.8-6?arch=amd64",
+      "name": "bzip2",
+      "version": "1.0.8-6",
+      "purl": "pkg:deb/bzip2@1.0.8-6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/ca-certificates@20250419%2Bdeb13u1?arch=all",
+      "name": "ca-certificates",
+      "version": "20250419+deb13u1",
+      "purl": "pkg:deb/ca-certificates@20250419%2Bdeb13u1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/code-server@4.146.0?arch=amd64",
+      "name": "code-server",
+      "version": "4.146.0",
+      "purl": "pkg:deb/code-server@4.146.0?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/coreutils@9.7-3?arch=amd64",
+      "name": "coreutils",
+      "version": "9.7-3",
+      "purl": "pkg:deb/coreutils@9.7-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/cpp@4%3A14.2.0-1?arch=amd64",
+      "name": "cpp",
+      "version": "4:14.2.0-1",
+      "purl": "pkg:deb/cpp@4%3A14.2.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/cpp-14@14.2.0-19?arch=amd64",
+      "name": "cpp-14",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/cpp-14@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/cpp-14-x86-64-linux-gnu@14.2.0-19?arch=amd64",
+      "name": "cpp-14-x86-64-linux-gnu",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/cpp-14-x86-64-linux-gnu@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/cpp-x86-64-linux-gnu@4%3A14.2.0-1?arch=amd64",
+      "name": "cpp-x86-64-linux-gnu",
+      "version": "4:14.2.0-1",
+      "purl": "pkg:deb/cpp-x86-64-linux-gnu@4%3A14.2.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/curl@8.14.1-2%2Bdeb13u7?arch=amd64",
+      "name": "curl",
+      "version": "8.14.1-2+deb13u7",
+      "purl": "pkg:deb/curl@8.14.1-2%2Bdeb13u7?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/dash@0.5.12-12?arch=amd64",
+      "name": "dash",
+      "version": "0.5.12-12",
+      "purl": "pkg:deb/dash@0.5.12-12?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debconf@1.5.91?arch=all",
+      "name": "debconf",
+      "version": "1.5.91",
+      "purl": "pkg:deb/debconf@1.5.91?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian-archive-keyring@2025.1?arch=all",
+      "name": "debian-archive-keyring",
+      "version": "2025.1",
+      "purl": "pkg:deb/debian-archive-keyring@2025.1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debianutils@5.23.2?arch=amd64",
+      "name": "debianutils",
+      "version": "5.23.2",
+      "purl": "pkg:deb/debianutils@5.23.2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/diffutils@1%3A3.10-4?arch=amd64",
+      "name": "diffutils",
+      "version": "1:3.10-4",
+      "purl": "pkg:deb/diffutils@1%3A3.10-4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/dpkg@1.22.22?arch=amd64",
+      "name": "dpkg",
+      "version": "1.22.22",
+      "purl": "pkg:deb/dpkg@1.22.22?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/dpkg-dev@1.22.22?arch=all",
+      "name": "dpkg-dev",
+      "version": "1.22.22",
+      "purl": "pkg:deb/dpkg-dev@1.22.22?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/dumb-init@1.2.5-3?arch=amd64",
+      "name": "dumb-init",
+      "version": "1.2.5-3",
+      "purl": "pkg:deb/dumb-init@1.2.5-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/file@1%3A5.46-5?arch=amd64",
+      "name": "file",
+      "version": "1:5.46-5",
+      "purl": "pkg:deb/file@1%3A5.46-5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/findutils@4.10.0-3?arch=amd64",
+      "name": "findutils",
+      "version": "4.10.0-3",
+      "purl": "pkg:deb/findutils@4.10.0-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/g%2B%2B@4%3A14.2.0-1?arch=amd64",
+      "name": "g++",
+      "version": "4:14.2.0-1",
+      "purl": "pkg:deb/g%2B%2B@4%3A14.2.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/g%2B%2B-14@14.2.0-19?arch=amd64",
+      "name": "g++-14",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/g%2B%2B-14@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19?arch=amd64",
+      "name": "g++-14-x86-64-linux-gnu",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/g%2B%2B-14-x86-64-linux-gnu@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/g%2B%2B-x86-64-linux-gnu@4%3A14.2.0-1?arch=amd64",
+      "name": "g++-x86-64-linux-gnu",
+      "version": "4:14.2.0-1",
+      "purl": "pkg:deb/g%2B%2B-x86-64-linux-gnu@4%3A14.2.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/gcc@4%3A14.2.0-1?arch=amd64",
+      "name": "gcc",
+      "version": "4:14.2.0-1",
+      "purl": "pkg:deb/gcc@4%3A14.2.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/gcc-14@14.2.0-19?arch=amd64",
+      "name": "gcc-14",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/gcc-14@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/gcc-14-base@14.2.0-19?arch=amd64",
+      "name": "gcc-14-base",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/gcc-14-base@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/gcc-14-x86-64-linux-gnu@14.2.0-19?arch=amd64",
+      "name": "gcc-14-x86-64-linux-gnu",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/gcc-14-x86-64-linux-gnu@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/gcc-x86-64-linux-gnu@4%3A14.2.0-1?arch=amd64",
+      "name": "gcc-x86-64-linux-gnu",
+      "version": "4:14.2.0-1",
+      "purl": "pkg:deb/gcc-x86-64-linux-gnu@4%3A14.2.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/gdb@16.3-1?arch=amd64",
+      "name": "gdb",
+      "version": "16.3-1",
+      "purl": "pkg:deb/gdb@16.3-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/git@1%3A2.47.3-0%2Bdeb13u1?arch=amd64",
+      "name": "git",
+      "version": "1:2.47.3-0+deb13u1",
+      "purl": "pkg:deb/git@1%3A2.47.3-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/git-lfs@3.6.1-1%2Bdeb13u1?arch=amd64",
+      "name": "git-lfs",
+      "version": "3.6.1-1+deb13u1",
+      "purl": "pkg:deb/git-lfs@3.6.1-1%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/git-man@1%3A2.47.3-0%2Bdeb13u1?arch=all",
+      "name": "git-man",
+      "version": "1:2.47.3-0+deb13u1",
+      "purl": "pkg:deb/git-man@1%3A2.47.3-0%2Bdeb13u1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/grep@3.11-4?arch=amd64",
+      "name": "grep",
+      "version": "3.11-4",
+      "purl": "pkg:deb/grep@3.11-4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/groff-base@1.23.0-9?arch=amd64",
+      "name": "groff-base",
+      "version": "1.23.0-9",
+      "purl": "pkg:deb/groff-base@1.23.0-9?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/gzip@1.13-1%2Bdeb13u1?arch=amd64",
+      "name": "gzip",
+      "version": "1.13-1+deb13u1",
+      "purl": "pkg:deb/gzip@1.13-1%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/hostname@3.25?arch=amd64",
+      "name": "hostname",
+      "version": "3.25",
+      "purl": "pkg:deb/hostname@3.25?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/htop@3.4.1-5?arch=amd64",
+      "name": "htop",
+      "version": "3.4.1-5",
+      "purl": "pkg:deb/htop@3.4.1-5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/init-system-helpers@1.69~deb13u1?arch=all",
+      "name": "init-system-helpers",
+      "version": "1.69~deb13u1",
+      "purl": "pkg:deb/init-system-helpers@1.69~deb13u1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/krb5-locales@1.21.3-5%2Bdeb13u1?arch=all",
+      "name": "krb5-locales",
+      "version": "1.21.3-5+deb13u1",
+      "purl": "pkg:deb/krb5-locales@1.21.3-5%2Bdeb13u1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/less@668-1?arch=amd64",
+      "name": "less",
+      "version": "668-1",
+      "purl": "pkg:deb/less@668-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libacl1@2.3.2-2%2Bb1?arch=amd64",
+      "name": "libacl1",
+      "version": "2.3.2-2+b1",
+      "purl": "pkg:deb/libacl1@2.3.2-2%2Bb1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libapparmor1@4.1.0-1?arch=amd64",
+      "name": "libapparmor1",
+      "version": "4.1.0-1",
+      "purl": "pkg:deb/libapparmor1@4.1.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libapt-pkg7.0@3.0.4?arch=amd64",
+      "name": "libapt-pkg7.0",
+      "version": "3.0.4",
+      "purl": "pkg:deb/libapt-pkg7.0@3.0.4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libasan8@14.2.0-19?arch=amd64",
+      "name": "libasan8",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libasan8@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libatomic1@14.2.0-19?arch=amd64",
+      "name": "libatomic1",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libatomic1@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libattr1@1%3A2.5.2-3?arch=amd64",
+      "name": "libattr1",
+      "version": "1:2.5.2-3",
+      "purl": "pkg:deb/libattr1@1%3A2.5.2-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libaudit-common@1%3A4.0.2-2%2Bdeb13u1?arch=all",
+      "name": "libaudit-common",
+      "version": "1:4.0.2-2+deb13u1",
+      "purl": "pkg:deb/libaudit-common@1%3A4.0.2-2%2Bdeb13u1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libaudit1@1%3A4.0.2-2%2Bdeb13u1?arch=amd64",
+      "name": "libaudit1",
+      "version": "1:4.0.2-2+deb13u1",
+      "purl": "pkg:deb/libaudit1@1%3A4.0.2-2%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libbabeltrace1@1.5.11-4%2Bb2?arch=amd64",
+      "name": "libbabeltrace1",
+      "version": "1.5.11-4+b2",
+      "purl": "pkg:deb/libbabeltrace1@1.5.11-4%2Bb2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libbinutils@2.44-3?arch=amd64",
+      "name": "libbinutils",
+      "version": "2.44-3",
+      "purl": "pkg:deb/libbinutils@2.44-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libblkid1@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "libblkid1",
+      "version": "2.41.5-0+deb13u1",
+      "purl": "pkg:deb/libblkid1@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libbrotli1@1.1.0-2%2Bdeb13u1?arch=amd64",
+      "name": "libbrotli1",
+      "version": "1.1.0-2+deb13u1",
+      "purl": "pkg:deb/libbrotli1@1.1.0-2%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libbsd0@0.12.2-2?arch=amd64",
+      "name": "libbsd0",
+      "version": "0.12.2-2",
+      "purl": "pkg:deb/libbsd0@0.12.2-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libbz2-1.0@1.0.8-6?arch=amd64",
+      "name": "libbz2-1.0",
+      "version": "1.0.8-6",
+      "purl": "pkg:deb/libbz2-1.0@1.0.8-6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libc-bin@2.41-12%2Bdeb13u6?arch=amd64",
+      "name": "libc-bin",
+      "version": "2.41-12+deb13u6",
+      "purl": "pkg:deb/libc-bin@2.41-12%2Bdeb13u6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libc-dev-bin@2.41-12%2Bdeb13u6?arch=amd64",
+      "name": "libc-dev-bin",
+      "version": "2.41-12+deb13u6",
+      "purl": "pkg:deb/libc-dev-bin@2.41-12%2Bdeb13u6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libc-l10n@2.41-12%2Bdeb13u6?arch=all",
+      "name": "libc-l10n",
+      "version": "2.41-12+deb13u6",
+      "purl": "pkg:deb/libc-l10n@2.41-12%2Bdeb13u6?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libc6@2.41-12%2Bdeb13u6?arch=amd64",
+      "name": "libc6",
+      "version": "2.41-12+deb13u6",
+      "purl": "pkg:deb/libc6@2.41-12%2Bdeb13u6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libc6-dbg@2.41-12%2Bdeb13u6?arch=amd64",
+      "name": "libc6-dbg",
+      "version": "2.41-12+deb13u6",
+      "purl": "pkg:deb/libc6-dbg@2.41-12%2Bdeb13u6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libc6-dev@2.41-12%2Bdeb13u6?arch=amd64",
+      "name": "libc6-dev",
+      "version": "2.41-12+deb13u6",
+      "purl": "pkg:deb/libc6-dev@2.41-12%2Bdeb13u6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcap-ng0@0.8.5-4%2Bb1?arch=amd64",
+      "name": "libcap-ng0",
+      "version": "0.8.5-4+b1",
+      "purl": "pkg:deb/libcap-ng0@0.8.5-4%2Bb1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcap2@1%3A2.75-10%2Bdeb13u1%2Bb3?arch=amd64",
+      "name": "libcap2",
+      "version": "1:2.75-10+deb13u1+b3",
+      "purl": "pkg:deb/libcap2@1%3A2.75-10%2Bdeb13u1%2Bb3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcbor0.10@0.10.2-2?arch=amd64",
+      "name": "libcbor0.10",
+      "version": "0.10.2-2",
+      "purl": "pkg:deb/libcbor0.10@0.10.2-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcc1-0@14.2.0-19?arch=amd64",
+      "name": "libcc1-0",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libcc1-0@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcom-err2@1.47.2-3%2Bb12?arch=amd64",
+      "name": "libcom-err2",
+      "version": "1.47.2-3+b12",
+      "purl": "pkg:deb/libcom-err2@1.47.2-3%2Bb12?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcrypt-dev@1%3A4.4.38-1?arch=amd64",
+      "name": "libcrypt-dev",
+      "version": "1:4.4.38-1",
+      "purl": "pkg:deb/libcrypt-dev@1%3A4.4.38-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcrypt1@1%3A4.4.38-1?arch=amd64",
+      "name": "libcrypt1",
+      "version": "1:4.4.38-1",
+      "purl": "pkg:deb/libcrypt1@1%3A4.4.38-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libctf-nobfd0@2.44-3?arch=amd64",
+      "name": "libctf-nobfd0",
+      "version": "2.44-3",
+      "purl": "pkg:deb/libctf-nobfd0@2.44-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libctf0@2.44-3?arch=amd64",
+      "name": "libctf0",
+      "version": "2.44-3",
+      "purl": "pkg:deb/libctf0@2.44-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcurl3t64-gnutls@8.14.1-2%2Bdeb13u7?arch=amd64",
+      "name": "libcurl3t64-gnutls",
+      "version": "8.14.1-2+deb13u7",
+      "purl": "pkg:deb/libcurl3t64-gnutls@8.14.1-2%2Bdeb13u7?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libcurl4t64@8.14.1-2%2Bdeb13u7?arch=amd64",
+      "name": "libcurl4t64",
+      "version": "8.14.1-2+deb13u7",
+      "purl": "pkg:deb/libcurl4t64@8.14.1-2%2Bdeb13u7?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libdb5.3t64@5.3.28%2Bdfsg2-9?arch=amd64",
+      "name": "libdb5.3t64",
+      "version": "5.3.28+dfsg2-9",
+      "purl": "pkg:deb/libdb5.3t64@5.3.28%2Bdfsg2-9?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libdebconfclient0@0.280?arch=amd64",
+      "name": "libdebconfclient0",
+      "version": "0.280",
+      "purl": "pkg:deb/libdebconfclient0@0.280?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libdebuginfod-common@0.192-4?arch=all",
+      "name": "libdebuginfod-common",
+      "version": "0.192-4",
+      "purl": "pkg:deb/libdebuginfod-common@0.192-4?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libdebuginfod1t64@0.192-4?arch=amd64",
+      "name": "libdebuginfod1t64",
+      "version": "0.192-4",
+      "purl": "pkg:deb/libdebuginfod1t64@0.192-4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libdpkg-perl@1.22.22?arch=all",
+      "name": "libdpkg-perl",
+      "version": "1.22.22",
+      "purl": "pkg:deb/libdpkg-perl@1.22.22?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libdw1t64@0.192-4?arch=amd64",
+      "name": "libdw1t64",
+      "version": "0.192-4",
+      "purl": "pkg:deb/libdw1t64@0.192-4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libedit2@3.1-20250104-1?arch=amd64",
+      "name": "libedit2",
+      "version": "3.1-20250104-1",
+      "purl": "pkg:deb/libedit2@3.1-20250104-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libelf1t64@0.192-4?arch=amd64",
+      "name": "libelf1t64",
+      "version": "0.192-4",
+      "purl": "pkg:deb/libelf1t64@0.192-4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/liberror-perl@0.17030-1?arch=all",
+      "name": "liberror-perl",
+      "version": "0.17030-1",
+      "purl": "pkg:deb/liberror-perl@0.17030-1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libevent-core-2.1-7t64@2.1.13-stable-1~deb13u1?arch=amd64",
+      "name": "libevent-core-2.1-7t64",
+      "version": "2.1.13-stable-1~deb13u1",
+      "purl": "pkg:deb/libevent-core-2.1-7t64@2.1.13-stable-1~deb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libexpat1@2.9.0-1~deb13u1?arch=amd64",
+      "name": "libexpat1",
+      "version": "2.9.0-1~deb13u1",
+      "purl": "pkg:deb/libexpat1@2.9.0-1~deb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libffi8@3.4.8-2?arch=amd64",
+      "name": "libffi8",
+      "version": "3.4.8-2",
+      "purl": "pkg:deb/libffi8@3.4.8-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libfido2-1@1.15.0-1%2Bb1?arch=amd64",
+      "name": "libfido2-1",
+      "version": "1.15.0-1+b1",
+      "purl": "pkg:deb/libfido2-1@1.15.0-1%2Bb1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgcc-14-dev@14.2.0-19?arch=amd64",
+      "name": "libgcc-14-dev",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libgcc-14-dev@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgcc-s1@14.2.0-19?arch=amd64",
+      "name": "libgcc-s1",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libgcc-s1@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgdbm-compat4t64@1.24-2?arch=amd64",
+      "name": "libgdbm-compat4t64",
+      "version": "1.24-2",
+      "purl": "pkg:deb/libgdbm-compat4t64@1.24-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgdbm6t64@1.24-2?arch=amd64",
+      "name": "libgdbm6t64",
+      "version": "1.24-2",
+      "purl": "pkg:deb/libgdbm6t64@1.24-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libglib2.0-0t64@2.84.4-3~deb13u5?arch=amd64",
+      "name": "libglib2.0-0t64",
+      "version": "2.84.4-3~deb13u5",
+      "purl": "pkg:deb/libglib2.0-0t64@2.84.4-3~deb13u5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgmp10@2%3A6.3.0%2Bdfsg-3?arch=amd64",
+      "name": "libgmp10",
+      "version": "2:6.3.0+dfsg-3",
+      "purl": "pkg:deb/libgmp10@2%3A6.3.0%2Bdfsg-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgnutls30t64@3.8.9-3%2Bdeb13u4?arch=amd64",
+      "name": "libgnutls30t64",
+      "version": "3.8.9-3+deb13u4",
+      "purl": "pkg:deb/libgnutls30t64@3.8.9-3%2Bdeb13u4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgomp1@14.2.0-19?arch=amd64",
+      "name": "libgomp1",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libgomp1@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgpm2@1.20.7-11%2Bb2?arch=amd64",
+      "name": "libgpm2",
+      "version": "1.20.7-11+b2",
+      "purl": "pkg:deb/libgpm2@1.20.7-11%2Bb2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgprofng0@2.44-3?arch=amd64",
+      "name": "libgprofng0",
+      "version": "2.44-3",
+      "purl": "pkg:deb/libgprofng0@2.44-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libgssapi-krb5-2@1.21.3-5%2Bdeb13u1?arch=amd64",
+      "name": "libgssapi-krb5-2",
+      "version": "1.21.3-5+deb13u1",
+      "purl": "pkg:deb/libgssapi-krb5-2@1.21.3-5%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libhogweed6t64@3.10.1-1?arch=amd64",
+      "name": "libhogweed6t64",
+      "version": "3.10.1-1",
+      "purl": "pkg:deb/libhogweed6t64@3.10.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libhwasan0@14.2.0-19?arch=amd64",
+      "name": "libhwasan0",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libhwasan0@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libidn2-0@2.3.8-2?arch=amd64",
+      "name": "libidn2-0",
+      "version": "2.3.8-2",
+      "purl": "pkg:deb/libidn2-0@2.3.8-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libipt2@2.1.2-1?arch=amd64",
+      "name": "libipt2",
+      "version": "2.1.2-1",
+      "purl": "pkg:deb/libipt2@2.1.2-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libisl23@0.27-1?arch=amd64",
+      "name": "libisl23",
+      "version": "0.27-1",
+      "purl": "pkg:deb/libisl23@0.27-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libitm1@14.2.0-19?arch=amd64",
+      "name": "libitm1",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libitm1@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libjansson4@2.14-2%2Bb3?arch=amd64",
+      "name": "libjansson4",
+      "version": "2.14-2+b3",
+      "purl": "pkg:deb/libjansson4@2.14-2%2Bb3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libjemalloc2@5.3.0-3?arch=amd64",
+      "name": "libjemalloc2",
+      "version": "5.3.0-3",
+      "purl": "pkg:deb/libjemalloc2@5.3.0-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libjson-c5@0.18%2Bds-1?arch=amd64",
+      "name": "libjson-c5",
+      "version": "0.18+ds-1",
+      "purl": "pkg:deb/libjson-c5@0.18%2Bds-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libk5crypto3@1.21.3-5%2Bdeb13u1?arch=amd64",
+      "name": "libk5crypto3",
+      "version": "1.21.3-5+deb13u1",
+      "purl": "pkg:deb/libk5crypto3@1.21.3-5%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libkeyutils1@1.6.3-6?arch=amd64",
+      "name": "libkeyutils1",
+      "version": "1.6.3-6",
+      "purl": "pkg:deb/libkeyutils1@1.6.3-6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libkrb5-3@1.21.3-5%2Bdeb13u1?arch=amd64",
+      "name": "libkrb5-3",
+      "version": "1.21.3-5+deb13u1",
+      "purl": "pkg:deb/libkrb5-3@1.21.3-5%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libkrb5support0@1.21.3-5%2Bdeb13u1?arch=amd64",
+      "name": "libkrb5support0",
+      "version": "1.21.3-5+deb13u1",
+      "purl": "pkg:deb/libkrb5support0@1.21.3-5%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/liblastlog2-2@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "liblastlog2-2",
+      "version": "2.41.5-0+deb13u1",
+      "purl": "pkg:deb/liblastlog2-2@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libldap-common@2.6.10%2Bdfsg-1?arch=all",
+      "name": "libldap-common",
+      "version": "2.6.10+dfsg-1",
+      "purl": "pkg:deb/libldap-common@2.6.10%2Bdfsg-1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libldap2@2.6.10%2Bdfsg-1?arch=amd64",
+      "name": "libldap2",
+      "version": "2.6.10+dfsg-1",
+      "purl": "pkg:deb/libldap2@2.6.10%2Bdfsg-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/liblsan0@14.2.0-19?arch=amd64",
+      "name": "liblsan0",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/liblsan0@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/liblz4-1@1.10.0-4?arch=amd64",
+      "name": "liblz4-1",
+      "version": "1.10.0-4",
+      "purl": "pkg:deb/liblz4-1@1.10.0-4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/liblzma5@5.8.1-1%2Bdeb13u2?arch=amd64",
+      "name": "liblzma5",
+      "version": "5.8.1-1+deb13u2",
+      "purl": "pkg:deb/liblzma5@5.8.1-1%2Bdeb13u2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libmagic-mgc@1%3A5.46-5?arch=amd64",
+      "name": "libmagic-mgc",
+      "version": "1:5.46-5",
+      "purl": "pkg:deb/libmagic-mgc@1%3A5.46-5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libmagic1t64@1%3A5.46-5?arch=amd64",
+      "name": "libmagic1t64",
+      "version": "1:5.46-5",
+      "purl": "pkg:deb/libmagic1t64@1%3A5.46-5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libmd0@1.1.0-2%2Bb1?arch=amd64",
+      "name": "libmd0",
+      "version": "1.1.0-2+b1",
+      "purl": "pkg:deb/libmd0@1.1.0-2%2Bb1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libmount1@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "libmount1",
+      "version": "2.41.5-0+deb13u1",
+      "purl": "pkg:deb/libmount1@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libmpc3@1.3.1-1%2Bb3?arch=amd64",
+      "name": "libmpc3",
+      "version": "1.3.1-1+b3",
+      "purl": "pkg:deb/libmpc3@1.3.1-1%2Bb3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libmpfr6@4.2.2-1?arch=amd64",
+      "name": "libmpfr6",
+      "version": "4.2.2-1",
+      "purl": "pkg:deb/libmpfr6@4.2.2-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libncursesw6@6.5%2B20250216-2?arch=amd64",
+      "name": "libncursesw6",
+      "version": "6.5+20250216-2",
+      "purl": "pkg:deb/libncursesw6@6.5%2B20250216-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libnettle8t64@3.10.1-1?arch=amd64",
+      "name": "libnettle8t64",
+      "version": "3.10.1-1",
+      "purl": "pkg:deb/libnettle8t64@3.10.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libnghttp2-14@1.64.0-1.1%2Bdeb13u1?arch=amd64",
+      "name": "libnghttp2-14",
+      "version": "1.64.0-1.1+deb13u1",
+      "purl": "pkg:deb/libnghttp2-14@1.64.0-1.1%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libnghttp3-9@1.8.0-1?arch=amd64",
+      "name": "libnghttp3-9",
+      "version": "1.8.0-1",
+      "purl": "pkg:deb/libnghttp3-9@1.8.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libngtcp2-16@1.11.0-1%2Bdeb13u1?arch=amd64",
+      "name": "libngtcp2-16",
+      "version": "1.11.0-1+deb13u1",
+      "purl": "pkg:deb/libngtcp2-16@1.11.0-1%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libngtcp2-crypto-gnutls8@1.11.0-1%2Bdeb13u1?arch=amd64",
+      "name": "libngtcp2-crypto-gnutls8",
+      "version": "1.11.0-1+deb13u1",
+      "purl": "pkg:deb/libngtcp2-crypto-gnutls8@1.11.0-1%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libp11-kit0@0.25.5-3?arch=amd64",
+      "name": "libp11-kit0",
+      "version": "0.25.5-3",
+      "purl": "pkg:deb/libp11-kit0@0.25.5-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpam-modules@1.7.0-5?arch=amd64",
+      "name": "libpam-modules",
+      "version": "1.7.0-5",
+      "purl": "pkg:deb/libpam-modules@1.7.0-5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpam-modules-bin@1.7.0-5?arch=amd64",
+      "name": "libpam-modules-bin",
+      "version": "1.7.0-5",
+      "purl": "pkg:deb/libpam-modules-bin@1.7.0-5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpam-runtime@1.7.0-5?arch=all",
+      "name": "libpam-runtime",
+      "version": "1.7.0-5",
+      "purl": "pkg:deb/libpam-runtime@1.7.0-5?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpam0g@1.7.0-5?arch=amd64",
+      "name": "libpam0g",
+      "version": "1.7.0-5",
+      "purl": "pkg:deb/libpam0g@1.7.0-5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpcre2-8-0@10.46-1~deb13u3?arch=amd64",
+      "name": "libpcre2-8-0",
+      "version": "10.46-1~deb13u3",
+      "purl": "pkg:deb/libpcre2-8-0@10.46-1~deb13u3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libperl5.40@5.40.1-6%2Bdeb13u1?arch=amd64",
+      "name": "libperl5.40",
+      "version": "5.40.1-6+deb13u1",
+      "purl": "pkg:deb/libperl5.40@5.40.1-6%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpipeline1@1.5.8-1?arch=amd64",
+      "name": "libpipeline1",
+      "version": "1.5.8-1",
+      "purl": "pkg:deb/libpipeline1@1.5.8-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libproc2-0@2%3A4.0.4-9?arch=amd64",
+      "name": "libproc2-0",
+      "version": "2:4.0.4-9",
+      "purl": "pkg:deb/libproc2-0@2%3A4.0.4-9?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpsl5t64@0.21.2-1.1%2Bb1?arch=amd64",
+      "name": "libpsl5t64",
+      "version": "0.21.2-1.1+b1",
+      "purl": "pkg:deb/libpsl5t64@0.21.2-1.1%2Bb1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpython3-stdlib@3.13.5-1?arch=amd64",
+      "name": "libpython3-stdlib",
+      "version": "3.13.5-1",
+      "purl": "pkg:deb/libpython3-stdlib@3.13.5-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpython3.13@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "name": "libpython3.13",
+      "version": "3.13.5-2+deb13u5",
+      "purl": "pkg:deb/libpython3.13@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "name": "libpython3.13-minimal",
+      "version": "3.13.5-2+deb13u5",
+      "purl": "pkg:deb/libpython3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "name": "libpython3.13-stdlib",
+      "version": "3.13.5-2+deb13u5",
+      "purl": "pkg:deb/libpython3.13-stdlib@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libquadmath0@14.2.0-19?arch=amd64",
+      "name": "libquadmath0",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libquadmath0@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libreadline8t64@8.2-6?arch=amd64",
+      "name": "libreadline8t64",
+      "version": "8.2-6",
+      "purl": "pkg:deb/libreadline8t64@8.2-6?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/librtmp1@2.4%2B20151223.gitfa8646d.1-2%2Bb5?arch=amd64",
+      "name": "librtmp1",
+      "version": "2.4+20151223.gitfa8646d.1-2+b5",
+      "purl": "pkg:deb/librtmp1@2.4%2B20151223.gitfa8646d.1-2%2Bb5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsasl2-2@2.1.28%2Bdfsg1-9?arch=amd64",
+      "name": "libsasl2-2",
+      "version": "2.1.28+dfsg1-9",
+      "purl": "pkg:deb/libsasl2-2@2.1.28%2Bdfsg1-9?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsasl2-modules@2.1.28%2Bdfsg1-9?arch=amd64",
+      "name": "libsasl2-modules",
+      "version": "2.1.28+dfsg1-9",
+      "purl": "pkg:deb/libsasl2-modules@2.1.28%2Bdfsg1-9?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsasl2-modules-db@2.1.28%2Bdfsg1-9?arch=amd64",
+      "name": "libsasl2-modules-db",
+      "version": "2.1.28+dfsg1-9",
+      "purl": "pkg:deb/libsasl2-modules-db@2.1.28%2Bdfsg1-9?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libseccomp2@2.6.0-2?arch=amd64",
+      "name": "libseccomp2",
+      "version": "2.6.0-2",
+      "purl": "pkg:deb/libseccomp2@2.6.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libselinux1@3.8.1-1?arch=amd64",
+      "name": "libselinux1",
+      "version": "3.8.1-1",
+      "purl": "pkg:deb/libselinux1@3.8.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsemanage-common@3.8.1-1?arch=all",
+      "name": "libsemanage-common",
+      "version": "3.8.1-1",
+      "purl": "pkg:deb/libsemanage-common@3.8.1-1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsemanage2@3.8.1-1?arch=amd64",
+      "name": "libsemanage2",
+      "version": "3.8.1-1",
+      "purl": "pkg:deb/libsemanage2@3.8.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsepol2@3.8.1-1?arch=amd64",
+      "name": "libsepol2",
+      "version": "3.8.1-1",
+      "purl": "pkg:deb/libsepol2@3.8.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsframe1@2.44-3?arch=amd64",
+      "name": "libsframe1",
+      "version": "2.44-3",
+      "purl": "pkg:deb/libsframe1@2.44-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsmartcols1@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "libsmartcols1",
+      "version": "2.41.5-0+deb13u1",
+      "purl": "pkg:deb/libsmartcols1@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsource-highlight-common@3.1.9-4.3?arch=all",
+      "name": "libsource-highlight-common",
+      "version": "3.1.9-4.3",
+      "purl": "pkg:deb/libsource-highlight-common@3.1.9-4.3?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsource-highlight4t64@3.1.9-4.3%2Bb1?arch=amd64",
+      "name": "libsource-highlight4t64",
+      "version": "3.1.9-4.3+b1",
+      "purl": "pkg:deb/libsource-highlight4t64@3.1.9-4.3%2Bb1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64",
+      "name": "libsqlite3-0",
+      "version": "3.46.1-7+deb13u2",
+      "purl": "pkg:deb/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libssh2-1t64@1.11.1-1%2Bdeb13u2?arch=amd64",
+      "name": "libssh2-1t64",
+      "version": "1.11.1-1+deb13u2",
+      "purl": "pkg:deb/libssh2-1t64@1.11.1-1%2Bdeb13u2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libssl3t64@3.5.7-1~deb13u3?arch=amd64",
+      "name": "libssl3t64",
+      "version": "3.5.7-1~deb13u3",
+      "purl": "pkg:deb/libssl3t64@3.5.7-1~deb13u3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libstdc%2B%2B-14-dev@14.2.0-19?arch=amd64",
+      "name": "libstdc++-14-dev",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libstdc%2B%2B-14-dev@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libstdc%2B%2B6@14.2.0-19?arch=amd64",
+      "name": "libstdc++6",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libstdc%2B%2B6@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libsystemd0@257.13-1~deb13u1?arch=amd64",
+      "name": "libsystemd0",
+      "version": "257.13-1~deb13u1",
+      "purl": "pkg:deb/libsystemd0@257.13-1~deb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libtasn1-6@4.20.0-2%2Bdeb13u1?arch=amd64",
+      "name": "libtasn1-6",
+      "version": "4.20.0-2+deb13u1",
+      "purl": "pkg:deb/libtasn1-6@4.20.0-2%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libtext-charwidth-perl@0.04-11%2Bb4?arch=amd64",
+      "name": "libtext-charwidth-perl",
+      "version": "0.04-11+b4",
+      "purl": "pkg:deb/libtext-charwidth-perl@0.04-11%2Bb4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libtext-wrapi18n-perl@0.06-10?arch=all",
+      "name": "libtext-wrapi18n-perl",
+      "version": "0.06-10",
+      "purl": "pkg:deb/libtext-wrapi18n-perl@0.06-10?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libtinfo6@6.5%2B20250216-2?arch=amd64",
+      "name": "libtinfo6",
+      "version": "6.5+20250216-2",
+      "purl": "pkg:deb/libtinfo6@6.5%2B20250216-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libtsan2@14.2.0-19?arch=amd64",
+      "name": "libtsan2",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libtsan2@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libubsan1@14.2.0-19?arch=amd64",
+      "name": "libubsan1",
+      "version": "14.2.0-19",
+      "purl": "pkg:deb/libubsan1@14.2.0-19?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libuchardet0@0.0.8-1%2Bb2?arch=amd64",
+      "name": "libuchardet0",
+      "version": "0.0.8-1+b2",
+      "purl": "pkg:deb/libuchardet0@0.0.8-1%2Bb2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libudev1@257.13-1~deb13u1?arch=amd64",
+      "name": "libudev1",
+      "version": "257.13-1~deb13u1",
+      "purl": "pkg:deb/libudev1@257.13-1~deb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libunistring5@1.3-2?arch=amd64",
+      "name": "libunistring5",
+      "version": "1.3-2",
+      "purl": "pkg:deb/libunistring5@1.3-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libuuid1@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "libuuid1",
+      "version": "2.41.5-0+deb13u1",
+      "purl": "pkg:deb/libuuid1@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libx11-6@2%3A1.8.12-1?arch=amd64",
+      "name": "libx11-6",
+      "version": "2:1.8.12-1",
+      "purl": "pkg:deb/libx11-6@2%3A1.8.12-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libx11-data@2%3A1.8.12-1?arch=all",
+      "name": "libx11-data",
+      "version": "2:1.8.12-1",
+      "purl": "pkg:deb/libx11-data@2%3A1.8.12-1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libxau6@1%3A1.0.11-1?arch=amd64",
+      "name": "libxau6",
+      "version": "1:1.0.11-1",
+      "purl": "pkg:deb/libxau6@1%3A1.0.11-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libxcb1@1.17.0-2%2Bb1?arch=amd64",
+      "name": "libxcb1",
+      "version": "1.17.0-2+b1",
+      "purl": "pkg:deb/libxcb1@1.17.0-2%2Bb1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libxdmcp6@1%3A1.1.5-1?arch=amd64",
+      "name": "libxdmcp6",
+      "version": "1:1.1.5-1",
+      "purl": "pkg:deb/libxdmcp6@1%3A1.1.5-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libxext6@2%3A1.3.4-1%2Bb3?arch=amd64",
+      "name": "libxext6",
+      "version": "2:1.3.4-1+b3",
+      "purl": "pkg:deb/libxext6@2%3A1.3.4-1%2Bb3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libxmuu1@2%3A1.1.3-3%2Bb4?arch=amd64",
+      "name": "libxmuu1",
+      "version": "2:1.1.3-3+b4",
+      "purl": "pkg:deb/libxmuu1@2%3A1.1.3-3%2Bb4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libxxhash0@0.8.3-2?arch=amd64",
+      "name": "libxxhash0",
+      "version": "0.8.3-2",
+      "purl": "pkg:deb/libxxhash0@0.8.3-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libyaml-0-2@0.2.5-2?arch=amd64",
+      "name": "libyaml-0-2",
+      "version": "0.2.5-2",
+      "purl": "pkg:deb/libyaml-0-2@0.2.5-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/libzstd1@1.5.7%2Bdfsg-1%2Bdeb13u1?arch=amd64",
+      "name": "libzstd1",
+      "version": "1.5.7+dfsg-1+deb13u1",
+      "purl": "pkg:deb/libzstd1@1.5.7%2Bdfsg-1%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/linux-libc-dev@6.12.121-1?arch=all",
+      "name": "linux-libc-dev",
+      "version": "6.12.121-1",
+      "purl": "pkg:deb/linux-libc-dev@6.12.121-1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/linux-sysctl-defaults@4.12.1?arch=all",
+      "name": "linux-sysctl-defaults",
+      "version": "4.12.1",
+      "purl": "pkg:deb/linux-sysctl-defaults@4.12.1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/locales@2.41-12%2Bdeb13u6?arch=all",
+      "name": "locales",
+      "version": "2.41-12+deb13u6",
+      "purl": "pkg:deb/locales@2.41-12%2Bdeb13u6?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/login@1%3A4.16.0-2%2Breally2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "login",
+      "version": "1:4.16.0-2+really2.41.5-0+deb13u1",
+      "purl": "pkg:deb/login@1%3A4.16.0-2%2Breally2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/login.defs@1%3A4.17.4-2?arch=all",
+      "name": "login.defs",
+      "version": "1:4.17.4-2",
+      "purl": "pkg:deb/login.defs@1%3A4.17.4-2?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/lsb-release@12.1-1?arch=all",
+      "name": "lsb-release",
+      "version": "12.1-1",
+      "purl": "pkg:deb/lsb-release@12.1-1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/make@4.4.1-2?arch=amd64",
+      "name": "make",
+      "version": "4.4.1-2",
+      "purl": "pkg:deb/make@4.4.1-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/man-db@2.13.1-1?arch=amd64",
+      "name": "man-db",
+      "version": "2.13.1-1",
+      "purl": "pkg:deb/man-db@2.13.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/mawk@1.3.4.20250131-1?arch=amd64",
+      "name": "mawk",
+      "version": "1.3.4.20250131-1",
+      "purl": "pkg:deb/mawk@1.3.4.20250131-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/media-types@13.0.0?arch=all",
+      "name": "media-types",
+      "version": "13.0.0",
+      "purl": "pkg:deb/media-types@13.0.0?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/mount@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "mount",
+      "version": "2.41.5-0+deb13u1",
+      "purl": "pkg:deb/mount@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/nano@8.4-1%2Bdeb13u1?arch=amd64",
+      "name": "nano",
+      "version": "8.4-1+deb13u1",
+      "purl": "pkg:deb/nano@8.4-1%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/ncurses-base@6.5%2B20250216-2?arch=all",
+      "name": "ncurses-base",
+      "version": "6.5+20250216-2",
+      "purl": "pkg:deb/ncurses-base@6.5%2B20250216-2?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/ncurses-bin@6.5%2B20250216-2?arch=amd64",
+      "name": "ncurses-bin",
+      "version": "6.5+20250216-2",
+      "purl": "pkg:deb/ncurses-bin@6.5%2B20250216-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/netbase@6.5?arch=all",
+      "name": "netbase",
+      "version": "6.5",
+      "purl": "pkg:deb/netbase@6.5?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/openssh-client@1%3A10.0p1-7%2Bdeb13u4?arch=amd64",
+      "name": "openssh-client",
+      "version": "1:10.0p1-7+deb13u4",
+      "purl": "pkg:deb/openssh-client@1%3A10.0p1-7%2Bdeb13u4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/openssl@3.5.7-1~deb13u3?arch=amd64",
+      "name": "openssl",
+      "version": "3.5.7-1~deb13u3",
+      "purl": "pkg:deb/openssl@3.5.7-1~deb13u3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/openssl-provider-legacy@3.5.7-1~deb13u3?arch=amd64",
+      "name": "openssl-provider-legacy",
+      "version": "3.5.7-1~deb13u3",
+      "purl": "pkg:deb/openssl-provider-legacy@3.5.7-1~deb13u3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/passwd@1%3A4.17.4-2?arch=amd64",
+      "name": "passwd",
+      "version": "1:4.17.4-2",
+      "purl": "pkg:deb/passwd@1%3A4.17.4-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/patch@2.8-2?arch=amd64",
+      "name": "patch",
+      "version": "2.8-2",
+      "purl": "pkg:deb/patch@2.8-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/perl@5.40.1-6%2Bdeb13u1?arch=amd64",
+      "name": "perl",
+      "version": "5.40.1-6+deb13u1",
+      "purl": "pkg:deb/perl@5.40.1-6%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/perl-base@5.40.1-6%2Bdeb13u1?arch=amd64",
+      "name": "perl-base",
+      "version": "5.40.1-6+deb13u1",
+      "purl": "pkg:deb/perl-base@5.40.1-6%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/perl-modules-5.40@5.40.1-6%2Bdeb13u1?arch=all",
+      "name": "perl-modules-5.40",
+      "version": "5.40.1-6+deb13u1",
+      "purl": "pkg:deb/perl-modules-5.40@5.40.1-6%2Bdeb13u1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/procps@2%3A4.0.4-9?arch=amd64",
+      "name": "procps",
+      "version": "2:4.0.4-9",
+      "purl": "pkg:deb/procps@2%3A4.0.4-9?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/psmisc@23.7-2?arch=amd64",
+      "name": "psmisc",
+      "version": "23.7-2",
+      "purl": "pkg:deb/psmisc@23.7-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/publicsuffix@20250328.1952-0.1?arch=all",
+      "name": "publicsuffix",
+      "version": "20250328.1952-0.1",
+      "purl": "pkg:deb/publicsuffix@20250328.1952-0.1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/python3@3.13.5-1?arch=amd64",
+      "name": "python3",
+      "version": "3.13.5-1",
+      "purl": "pkg:deb/python3@3.13.5-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/python3-minimal@3.13.5-1?arch=amd64",
+      "name": "python3-minimal",
+      "version": "3.13.5-1",
+      "purl": "pkg:deb/python3-minimal@3.13.5-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/python3-yaml@6.0.2-1%2Bb2?arch=amd64",
+      "name": "python3-yaml",
+      "version": "6.0.2-1+b2",
+      "purl": "pkg:deb/python3-yaml@6.0.2-1%2Bb2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "name": "python3.13",
+      "version": "3.13.5-2+deb13u5",
+      "purl": "pkg:deb/python3.13@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "name": "python3.13-minimal",
+      "version": "3.13.5-2+deb13u5",
+      "purl": "pkg:deb/python3.13-minimal@3.13.5-2%2Bdeb13u5?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/PyYAML@6.0.2",
+      "name": "PyYAML",
+      "version": "6.0.2",
+      "purl": "pkg:pypi/PyYAML@6.0.2",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "pypi"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/readline-common@8.2-6?arch=all",
+      "name": "readline-common",
+      "version": "8.2-6",
+      "purl": "pkg:deb/readline-common@8.2-6?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/rpcsvc-proto@1.4.3-1?arch=amd64",
+      "name": "rpcsvc-proto",
+      "version": "1.4.3-1",
+      "purl": "pkg:deb/rpcsvc-proto@1.4.3-1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/sed@4.9-2%2Bdeb13u1?arch=amd64",
+      "name": "sed",
+      "version": "4.9-2+deb13u1",
+      "purl": "pkg:deb/sed@4.9-2%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/sensible-utils@0.0.25?arch=all",
+      "name": "sensible-utils",
+      "version": "0.0.25",
+      "purl": "pkg:deb/sensible-utils@0.0.25?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/sqv@1.3.0-3%2Bb2?arch=amd64",
+      "name": "sqv",
+      "version": "1.3.0-3+b2",
+      "purl": "pkg:deb/sqv@1.3.0-3%2Bb2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/sudo@1.9.16p2-3%2Bdeb13u2?arch=amd64",
+      "name": "sudo",
+      "version": "1.9.16p2-3+deb13u2",
+      "purl": "pkg:deb/sudo@1.9.16p2-3%2Bdeb13u2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/sysvinit-utils@3.14-4?arch=amd64",
+      "name": "sysvinit-utils",
+      "version": "3.14-4",
+      "purl": "pkg:deb/sysvinit-utils@3.14-4?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/tar@1.35%2Bdfsg-3.1?arch=amd64",
+      "name": "tar",
+      "version": "1.35+dfsg-3.1",
+      "purl": "pkg:deb/tar@1.35%2Bdfsg-3.1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/tmux@3.5a-3?arch=amd64",
+      "name": "tmux",
+      "version": "3.5a-3",
+      "purl": "pkg:deb/tmux@3.5a-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/tzdata@2026f-0%2Bdeb13u1?arch=all",
+      "name": "tzdata",
+      "version": "2026f-0+deb13u1",
+      "purl": "pkg:deb/tzdata@2026f-0%2Bdeb13u1?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/ucf@3.0052?arch=all",
+      "name": "ucf",
+      "version": "3.0052",
+      "purl": "pkg:deb/ucf@3.0052?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/util-linux@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "name": "util-linux",
+      "version": "2.41.5-0+deb13u1",
+      "purl": "pkg:deb/util-linux@2.41.5-0%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/valgrind@1%3A3.24.0-3?arch=amd64",
+      "name": "valgrind",
+      "version": "1:3.24.0-3",
+      "purl": "pkg:deb/valgrind@1%3A3.24.0-3?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/vim-common@2%3A9.1.1230-2%2Bdeb13u2?arch=all",
+      "name": "vim-common",
+      "version": "2:9.1.1230-2+deb13u2",
+      "purl": "pkg:deb/vim-common@2%3A9.1.1230-2%2Bdeb13u2?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/vim-tiny@2%3A9.1.1230-2%2Bdeb13u2?arch=amd64",
+      "name": "vim-tiny",
+      "version": "2:9.1.1230-2+deb13u2",
+      "purl": "pkg:deb/vim-tiny@2%3A9.1.1230-2%2Bdeb13u2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/wget@1.25.0-2?arch=amd64",
+      "name": "wget",
+      "version": "1.25.0-2",
+      "purl": "pkg:deb/wget@1.25.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/xauth@1%3A1.1.2-1.1?arch=amd64",
+      "name": "xauth",
+      "version": "1:1.1.2-1.1",
+      "purl": "pkg:deb/xauth@1%3A1.1.2-1.1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/xxd@2%3A9.1.1230-2%2Bdeb13u2?arch=amd64",
+      "name": "xxd",
+      "version": "2:9.1.1230-2+deb13u2",
+      "purl": "pkg:deb/xxd@2%3A9.1.1230-2%2Bdeb13u2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/xz-utils@5.8.1-1%2Bdeb13u2?arch=amd64",
+      "name": "xz-utils",
+      "version": "5.8.1-1+deb13u2",
+      "purl": "pkg:deb/xz-utils@5.8.1-1%2Bdeb13u2?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/zlib1g@1%3A1.3.dfsg%2Breally1.3.1-1%2Bb1?arch=amd64",
+      "name": "zlib1g",
+      "version": "1:1.3.dfsg+really1.3.1-1+b1",
+      "purl": "pkg:deb/zlib1g@1%3A1.3.dfsg%2Breally1.3.1-1%2Bb1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/zsh@5.9-8%2Bb24?arch=amd64",
+      "name": "zsh",
+      "version": "5.9-8+b24",
+      "purl": "pkg:deb/zsh@5.9-8%2Bb24?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/zsh-common@5.9-8?arch=all",
+      "name": "zsh-common",
+      "version": "5.9-8",
+      "purl": "pkg:deb/zsh-common@5.9-8?arch=all",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/zstd@1.5.7%2Bdfsg-1%2Bdeb13u1?arch=amd64",
+      "name": "zstd",
+      "version": "1.5.7+dfsg-1+deb13u1",
+      "purl": "pkg:deb/zstd@1.5.7%2Bdfsg-1%2Bdeb13u1?arch=amd64",
+      "properties": [
+        {
+          "name": "ospilot:package-manager",
+          "value": "deb"
+        }
+      ]
+    }
+  ]
+}

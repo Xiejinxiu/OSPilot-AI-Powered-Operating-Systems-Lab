@@ -1,0 +1,29 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:4a0d8a63-3abc-426f-af21-4b25d6a85fa5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-15T05:34:01.983260+00:00",
+    "tools": [
+      {
+        "vendor": "OSPilot",
+        "name": "image-inventory",
+        "version": "1.0"
+      }
+    ],
+    "component": {
+      "type": "container",
+      "bom-ref": "container:node-exporter",
+      "name": "prom/node-exporter:v1.8.2",
+      "version": "sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706"
+        }
+      ]
+    }
+  },
+  "components": []
+}

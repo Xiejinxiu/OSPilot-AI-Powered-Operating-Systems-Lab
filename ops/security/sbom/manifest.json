@@ -1,0 +1,125 @@
+{
+  "generatedAt": "2026-12-15T05:34:04.399158+00:00",
+  "images": [
+    {
+      "label": "postgres",
+      "image": "postgres:16-alpine",
+      "imageId": "sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6",
+      "packageCount": 45,
+      "sbom": "postgres.cdx.json",
+      "sbomSha256": "82f703f352860606423fbf890548abddec3d929ebb7eafb8b493756d4924a4cd"
+    },
+    {
+      "label": "nginx",
+      "image": "nginx:1.27-alpine",
+      "imageId": "sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+      "packageCount": 68,
+      "sbom": "nginx.cdx.json",
+      "sbomSha256": "0d36c280fe428cc117d225c0d3663bdf62804c5d805ed95f1f5b5f5d8b01533d"
+    },
+    {
+      "label": "ubuntu",
+      "image": "ubuntu:24.04",
+      "imageId": "sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391",
+      "packageCount": 92,
+      "sbom": "ubuntu.cdx.json",
+      "sbomSha256": "bb2bce34e9b9ab4dd28595033b71ad3828980b7e725e91eabd86311548c88f6f"
+    },
+    {
+      "label": "python",
+      "image": "python:3.11-slim",
+      "imageId": "sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34",
+      "packageCount": 91,
+      "sbom": "python.cdx.json",
+      "sbomSha256": "3b9774e459ee202ba43f78a04df45bbce234df777415e5cb4a58206ad88a72fd"
+    },
+    {
+      "label": "node",
+      "image": "node:22-alpine",
+      "imageId": "sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498",
+      "packageCount": 19,
+      "sbom": "node.cdx.json",
+      "sbomSha256": "3137a607c64c4fa988f803482ce3f8deab47d2b8f0046710cd1734d7d20f4b3e"
+    },
+    {
+      "label": "code-server",
+      "image": "codercom/code-server:4.146.0",
+      "imageId": "sha256:fc708b18f6c613b5a9d00f1d1801e58376d3df9c5b5de77f5c02d67b711f99c9",
+      "packageCount": 163,
+      "sbom": "code-server.cdx.json",
+      "sbomSha256": "06d8685fa044c229ed6e8e32fd5e5ed05246da26c01c55aae4cd14c5bd609dce"
+    },
+    {
+      "label": "prometheus",
+      "image": "prom/prometheus:v2.54.1",
+      "imageId": "sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94",
+      "packageCount": 0,
+      "sbom": "prometheus.cdx.json",
+      "sbomSha256": "87822aaa38e1ce0b0106b92deba17b2361edb707de1214b7732ab69743e0ea6c"
+    },
+    {
+      "label": "alertmanager",
+      "image": "prom/alertmanager:v0.27.0",
+      "imageId": "sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5",
+      "packageCount": 0,
+      "sbom": "alertmanager.cdx.json",
+      "sbomSha256": "b48049b65f8dcec2672a7455366bf9d924f3776429696af7c485ed426f2621cc"
+    },
+    {
+      "label": "node-exporter",
+      "image": "prom/node-exporter:v1.8.2",
+      "imageId": "sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706",
+      "packageCount": 0,
+      "sbom": "node-exporter.cdx.json",
+      "sbomSha256": "f2be0175ef4bec3923839e420b4d2c15bd849210696fce99b6bfb6aa0a497c20"
+    },
+    {
+      "label": "postgres-exporter",
+      "image": "quay.io/prometheuscommunity/postgres-exporter:v0.15.0",
+      "imageId": "sha256:386b12d19eab2a37d7cd8ca8b4c7491cc7a830d9581f49af6c98a393da9605e6",
+      "packageCount": 0,
+      "sbom": "postgres-exporter.cdx.json",
+      "sbomSha256": "a0eb11153d9d8a3d57a81f5886d6aca089792fa4c6053d430df9ecba879ddc33"
+    },
+    {
+      "label": "blackbox-exporter",
+      "image": "prom/blackbox-exporter:v0.25.0",
+      "imageId": "sha256:b04a9fef4fa086a02fc7fcd8dcdbc4b7b35cc30cdee860fdc6a19dd8b208d63e",
+      "packageCount": 0,
+      "sbom": "blackbox-exporter.cdx.json",
+      "sbomSha256": "c97e4a63540a51e336cebc8e078f50a62a07db958d17a84dcfca531f65456481"
+    },
+    {
+      "label": "ospilot-api",
+      "image": "ospilot-api:dev",
+      "imageId": "sha256:dc481385400362b5f8d3a042785a02a031d3b747f2f55db0cc5e5bec042b03f5",
+      "packageCount": 127,
+      "sbom": "ospilot-api.cdx.json",
+      "sbomSha256": "40753623d15fc0029cf1db5122455df48cbdc87e717f11cd47a05e00ae79e2f3"
+    },
+    {
+      "label": "ospilot-agent",
+      "image": "ospilot-agent:dev",
+      "imageId": "sha256:8a54a8bc4a6862c1c93ad2dd6edf59add0a5aaacad0fc89d92d435e2f4ffdcbf",
+      "packageCount": 117,
+      "sbom": "ospilot-agent.cdx.json",
+      "sbomSha256": "8fb079f3567ef495117d17310e566c1b1e8983af0b50e0fdf7a188a7d73e1953"
+    },
+    {
+      "label": "ospilot-toolchain",
+      "image": "ospilot-toolchain:dev",
+      "imageId": "sha256:11a5606f7ee46a9ee312a366149bc8ceb7cdaf1b29441d13abf02d909cd84db5",
+      "packageCount": 207,
+      "sbom": "ospilot-toolchain.cdx.json",
+      "sbomSha256": "7de539fea4912a325c2ebda063a8ecc962adc2b27fbf99b226a86f58af3921c9"
+    },
+    {
+      "label": "ospilot-ide",
+      "image": "ospilot-ide:dev",
+      "imageId": "sha256:7c8c7f8200798ac1c1e1c63069a307b80af7fa5ccf5957d4e4223e88016fe881",
+      "packageCount": 248,
+      "sbom": "ospilot-ide.cdx.json",
+      "sbomSha256": "32a193616b5ccb8da6fcdda1a058b9ca0e655a3c2385ce01c4f5b46bb5e77e68"
+    }
+  ]
+}

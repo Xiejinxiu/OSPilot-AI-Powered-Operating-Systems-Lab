@@ -1,0 +1,29 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:c51a2899-eb2c-4467-a484-1dd5ebcd8b5d",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-15T05:34:01.380099+00:00",
+    "tools": [
+      {
+        "vendor": "OSPilot",
+        "name": "image-inventory",
+        "version": "1.0"
+      }
+    ],
+    "component": {
+      "type": "container",
+      "bom-ref": "container:prometheus",
+      "name": "prom/prometheus:v2.54.1",
+      "version": "sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94"
+        }
+      ]
+    }
+  },
+  "components": []
+}

@@ -38,6 +38,15 @@ def _request(method: str, path: str, json: dict | None = None, timeout: float = 
     return resp.json()
 
 
+def agent_health(node_id: str = "A") -> bool:
+    try:
+        with httpx.Client(base_url=_base_url(node_id), timeout=settings.node_health_timeout_seconds) as client:
+            resp = client.get("/healthz")
+            return resp.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
 def create_sandbox(payload: dict, node_id: str = "A") -> dict:
     return _request("POST", "/v1/sandboxes", payload, timeout=120.0, node_id=node_id)
 

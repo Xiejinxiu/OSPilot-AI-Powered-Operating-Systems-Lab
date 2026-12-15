@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -16,7 +17,7 @@ from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .agent_client import create_sandbox, delete_sandbox, health_sandbox, snapshot_sandbox, stop_sandbox
+from .agent_client import agent_health, create_sandbox, delete_sandbox, health_sandbox, snapshot_sandbox, stop_sandbox
 from .config import get_settings
 from .db import SessionLocal
 from .exports import export_file_path, export_view
@@ -860,11 +861,26 @@ def assignment_detail(
     }
 
 
+_NODE_HEALTH_CACHE: dict[str, tuple[float, bool]] = {}
+
+
+def node_healthy(node_id: str) -> bool:
+    now = time.monotonic()
+    cached = _NODE_HEALTH_CACHE.get(node_id)
+    if cached and now - cached[0] < settings.node_health_ttl_seconds:
+        return cached[1]
+    ok = agent_health(node_id)
+    _NODE_HEALTH_CACHE[node_id] = (now, ok)
+    return ok
+
+
 def choose_workspace_node(db: Session, mode: str) -> str:
     nodes = ["A"]
     if settings.agent_url_b:
         nodes.append("B")
     if len(nodes) == 1:
+        if not node_healthy("A"):
+            raise HTTPException(status_code=503, detail="agent unavailable")
         return "A"
     active = {
         node: int(
@@ -875,6 +891,13 @@ def choose_workspace_node(db: Session, mode: str) -> str:
         )
         for node in nodes
     }
+    healthy = [node for node in nodes if node_healthy(node)]
+    if not healthy:
+        raise HTTPException(status_code=503, detail="no agent available")
+    capacity = max(1, settings.node_session_capacity)
+    available = [node for node in healthy if active[node] < capacity]
+    if not available:
+        raise HTTPException(status_code=409, detail="node capacity full")
     if mode == "ide":
         ide_active = {
             node: int(
@@ -889,11 +912,11 @@ def choose_workspace_node(db: Session, mode: str) -> str:
             )
             for node in nodes
         }
-        eligible = [node for node in nodes if ide_active[node] < max(1, settings.ide_quota)]
-        if not eligible:
-            eligible = nodes
-        return sorted(eligible, key=lambda node: (ide_active[node], active[node], 0 if node == "B" else 1))[0]
-    return sorted(nodes, key=lambda node: (active[node], 0 if node == "B" else 1))[0]
+        available = [node for node in available if ide_active[node] < max(1, settings.ide_quota)]
+        if not available:
+            raise HTTPException(status_code=409, detail="IDE_QUOTA_FULL")
+        return sorted(available, key=lambda node: (ide_active[node], active[node], 0 if node == "B" else 1))[0]
+    return sorted(available, key=lambda node: (active[node], 0 if node == "B" else 1))[0]
 
 
 def launch_or_resume_session(

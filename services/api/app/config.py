@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     agent_upstream_a: str = "127.0.0.1:8100"
     agent_upstream_b: str = ""
     ide_quota: int = 4
+    node_session_capacity: int = 30
+    node_health_ttl_seconds: int = 10
+    node_health_timeout_seconds: float = 2.0
     data_root: str = "/data/oslab"
     question_root: str = "/questions"
     labs_root: str = "/data/oslab/labs"

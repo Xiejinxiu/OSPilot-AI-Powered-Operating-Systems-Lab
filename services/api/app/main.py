@@ -869,8 +869,6 @@ def launch_or_resume_session(
 ) -> dict:
     if mode not in ("terminal", "ide"):
         raise HTTPException(status_code=400, detail="invalid mode")
-    if mode == "ide":
-        raise HTTPException(status_code=501, detail="IDE mode not available in M1")
     session = (
         db.query(LabSession)
         .filter(
@@ -1405,14 +1403,15 @@ def enter_terminal(sessionId: uuid.UUID, ticket: str, db: Session = Depends(get_
     session.terminal_ticket_consumed_at = now
     session.updated_at = now
     db.commit()
-    response = RedirectResponse(url=f"/terminal/{session.id}/", status_code=303)
+    target_path = f"/ide/{session.id}/" if session.mode == "ide" else f"/terminal/{session.id}/"
+    response = RedirectResponse(url=target_path, status_code=303)
     response.set_cookie(
         key=settings.terminal_cookie_name,
         value=create_terminal_cookie(str(session.id), str(session.user_id)),
         httponly=True,
         secure=settings.cookie_secure,
         samesite=settings.cookie_samesite,
-        path="/terminal",
+        path="/ide" if session.mode == "ide" else "/terminal",
         max_age=8 * 3600,
     )
     return response
@@ -1433,8 +1432,13 @@ def terminal_auth(
     if payload.get("type") != "terminal":
         return JSONResponse(status_code=401, content={"detail": "invalid terminal token"})
     original_uri = request.headers.get("x-original-uri", "")
-    marker = "/terminal/"
-    if marker not in original_uri:
+    if "/ide/" in original_uri:
+        marker = "/ide/"
+        expected_mode = "ide"
+    elif "/terminal/" in original_uri:
+        marker = "/terminal/"
+        expected_mode = "terminal"
+    else:
         return JSONResponse(status_code=401, content={"detail": "invalid terminal route"})
     sid_text = original_uri.split(marker, 1)[1].split("/", 1)[0]
     if sid_text != payload.get("sid"):
@@ -1442,6 +1446,8 @@ def terminal_auth(
     session = db.get(LabSession, payload.get("sid"))
     if not session or session.status not in TERMINAL_READY_STATES or str(session.user_id) != payload.get("sub"):
         return JSONResponse(status_code=401, content={"detail": "session unavailable"})
+    if session.mode != expected_mode:
+        return JSONResponse(status_code=401, content={"detail": "session mode mismatch"})
     now = now_utc()
     if not session.updated_at or now - as_utc(session.updated_at) >= timedelta(seconds=60):
         session.updated_at = now

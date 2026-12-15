@@ -273,6 +273,7 @@ function App() {
   const [assignments, setAssignments] = useState<AssignmentDetail[]>([]);
   const [sessions, setSessions] = useState<Record<string, Session>>({});
   const [gdbFlags, setGdbFlags] = useState<Record<string, boolean>>({});
+  const [sessionModes, setSessionModes] = useState<Record<string, string>>({});
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [grades, setGrades] = useState<MyGrade[]>([]);
   const [eventStatus, setEventStatus] = useState("");
@@ -336,18 +337,25 @@ function App() {
     }
   };
 
-  const startSession = async (aqid: string, gdb: boolean) => {
+  const startSession = async (aqid: string, gdb: boolean, mode: string) => {
     setError("");
     try {
       const data = await apiJson<Session>(`/assignment-questions/${aqid}/sessions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "terminal", gdb }),
+        body: JSON.stringify({ mode, gdb }),
       });
       setSessions((prev) => ({ ...prev, [aqid]: data }));
       setGdbFlags((prev) => ({ ...prev, [aqid]: data.gdbEnabled }));
+      setSessionModes((prev) => ({ ...prev, [aqid]: data.mode }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      if (message.includes("IDE_QUOTA_FULL")) {
+        setError("IDE 名额已满，请改用终端模式");
+        setSessionModes((prev) => ({ ...prev, [aqid]: "terminal" }));
+      } else {
+        setError(message);
+      }
     }
   };
 
@@ -414,6 +422,7 @@ function App() {
     setAssignments([]);
     setGrades([]);
     setSessions({});
+    setSessionModes({});
     setSubmission(null);
   };
 
@@ -488,6 +497,10 @@ function App() {
           </div>
           {assignment.questions.map((question) => {
             const session = sessions[question.assignmentQuestionId];
+            const mode = sessionModes[question.assignmentQuestionId] ?? session?.mode ?? "terminal";
+            const startLabel = session
+              ? (session.mode === mode ? "刷新入口" : (mode === "ide" ? "切换到 IDE" : "切换到终端"))
+              : (mode === "ide" ? "启动 IDE" : "开始终端");
             return (
               <div key={question.assignmentQuestionId} style={{ borderTop: "1px solid #e2e8f0", marginTop: 16, paddingTop: 16 }}>
                 <div className="row space">
@@ -497,7 +510,21 @@ function App() {
                   </div>
                   {isStudent && (
                     <div className="row">
-                      <label className="row" title="开启 SYS_PTRACE 并重建终端代次">
+                      <label title="终端使用 ttyd；IDE 使用 code-server">
+                        模式
+                        <select
+                          value={mode}
+                          onChange={(event) => {
+                            const nextMode = event.target.value;
+                            setSessionModes((prev) => ({ ...prev, [question.assignmentQuestionId]: nextMode }));
+                          }}
+                          style={{ marginLeft: 6 }}
+                        >
+                          <option value="terminal">终端</option>
+                          <option value="ide">IDE</option>
+                        </select>
+                      </label>
+                      <label className="row" title="开启 SYS_PTRACE 并重建会话代次">
                         <input
                           type="checkbox"
                           checked={gdbFlags[question.assignmentQuestionId] ?? false}
@@ -508,8 +535,8 @@ function App() {
                         />
                         gdb
                       </label>
-                      <button onClick={() => startSession(question.assignmentQuestionId, gdbFlags[question.assignmentQuestionId] ?? false)}>
-                        {session ? "刷新终端入口" : "开始终端"}
+                      <button onClick={() => startSession(question.assignmentQuestionId, gdbFlags[question.assignmentQuestionId] ?? false, mode)}>
+                        {startLabel}
                       </button>
                       <button
                         className="secondary"
@@ -518,7 +545,7 @@ function App() {
                           if (session?.terminalUrl) window.open(session.terminalUrl, "_blank", "noopener");
                         }}
                       >
-                        打开终端
+                        {session?.mode === "ide" || (!session && mode === "ide") ? "打开 IDE" : "打开终端"}
                       </button>
                       <button
                         disabled={!session || ["queued", "preparing", "running"].includes(eventStatus)}
@@ -537,8 +564,10 @@ function App() {
                 </div>
                 {session?.terminalUrl && (
                   <div style={{ marginTop: 10 }}>
-                    <a href={session.terminalUrl} target="_blank" rel="noreferrer">在新的浏览器标签打开终端（入口 60 秒内有效）</a>
-                    <div className="muted">会话状态：{session.status} · generation {session.generation}</div>
+                    <a href={session.terminalUrl} target="_blank" rel="noreferrer">
+                      在新的浏览器标签打开{session.mode === "ide" ? " IDE" : "终端"}（入口 60 秒内有效）
+                    </a>
+                    <div className="muted">会话状态：{session.status} · mode {session.mode} · generation {session.generation}</div>
                   </div>
                 )}
                 {submission && submission.assignmentQuestionId === question.assignmentQuestionId && submission.run && (

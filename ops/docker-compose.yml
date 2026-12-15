@@ -69,6 +69,8 @@ services:
     environment:
       NODE_ID: A
       TERMINAL_IMAGE: ospilot-toolchain:dev
+      IDE_IMAGE: ospilot-ide:dev
+      IDE_QUOTA: "4"
       SANDBOX_NETWORK: ospilot-sandbox
       SANDBOX_SUBNET: 172.30.0.0/24
       CONTROL_NETWORK: ospilot_default

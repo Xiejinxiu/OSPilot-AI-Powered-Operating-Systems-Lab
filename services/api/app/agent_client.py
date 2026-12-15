@@ -18,6 +18,14 @@ def _request(method: str, path: str, json: dict | None = None, timeout: float = 
         raise HTTPException(status_code=503, detail=f"agent unavailable: {exc}") from exc
     if resp.status_code >= 400:
         detail = resp.text[:1000]
+        try:
+            body = resp.json()
+            if isinstance(body, dict) and body.get("detail") is not None:
+                detail = str(body["detail"])
+        except Exception:
+            pass
+        if resp.status_code in {400, 409}:
+            raise HTTPException(status_code=resp.status_code, detail=detail)
         raise HTTPException(status_code=502, detail=f"agent error {resp.status_code}: {detail}")
     return resp.json()
 

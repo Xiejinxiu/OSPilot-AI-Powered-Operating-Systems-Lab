@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -29,6 +30,10 @@ LABS_ROOT = Path(os.environ.get("LABS_ROOT", str(DATA_ROOT / "labs")))
 SNAPSHOTS_ROOT = Path(os.environ.get("SNAPSHOTS_ROOT", str(DATA_ROOT / "snapshots")))
 WORKSPACE_ROOT = Path(os.environ.get("WORKSPACE_ROOT", str(DATA_ROOT / "ws")))
 TERMINAL_IMAGE = os.environ.get("TERMINAL_IMAGE", "ospilot-toolchain:dev")
+IDE_IMAGE = os.environ.get("IDE_IMAGE", "ospilot-ide:dev")
+IDE_QUOTA = int(os.environ.get("IDE_QUOTA", "4"))
+IDE_MEMORY = os.environ.get("IDE_MEMORY", "1g")
+IDE_CPUS = float(os.environ.get("IDE_CPUS", "0.6"))
 INTERNAL_NETWORK = os.environ.get("INTERNAL_NETWORK", "ospilot-internal")
 SANDBOX_NETWORK = os.environ.get("SANDBOX_NETWORK", "ospilot-sandbox")
 SANDBOX_SUBNET = os.environ.get("SANDBOX_SUBNET", "172.30.0.0/24")
@@ -41,6 +46,9 @@ GRADER_TIMEOUT = int(os.environ.get("GRADER_TIMEOUT", "240"))
 
 client = docker.from_env()
 UUID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
+IDE_LOCK = threading.Lock()
+TERMINAL_PORT = 7681
+IDE_PORT = 8443
 
 
 class SandboxCreate(BaseModel):
@@ -104,17 +112,43 @@ def control_gateway() -> str:
     raise HTTPException(status_code=500, detail=f"control gateway unavailable: {last_error}")
 
 
-def terminal_bind(container) -> tuple[str, int]:
+def published_bind(container, container_port: int) -> tuple[str, int]:
     container.reload()
     ports = (container.attrs.get("NetworkSettings") or {}).get("Ports") or {}
-    bindings = ports.get("7681/tcp") or []
+    bindings = ports.get(f"{container_port}/tcp") or []
     if not bindings:
-        raise HTTPException(status_code=503, detail="terminal port not published")
+        raise HTTPException(status_code=503, detail="sandbox port not published")
     host_ip = bindings[0].get("HostIp") or control_gateway()
     host_port = bindings[0].get("HostPort")
     if not host_port:
-        raise HTTPException(status_code=503, detail="terminal host port missing")
+        raise HTTPException(status_code=503, detail="sandbox host port missing")
     return str(host_ip), int(host_port)
+
+
+def terminal_bind(container) -> tuple[str, int]:
+    return published_bind(container, TERMINAL_PORT)
+
+
+def ide_bind(container) -> tuple[str, int]:
+    return published_bind(container, IDE_PORT)
+
+
+def ide_quota_used() -> int:
+    containers = client.containers.list(all=True, filters={"label": "ospilot.mode=ide"})
+    return sum(1 for container in containers if container.status in {"running", "paused", "restarting"})
+
+
+def wait_for_port(host: str, port: int, timeout: float = 30.0) -> None:
+    deadline = time.time() + timeout
+    last_error = None
+    while time.time() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=1.0):
+                return
+        except OSError as exc:
+            last_error = exc
+            time.sleep(0.2)
+    raise HTTPException(status_code=503, detail=f"sandbox did not become ready: {last_error}")
 
 
 def workspace_path(user_id: str, assignment_question_id: str) -> Path:
@@ -186,62 +220,131 @@ def create_sandbox(payload: SandboxCreate) -> dict:
     uid = validate_uuid(payload.user_id, "user_id")
     aqid = validate_uuid(payload.assignment_question_id, "assignment_question_id")
     qvid = validate_uuid(payload.question_version_id, "question_version_id")
-    if payload.mode != "terminal":
-        raise HTTPException(status_code=501, detail="only terminal mode is available in M1")
+    if payload.mode not in ("terminal", "ide"):
+        raise HTTPException(status_code=400, detail="invalid sandbox mode")
     ensure_network()
     ws = prepare_workspace(uid, aqid, qvid)
-    existing = get_sandbox_container(sid)
-    if existing is not None:
-        existing.remove(force=True)
     publish_host = control_gateway()
     port = find_free_port()
     caps = ["SYS_PTRACE"] if payload.gdb else []
-    command = [
-        "ttyd",
-        "--writable",
-        "--base-path",
-        f"/terminal/{sid}",
-        "--port",
-        "7681",
-        "/bin/bash",
-        "-l",
-    ]
-    env = {"HOME": "/workspace", "TERM": "xterm-256color"}
-    container = client.containers.run(
-        TERMINAL_IMAGE,
-        command=command,
-        name=container_name(sid),
-        detach=True,
-        user="1000:1000",
-        working_dir="/workspace",
-        environment=env,
-        volumes={str(ws): {"bind": "/workspace", "mode": "rw"}},
-        tmpfs={"/tmp": "rw,noexec,nosuid,size=64m,mode=1777"},
-        ports={"7681/tcp": (publish_host, port)},
-        network=SANDBOX_NETWORK,
-        read_only=True,
-        cap_drop=["ALL"],
-        cap_add=caps,
-        security_opt=["no-new-privileges:true"],
-        pids_limit=128,
-        mem_limit=TERMINAL_MEMORY,
-        nano_cpus=int(TERMINAL_CPUS * 1_000_000_000),
-        labels={
-            "ospilot.session_id": sid,
-            "ospilot.user_id": uid,
-            "ospilot.assignment_question_id": aqid,
-            "ospilot.question_version_id": qvid,
-            "ospilot.workspace_path": str(ws),
-        },
-        init=True,
-        auto_remove=False,
-        restart_policy={"Name": "unless-stopped"},
-    )
+
+    def launch(image, command, env, tmpfs, pids_limit, mem_limit, cpus, container_port):
+        return client.containers.run(
+            image,
+            command=command,
+            name=container_name(sid),
+            detach=True,
+            user="1000:1000",
+            working_dir="/workspace",
+            environment=env,
+            volumes={str(ws): {"bind": "/workspace", "mode": "rw"}},
+            tmpfs=tmpfs,
+            ports={f"{container_port}/tcp": (publish_host, port)},
+            network=SANDBOX_NETWORK,
+            read_only=True,
+            cap_drop=["ALL"],
+            cap_add=caps,
+            security_opt=["no-new-privileges:true"],
+            pids_limit=pids_limit,
+            mem_limit=mem_limit,
+            nano_cpus=int(cpus * 1_000_000_000),
+            labels={
+                "ospilot.session_id": sid,
+                "ospilot.user_id": uid,
+                "ospilot.assignment_question_id": aqid,
+                "ospilot.question_version_id": qvid,
+                "ospilot.workspace_path": str(ws),
+                "ospilot.mode": payload.mode,
+            },
+            init=True,
+            auto_remove=False,
+            restart_policy={"Name": "unless-stopped"},
+        )
+
+    if payload.mode == "terminal":
+        existing = get_sandbox_container(sid)
+        if existing is not None:
+            existing.remove(force=True)
+        command = [
+            "ttyd",
+            "--writable",
+            "--base-path",
+            f"/terminal/{sid}",
+            "--port",
+            str(TERMINAL_PORT),
+            "/bin/bash",
+            "-l",
+        ]
+        env = {"HOME": "/workspace", "TERM": "xterm-256color"}
+        tmpfs = {"/tmp": "rw,noexec,nosuid,size=64m,mode=1777"}
+        container = launch(
+            TERMINAL_IMAGE,
+            command,
+            env,
+            tmpfs,
+            128,
+            TERMINAL_MEMORY,
+            TERMINAL_CPUS,
+            TERMINAL_PORT,
+        )
+    else:
+        with IDE_LOCK:
+            existing = get_sandbox_container(sid)
+            if existing is not None and (existing.labels or {}).get("ospilot.mode") == "ide":
+                existing.remove(force=True)
+                existing = None
+            if ide_quota_used() >= IDE_QUOTA:
+                raise HTTPException(status_code=409, detail="IDE_QUOTA_FULL")
+            if existing is not None:
+                existing.remove(force=True)
+            command = [
+                "code-server",
+                "--bind-addr",
+                f"0.0.0.0:{IDE_PORT}",
+                "--auth",
+                "none",
+                "--trusted-origins",
+                "*",
+                "--disable-telemetry",
+                "--disable-update-check",
+                "--disable-workspace-trust",
+                "--user-data-dir",
+                "/ide-data/user-data",
+                "--extensions-dir",
+                "/ide-data/extensions",
+                "/workspace",
+            ]
+            env = {
+                "HOME": "/ide-data/home",
+                "XDG_CONFIG_HOME": "/ide-data/config",
+                "XDG_DATA_HOME": "/ide-data/data",
+                "XDG_CACHE_HOME": "/ide-data/cache",
+                "TERM": "xterm-256color",
+            }
+            tmpfs = {
+                "/tmp": "rw,noexec,nosuid,size=64m,mode=1777",
+                "/ide-data": "rw,exec,nosuid,size=256m,mode=1777",
+            }
+            container = launch(
+                IDE_IMAGE,
+                command,
+                env,
+                tmpfs,
+                256,
+                IDE_MEMORY,
+                IDE_CPUS,
+                IDE_PORT,
+            )
     try:
         container.reload()
-        bindings = ((container.attrs.get("NetworkSettings") or {}).get("Ports") or {}).get("7681/tcp") or []
+        target_port = IDE_PORT if payload.mode == "ide" else TERMINAL_PORT
+        bindings = ((container.attrs.get("NetworkSettings") or {}).get("Ports") or {}).get(
+            f"{target_port}/tcp"
+        ) or []
         if not bindings or not bindings[0].get("HostPort"):
-            raise HTTPException(status_code=500, detail="terminal port missing")
+            raise HTTPException(status_code=500, detail="sandbox port missing")
+        if payload.mode == "ide":
+            wait_for_port(publish_host, port, timeout=30.0)
     except Exception:
         container.remove(force=True)
         raise
@@ -250,6 +353,7 @@ def create_sandbox(payload: SandboxCreate) -> dict:
         "container_id": container.id,
         "host_port": port,
         "status": "running",
+        "mode": payload.mode,
         "profile_digest": getattr(container.image, "id", ""),
     }
 
@@ -585,5 +689,141 @@ def grade_run(payload: GradeRequest) -> dict:
     finally:
         try:
             container.remove(force=True)
+        except Exception:
+            pass
+
+
+@app.api_route("/ide/{session_id}/", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
+@app.api_route("/ide/{session_id}/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
+async def ide_http(session_id: str, request: Request, path: str = ""):
+    sid = validate_uuid(session_id, "session_id")
+    mark_activity(sid)
+    container = get_sandbox_container(sid)
+    if container is None:
+        raise HTTPException(status_code=503, detail="IDE unavailable")
+    host_ip, host_port = ide_bind(container)
+    prefix = f"/ide/{sid}"
+    raw_path = request.url.path
+    upstream_path = raw_path[len(prefix):] if raw_path.startswith(prefix) else raw_path
+    if not upstream_path:
+        upstream_path = "/"
+    target = f"http://{host_ip}:{host_port}{upstream_path}"
+    if request.url.query:
+        target += "?" + request.url.query
+    headers = {}
+    skip = {
+        "host",
+        "connection",
+        "content-length",
+        "transfer-encoding",
+        "upgrade",
+        "proxy-connection",
+        "accept-encoding",
+    }
+    for key, value in request.headers.items():
+        if key.lower() not in skip:
+            headers[key] = value
+    headers["X-Forwarded-Prefix"] = prefix
+    headers["X-Forwarded-Host"] = request.headers.get("host", "")
+    headers["X-Forwarded-Proto"] = request.headers.get("x-forwarded-proto", "http")
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+            resp = await client.request(
+                request.method,
+                target,
+                headers=headers,
+                content=await request.body(),
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"IDE upstream error: {exc}") from exc
+    response_headers = {}
+    response_skip = {
+        "content-encoding",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "upgrade",
+    }
+    for key, value in resp.headers.items():
+        if key.lower() not in response_skip:
+            response_headers[key] = value
+    location = resp.headers.get("location")
+    if location and location.startswith("/") and not location.startswith(prefix):
+        response_headers = {key: value for key, value in response_headers.items() if key.lower() != "location"}
+        response_headers["location"] = prefix + location
+    return Response(content=resp.content, status_code=resp.status_code, headers=response_headers)
+
+
+@app.websocket("/ide/{session_id}/")
+@app.websocket("/ide/{session_id}/{path:path}")
+async def ide_ws(websocket: WebSocket, session_id: str, path: str = ""):
+    try:
+        sid = validate_uuid(session_id, "session_id")
+    except HTTPException:
+        await websocket.close(code=1011)
+        return
+    mark_activity(sid)
+    container = get_sandbox_container(sid)
+    if container is None:
+        await websocket.close(code=1011)
+        return
+    try:
+        host_ip, host_port = ide_bind(container)
+    except HTTPException:
+        await websocket.close(code=1011)
+        return
+    prefix = f"/ide/{sid}"
+    upstream_path = websocket.url.path
+    if upstream_path.startswith(prefix):
+        upstream_path = upstream_path[len(prefix):]
+    if not upstream_path:
+        upstream_path = "/"
+    requested = [part.strip() for part in websocket.headers.get("sec-websocket-protocol", "").split(",") if part.strip()]
+    target = f"ws://{host_ip}:{host_port}{upstream_path}"
+    if websocket.url.query:
+        target += "?" + websocket.url.query
+    try:
+        async with websockets.connect(target, subprotocols=requested or None, max_size=None) as upstream:
+            await websocket.accept(subprotocol=upstream.subprotocol)
+
+            async def client_to_upstream():
+                while True:
+                    message = await websocket.receive()
+                    if message["type"] == "websocket.disconnect":
+                        return
+                    mark_activity(sid)
+                    if message.get("text") is not None:
+                        await upstream.send(message["text"])
+                    elif message.get("bytes") is not None:
+                        await upstream.send(message["bytes"])
+
+            async def upstream_to_client():
+                async for message in upstream:
+                    mark_activity(sid)
+                    if isinstance(message, bytes):
+                        await websocket.send_bytes(message)
+                    else:
+                        await websocket.send_text(message)
+
+            tasks = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                try:
+                    task.result()
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        try:
+            await websocket.close(code=1011)
         except Exception:
             pass

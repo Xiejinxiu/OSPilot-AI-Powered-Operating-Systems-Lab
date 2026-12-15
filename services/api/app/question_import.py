@@ -271,7 +271,22 @@ def _existing_version(db: Session, question: Question | None, version: int) -> Q
     )
 
 
-def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> list[dict]:
+def _refresh_question_status(db: Session, question: Question) -> None:
+    statuses = {
+        row[0]
+        for row in db.query(QuestionVersion.status)
+        .filter(QuestionVersion.question_id == question.id)
+        .all()
+    }
+    if "published" in statuses:
+        question.status = "published"
+    elif "draft" in statuses:
+        question.status = "draft"
+    elif "archived" in statuses:
+        question.status = "archived"
+
+
+def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes, publish: bool = True) -> list[dict]:
     if not content:
         raise HTTPException(status_code=400, detail="uploaded file is empty")
     if len(content) > MAX_IMPORT_BYTES:
@@ -302,6 +317,11 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> l
                         status_code=409,
                         detail=f"question {key[0]} v{key[1]} already exists with different content",
                     )
+                if existing.status == "archived" and publish:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"question {key[0]} v{key[1]} is archived; create a new version to publish",
+                    )
             prepared.append((package_root, item, question, existing))
 
         results = []
@@ -310,6 +330,11 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> l
             question = db.query(Question).filter(Question.slug == item["question_id"]).first()
             existing = _existing_version(db, question, item["version"])
             if existing is not None:
+                if existing.status == "draft" and publish:
+                    existing.status = "published"
+                    existing.published_at = now
+                    if question is not None:
+                        _refresh_question_status(db, question)
                 db.add(
                     AuditLog(
                         actor_id=actor_id,
@@ -324,6 +349,7 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> l
                             "maxScore": existing.max_score,
                             "contentHash": item["package_hash"],
                             "created": False,
+                            "status": existing.status,
                         },
                         result="ok",
                     )
@@ -337,6 +363,7 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> l
                         "title": item["title"],
                         "maxScore": existing.max_score,
                         "created": False,
+                        "status": existing.status,
                     }
                 )
                 continue
@@ -350,14 +377,17 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> l
                     slug=item["question_id"],
                     title=item["title"],
                     category_id=category.id,
-                    status="published",
+                    status="published" if publish else "draft",
                 )
                 db.add(question)
                 db.flush()
             else:
                 question.title = item["title"]
                 question.category_id = category.id
-                question.status = "published"
+                if publish:
+                    question.status = "published"
+                elif question.status != "published":
+                    question.status = "draft"
             question_version = QuestionVersion(
                 question_id=question.id,
                 version=item["version"],
@@ -370,9 +400,9 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> l
                 rubric_version=item["rubric_version"],
                 env_profile=item["env_profile"],
                 gdb_required=item["gdb_required"],
-                status="published",
+                status="published" if publish else "draft",
                 package_path="",
-                published_at=now,
+                published_at=now if publish else None,
             )
             db.add(question_version)
             db.flush()
@@ -414,6 +444,7 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> l
                         "maxScore": item["max_score"],
                         "contentHash": item["package_hash"],
                         "created": True,
+                        "status": question_version.status,
                     },
                     result="ok",
                 )
@@ -427,6 +458,7 @@ def import_question_batch(db: Session, actor_id: uuid.UUID, content: bytes) -> l
                     "title": item["title"],
                     "maxScore": item["max_score"],
                     "created": True,
+                    "status": question_version.status,
                 }
             )
         db.commit()

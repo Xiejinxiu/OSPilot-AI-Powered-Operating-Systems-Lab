@@ -8,9 +8,10 @@ import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -761,14 +762,94 @@ def question_version_detail(
     }
 
 
+def refresh_question_status(db: Session, question: Question) -> None:
+    statuses = {
+        row[0]
+        for row in db.query(QuestionVersion.status)
+        .filter(QuestionVersion.question_id == question.id)
+        .all()
+    }
+    if "published" in statuses:
+        question.status = "published"
+    elif "draft" in statuses:
+        question.status = "draft"
+    elif "archived" in statuses:
+        question.status = "archived"
+
+
+@app.post("/api/v1/questions/{question_id}/versions/{version}/publish")
+def publish_question_version(
+    question_id: uuid.UUID,
+    version: int,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status_code=404, detail="question not found")
+    qv = (
+        db.query(QuestionVersion)
+        .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == version)
+        .first()
+    )
+    if not qv:
+        raise HTTPException(status_code=404, detail="question version not found")
+    if qv.status == "published":
+        return {"questionId": str(question.id), "questionVersionId": str(qv.id), "version": qv.version, "status": qv.status}
+    if qv.status == "archived":
+        raise HTTPException(status_code=409, detail="archived question version cannot be published")
+    lab_dir = Path(qv.package_path) if qv.package_path else Path(settings.labs_root) / str(qv.id)
+    if not (lab_dir / "question.yaml").is_file():
+        raise HTTPException(status_code=409, detail="question package is missing")
+    cases = (
+        db.query(QuestionCase)
+        .filter(QuestionCase.question_version_id == qv.id, QuestionCase.kind == "validation")
+        .all()
+    )
+    if not cases or sum(int(case.points or 0) for case in cases) != qv.max_score:
+        raise HTTPException(status_code=409, detail="validation points do not match max_score")
+    qv.status = "published"
+    qv.published_at = now_utc()
+    refresh_question_status(db, question)
+    audit(db, user.id, "question.publish", "question_version", str(qv.id), after={"question": question.slug, "version": qv.version})
+    db.commit()
+    return {"questionId": str(question.id), "questionVersionId": str(qv.id), "version": qv.version, "status": qv.status}
+
+
+@app.post("/api/v1/questions/{question_id}/versions/{version}/archive")
+def archive_question_version(
+    question_id: uuid.UUID,
+    version: int,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question = db.get(Question, question_id)
+    if not question:
+        raise HTTPException(status_code=404, detail="question not found")
+    qv = (
+        db.query(QuestionVersion)
+        .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == version)
+        .first()
+    )
+    if not qv:
+        raise HTTPException(status_code=404, detail="question version not found")
+    if qv.status != "archived":
+        qv.status = "archived"
+        refresh_question_status(db, question)
+        audit(db, user.id, "question.archive", "question_version", str(qv.id), after={"question": question.slug, "version": qv.version})
+        db.commit()
+    return {"questionId": str(question.id), "questionVersionId": str(qv.id), "version": qv.version, "status": qv.status}
+
+
 @app.post("/api/v1/questions/import")
 async def import_questions(
     file: UploadFile = File(...),
+    publish: bool = Form(True),
     user: User = Depends(require_roles("teacher", "admin")),
     db: Session = Depends(get_db),
 ) -> dict:
     content = await file.read()
-    imported = import_question_batch(db, user.id, content)
+    imported = import_question_batch(db, user.id, content, publish=publish)
     return {"imported": imported}
 
 

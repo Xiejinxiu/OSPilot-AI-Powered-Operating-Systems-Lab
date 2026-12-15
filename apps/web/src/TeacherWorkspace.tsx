@@ -31,6 +31,26 @@ type BankQuestion = {
   versions: BankVersion[];
 };
 
+type BankCase = {
+  id: string;
+  testId: string;
+  kind: string;
+  points: number;
+  layer: string;
+  validator: string;
+  inputKey: string | null;
+  expectedKey: string | null;
+};
+
+type BankVersionDetail = {
+  id: string;
+  questionId: string;
+  version: number;
+  status: string;
+  maxScore: number;
+  cases: BankCase[];
+};
+
 type TeacherQuestion = {
   assignmentQuestionId: string;
   ordinal: number;
@@ -468,6 +488,9 @@ function AssignmentCard({
 function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]; onRefresh: () => Promise<void> }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [publishOnImport, setPublishOnImport] = useState(true);
+  const [versionBusy, setVersionBusy] = useState("");
+  const [caseDetail, setCaseDetail] = useState<(BankVersionDetail & { questionId: string }) | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -482,11 +505,14 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
     try {
       const form = new FormData();
       form.append("file", file);
+      form.append("publish", publishOnImport ? "true" : "false");
       const response = await authFetch("/questions/import", { method: "POST", body: form });
       if (!response.ok) throw new Error(await responseError(response));
-      const body = (await response.json()) as { imported: { question: string; version: number; title: string; created: boolean }[] };
+      const body = (await response.json()) as {
+        imported: { question: string; version: number; title: string; created: boolean; status?: string }[];
+      };
       const summary = body.imported
-        .map((item) => `${item.question} v${item.version}${item.created ? "（新建）" : "（已存在）"}`)
+        .map((item) => `${item.question} v${item.version}${item.created ? "（新建）" : "（已存在）"}${item.status ? ` ${item.status}` : ""}`)
         .join("，");
       setNotice(`导入完成：${summary}`);
       setFile(null);
@@ -495,6 +521,34 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const changeVersionStatus = async (questionId: string, version: number, action: "publish" | "archive") => {
+    setVersionBusy(`${questionId}:${version}`);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(`/questions/${questionId}/versions/${version}/${action}`, { method: "POST" });
+      setNotice(`v${version} 已${action === "publish" ? "发布" : "归档"}`);
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionBusy("");
+    }
+  };
+
+  const loadCases = async (questionId: string, version: number) => {
+    setVersionBusy(`${questionId}:${version}`);
+    setError("");
+    try {
+      const detail = await apiJson<BankVersionDetail>(`/questions/${questionId}/versions/${version}`);
+      setCaseDetail({ ...detail, questionId });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionBusy("");
     }
   };
 
@@ -515,6 +569,14 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
             style={{ maxWidth: 420 }}
             onChange={(event) => setFile(event.target.files?.[0] ?? null)}
           />
+          <label className="row" title="取消勾选时入库为 draft，稍后再发布">
+            <input
+              type="checkbox"
+              checked={publishOnImport}
+              onChange={(event) => setPublishOnImport(event.target.checked)}
+            />
+            导入后直接发布
+          </label>
           <button disabled={busy || !file} onClick={() => void importQuestions()}>
             {busy ? "导入中…" : "导入题目包"}
           </button>
@@ -534,7 +596,7 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
             <span className="chip">{question.versions.length} 个版本</span>
           </div>
           <table style={{ marginTop: 12 }}>
-            <thead><tr><th>版本</th><th>满分</th><th>状态</th><th>gdb</th><th>rubric</th><th>content hash</th></tr></thead>
+            <thead><tr><th>版本</th><th>满分</th><th>状态</th><th>gdb</th><th>rubric</th><th>content hash</th><th>操作</th></tr></thead>
             <tbody>
               {question.versions.map((version) => (
                 <tr key={version.id}>
@@ -544,10 +606,60 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
                   <td>{version.gdbRequired ? "必需" : "可选"}</td>
                   <td>{version.rubricVersion}</td>
                   <td title={version.contentHash}>{version.contentHash.slice(0, 12)}…</td>
+                  <td>
+                    <div className="row">
+                      {version.status === "draft" && (
+                        <button
+                          disabled={versionBusy === `${question.id}:${version.version}`}
+                          onClick={() => void changeVersionStatus(question.id, version.version, "publish")}
+                        >
+                          发布
+                        </button>
+                      )}
+                      {version.status === "published" && (
+                        <button
+                          className="secondary"
+                          disabled={versionBusy === `${question.id}:${version.version}`}
+                          onClick={() => void changeVersionStatus(question.id, version.version, "archive")}
+                        >
+                          归档
+                        </button>
+                      )}
+                      <button
+                        className="secondary"
+                        disabled={versionBusy === `${question.id}:${version.version}`}
+                        onClick={() => void loadCases(question.id, version.version)}
+                      >
+                        用例
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {caseDetail && caseDetail.questionId === question.id && (
+            <div style={{ marginTop: 12 }}>
+              <h4 style={{ margin: "0 0 8px" }}>v{caseDetail.version} 用例（只读）</h4>
+              <table>
+                <thead><tr><th>用例</th><th>类型</th><th>分值</th><th>层</th><th>validator</th><th>input</th><th>expected</th></tr></thead>
+                <tbody>
+                  {caseDetail.cases.map((item) => (
+                    <tr key={item.id}>
+                      <td>{item.testId}</td>
+                      <td>{item.kind}</td>
+                      <td>{item.points}</td>
+                      <td>{item.layer}</td>
+                      <td>{item.validator}</td>
+                      <td>{item.inputKey ?? "—"}</td>
+                      <td>{item.expectedKey ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="muted">修改题目内容请导入新的 question_version；已发布版本不会被覆盖。</div>
+            </div>
+          )}
         </div>
       ))}
     </>

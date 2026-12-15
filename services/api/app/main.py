@@ -30,6 +30,7 @@ from .models import (
     AssignmentQuestion,
     AssignmentQuestionVersion,
     AuditLog,
+    AuthSession,
     Course,
     Enrollment,
     ExportJob,
@@ -271,22 +272,49 @@ def set_refresh_cookie(response: Response, token: str) -> None:
     )
 
 
-def issue_refresh_token(db: Session, user: User) -> str:
+def issue_refresh_token(db: Session, user: User) -> tuple[str, RefreshToken]:
     raw = new_refresh_token()
+    token = RefreshToken(
+        user_id=user.id,
+        token_hash=hash_token(raw),
+        expires_at=now_utc() + timedelta(days=settings.refresh_token_days),
+    )
+    db.add(token)
+    db.flush()
+    return raw, token
+
+
+def issue_access_session(
+    db: Session, user: User, roles: list[str], refresh_token_id: Optional[uuid.UUID] = None
+) -> str:
+    jti = secrets.token_urlsafe(16)
     db.add(
-        RefreshToken(
+        AuthSession(
             user_id=user.id,
-            token_hash=hash_token(raw),
-            expires_at=now_utc() + timedelta(days=settings.refresh_token_days),
+            jti=jti,
+            refresh_token_id=refresh_token_id,
+            expires_at=now_utc() + timedelta(minutes=settings.access_token_minutes),
         )
     )
-    return raw
+    return create_access_token(str(user.id), roles, jti=jti)
+
+
+def revoke_auth_sessions_for_refresh(db: Session, refresh_token_id: uuid.UUID) -> None:
+    db.query(AuthSession).filter(
+        AuthSession.refresh_token_id == refresh_token_id, AuthSession.revoked_at.is_(None)
+    ).update({AuthSession.revoked_at: now_utc()}, synchronize_session=False)
 
 
 def revoke_all_refresh_tokens(db: Session, user_id: uuid.UUID) -> None:
     db.query(RefreshToken).filter(
         RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None)
     ).update({RefreshToken.revoked_at: now_utc()}, synchronize_session=False)
+
+
+def revoke_all_auth_sessions(db: Session, user_id: uuid.UUID) -> None:
+    db.query(AuthSession).filter(
+        AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)
+    ).update({AuthSession.revoked_at: now_utc()}, synchronize_session=False)
 
 
 def course_roles(db: Session, user_id: uuid.UUID, course_id: uuid.UUID) -> set[str]:
@@ -446,14 +474,39 @@ def healthz(db: Session = Depends(get_db)) -> dict:
 @app.post("/api/v1/auth/login")
 def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)) -> dict:
     user = db.query(User).filter(User.username == payload.username).first()
+    now = now_utc()
+    if user is not None and user.locked_until is not None and as_utc(user.locked_until) > now:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too many failed attempts")
+    if user is not None and user.locked_until is not None and as_utc(user.locked_until) <= now:
+        user.locked_until = None
+        user.failed_login_count = 0
     if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
+        if user is not None:
+            user.failed_login_count = (user.failed_login_count or 0) + 1
+            locked = user.failed_login_count >= settings.login_max_failures
+            if locked:
+                user.locked_until = now + timedelta(minutes=settings.login_lock_minutes)
+            audit(
+                db,
+                user.id,
+                "auth.login_failed",
+                "user",
+                str(user.id),
+                after={"failedLoginCount": user.failed_login_count, "locked": locked},
+                result="denied",
+            )
+            db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
+    if user.failed_login_count or user.locked_until is not None:
+        user.failed_login_count = 0
+        user.locked_until = None
     roles = user_roles(db, user.id)
-    refresh = issue_refresh_token(db, user)
+    refresh, refresh_row = issue_refresh_token(db, user)
+    access = issue_access_session(db, user, roles, refresh_row.id)
     db.commit()
     set_refresh_cookie(response, refresh)
     return {
-        "accessToken": create_access_token(str(user.id), roles),
+        "accessToken": access,
         "tokenType": "bearer",
         "user": user_public(user, roles),
     }
@@ -469,6 +522,7 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
         raise HTTPException(status_code=401, detail="refresh token invalid")
     if token.revoked_at is not None:
         revoke_all_refresh_tokens(db, token.user_id)
+        revoke_all_auth_sessions(db, token.user_id)
         db.commit()
         raise HTTPException(status_code=401, detail="refresh token reused")
     if as_utc(token.expires_at) <= now_utc():
@@ -479,12 +533,14 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="user inactive")
     token.revoked_at = now_utc()
-    new_raw = issue_refresh_token(db, user)
+    revoke_auth_sessions_for_refresh(db, token.id)
+    new_raw, new_row = issue_refresh_token(db, user)
+    roles = user_roles(db, user.id)
+    access = issue_access_session(db, user, roles, new_row.id)
     db.commit()
     set_refresh_cookie(response, new_raw)
-    roles = user_roles(db, user.id)
     return {
-        "accessToken": create_access_token(str(user.id), roles),
+        "accessToken": access,
         "tokenType": "bearer",
         "user": user_public(user, roles),
     }
@@ -495,8 +551,10 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
     raw = request.cookies.get(settings.refresh_cookie_name)
     if raw:
         token = db.query(RefreshToken).filter(RefreshToken.token_hash == hash_token(raw)).first()
-        if token and token.revoked_at is None:
-            token.revoked_at = now_utc()
+        if token:
+            if token.revoked_at is None:
+                token.revoked_at = now_utc()
+            revoke_auth_sessions_for_refresh(db, token.id)
             db.commit()
     response.delete_cookie(settings.refresh_cookie_name, path="/api/v1/auth")
     return {"ok": True}
@@ -519,6 +577,7 @@ def change_password(
     user.must_change_password = False
     user.updated_at = now_utc()
     revoke_all_refresh_tokens(db, user.id)
+    revoke_all_auth_sessions(db, user.id)
     db.commit()
     return {"ok": True, "reloginRequired": True}
 
@@ -722,6 +781,15 @@ def question_version_detail(
     )
     if not qv:
         raise HTTPException(status_code=404, detail="question version not found")
+    audit(
+        db,
+        user.id,
+        "question_version.view",
+        "question_version",
+        str(qv.id),
+        after={"teacherView": True, "version": qv.version},
+    )
+    db.commit()
     cases = (
         db.query(QuestionCase)
         .filter(QuestionCase.question_version_id == qv.id)
@@ -1592,7 +1660,7 @@ def enter_terminal(sessionId: uuid.UUID, ticket: str, db: Session = Depends(get_
     response = RedirectResponse(url=target_path, status_code=303)
     response.set_cookie(
         key=settings.terminal_cookie_name,
-        value=create_terminal_cookie(str(session.id), str(session.user_id)),
+        value=create_terminal_cookie(str(session.id), str(session.user_id), session.generation),
         httponly=True,
         secure=settings.cookie_secure,
         samesite=settings.cookie_samesite,
@@ -1633,6 +1701,8 @@ def terminal_auth(
         return JSONResponse(status_code=401, content={"detail": "session unavailable"})
     if session.mode != expected_mode:
         return JSONResponse(status_code=401, content={"detail": "session mode mismatch"})
+    if payload.get("gen") != session.generation:
+        return JSONResponse(status_code=401, content={"detail": "session generation mismatch"})
     now = now_utc()
     if not session.updated_at or now - as_utc(session.updated_at) >= timedelta(seconds=60):
         session.updated_at = now
@@ -1828,7 +1898,47 @@ def submission_detail(
     teacher_view = bool(roles & {"teacher", "admin"})
     if not teacher_view and submission.user_id != user.id:
         raise HTTPException(status_code=403, detail="forbidden")
+    if teacher_view:
+        audit(
+            db,
+            user.id,
+            "submission.view",
+            "submission",
+            str(submission.id),
+            submission.course_id,
+            after={"teacherView": True},
+        )
+        db.commit()
     return submission_view(db, submission, teacher_view)
+
+
+@app.get("/api/v1/teacher/submissions/{submission_id}/snapshot")
+def teacher_submission_snapshot(
+    submission_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    submission = db.get(Submission, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404, detail="submission not found")
+    snapshot = db.get(WorkspaceSnapshot, submission.snapshot_id)
+    blob = db.get(SnapshotBlob, snapshot.blob_id) if snapshot else None
+    if not blob:
+        raise HTTPException(status_code=404, detail="snapshot not found")
+    path = Path(settings.data_root) / "snapshots" / f"{blob.sha256}.tar.zst"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="snapshot artifact not found")
+    audit(
+        db,
+        user.id,
+        "submission.snapshot.view",
+        "submission",
+        str(submission.id),
+        submission.course_id,
+        after={"teacherView": True, "sha256": blob.sha256},
+    )
+    db.commit()
+    return FileResponse(path, media_type="application/zstd", filename=f"submission-{submission.id}.tar.zst")
 
 
 @app.get("/api/v1/grade-runs/{run_id}")
@@ -1847,6 +1957,17 @@ def grade_run_detail(
     teacher_view = bool(roles & {"teacher", "admin"})
     if not teacher_view and submission.user_id != user.id:
         raise HTTPException(status_code=403, detail="forbidden")
+    if teacher_view:
+        audit(
+            db,
+            user.id,
+            "grade_run.view",
+            "grade_run",
+            str(run.id),
+            submission.course_id,
+            after={"teacherView": True},
+        )
+        db.commit()
     return build_run_view(db, run, teacher_view)
 
 
@@ -1865,6 +1986,17 @@ async def submission_events(
     teacher_view = bool(roles & {"teacher", "admin"})
     if not teacher_view and submission.user_id != user.id:
         raise HTTPException(status_code=403, detail="forbidden")
+    if teacher_view:
+        audit(
+            db,
+            user.id,
+            "submission.events.view",
+            "submission",
+            str(submission.id),
+            submission.course_id,
+            after={"teacherView": True},
+        )
+        db.commit()
     run = get_latest_run(db, submission)
     if not run:
         raise HTTPException(status_code=404, detail="no grade run")

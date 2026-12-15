@@ -44,6 +44,17 @@ GRADER_MEMORY = os.environ.get("GRADER_MEMORY", "512m")
 GRADER_CPUS = float(os.environ.get("GRADER_CPUS", "0.5"))
 GRADER_TIMEOUT = int(os.environ.get("GRADER_TIMEOUT", "240"))
 
+_origin_text = os.environ.get("ALLOWED_ORIGINS") or os.environ.get("PUBLIC_ORIGIN") or ""
+ALLOWED_ORIGINS = {item.strip().rstrip("/") for item in _origin_text.split(",") if item.strip()}
+ALLOWED_ORIGINS.update(
+    {
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://127.0.0.1:18080",
+        "http://localhost:18080",
+    }
+)
+
 client = docker.from_env()
 UUID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
 IDE_LOCK = threading.Lock()
@@ -551,8 +562,18 @@ async def terminal_http(session_id: str, request: Request, path: str = ""):
     return Response(content=resp.content, status_code=resp.status_code, headers=response_headers)
 
 
+async def reject_unexpected_origin(websocket: WebSocket) -> bool:
+    origin = (websocket.headers.get("origin") or "").strip().rstrip("/")
+    if origin not in ALLOWED_ORIGINS:
+        await websocket.close(code=1008)
+        return True
+    return False
+
+
 @app.websocket("/terminal/{session_id}/ws")
 async def terminal_ws(websocket: WebSocket, session_id: str):
+    if await reject_unexpected_origin(websocket):
+        return
     try:
         sid = validate_uuid(session_id, "session_id")
     except HTTPException:
@@ -762,6 +783,8 @@ async def ide_http(session_id: str, request: Request, path: str = ""):
 @app.websocket("/ide/{session_id}/")
 @app.websocket("/ide/{session_id}/{path:path}")
 async def ide_ws(websocket: WebSocket, session_id: str, path: str = ""):
+    if await reject_unexpected_origin(websocket):
+        return
     try:
         sid = validate_uuid(session_id, "session_id")
     except HTTPException:

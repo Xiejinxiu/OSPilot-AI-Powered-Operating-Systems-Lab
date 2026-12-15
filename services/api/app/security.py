@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import SessionLocal
-from .models import Role, User, UserRole
+from .models import AuthSession, Role, User, UserRole
 
 settings = get_settings()
 ph = PasswordHasher()
@@ -38,7 +38,7 @@ def new_refresh_token() -> str:
     return secrets.token_urlsafe(48)
 
 
-def create_access_token(user_id: str, roles: list[str]) -> str:
+def create_access_token(user_id: str, roles: list[str], jti: str | None = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
@@ -46,16 +46,17 @@ def create_access_token(user_id: str, roles: list[str]) -> str:
         "type": "access",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.access_token_minutes)).timestamp()),
-        "jti": secrets.token_urlsafe(16),
+        "jti": jti or secrets.token_urlsafe(16),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def create_terminal_cookie(session_id: str, user_id: str) -> str:
+def create_terminal_cookie(session_id: str, user_id: str, generation: int) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "sid": session_id,
+        "gen": generation,
         "type": "terminal",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=8)).timestamp()),
@@ -101,6 +102,21 @@ def get_current_user(
     user = db.get(User, payload.get("sub"))
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user inactive")
+    jti = payload.get("jti")
+    if not jti:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid access session")
+    session = (
+        db.query(AuthSession)
+        .filter(
+            AuthSession.jti == jti,
+            AuthSession.user_id == user.id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > datetime.now(timezone.utc),
+        )
+        .first()
+    )
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="access session revoked")
     if user.must_change_password and request.url.path not in {
         "/api/v1/me",
         "/api/v1/auth/change-password",

@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 60
     refresh_token_days: int = 7
+    login_max_failures: int = 5
+    login_lock_minutes: int = 15
 
     agent_url: str = "http://agent:8100"
     agent_url_b: str = ""

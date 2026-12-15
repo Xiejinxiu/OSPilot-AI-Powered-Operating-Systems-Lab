@@ -1,0 +1,14 @@
+[Unit]
+Description=OSPilot alert webhook sink
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/ospilot/ops/monitoring/alert_sink.py
+Environment=ALERT_LOG=/var/log/ospilot/alerts.jsonl
+EnvironmentFile=-/opt/ospilot/ops/monitoring/.env.alert
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

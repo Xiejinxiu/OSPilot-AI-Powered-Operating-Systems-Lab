@@ -1,0 +1,47 @@
+groups:
+  - name: ospilot-core
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OSPilot target down: {{ $labels.job }}"
+          description: "Prometheus target {{ $labels.instance }} (job {{ $labels.job }}) has been down for 2 minutes."
+
+      - alert: ApiProbeFailed
+        expr: probe_success{job="blackbox-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OSPilot API health probe failed"
+          description: "API health endpoint probe failed for 2 minutes."
+
+      - alert: BAgentProbeFailed
+        expr: probe_success{job="blackbox-b-agent"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OSPilot B agent health probe failed"
+          description: "B agent health endpoint probe via the B private proxy failed for 2 minutes."
+
+      - alert: HostMemoryHigh
+        expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host memory usage above 85% ({{ $labels.node }})"
+          description: "Node {{ $labels.node }} memory usage has exceeded 85% for 10 minutes."
+
+      - alert: HostDiskLow
+        expr: node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host disk free space below 10% ({{ $labels.node }})"
+          description: "Node {{ $labels.node }} root filesystem free space is below 10% for 10 minutes."

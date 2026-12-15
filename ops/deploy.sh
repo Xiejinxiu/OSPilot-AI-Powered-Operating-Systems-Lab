@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd /opt/ospilot
 
-chmod +x ops/backup/pg_backup.sh ops/backup/replicate.sh
+chmod +x ops/backup/pg_backup.sh ops/backup/replicate.sh ops/monitoring/install.sh
 
 docker run --rm -v /opt/ospilot/apps/web:/app -w /app node:22-alpine \
   sh -c "npm ci --no-audit --no-fund && npm run build"

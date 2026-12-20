@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from app.question_import import _prepare_package  # noqa: E402
 
 QUESTION = ROOT / "questions" / "os-alloc"
+HAS_PRIVATE = (QUESTION / "private").is_dir()
 
 
 def copy_package(tmp_path: Path) -> Path:
@@ -27,6 +28,7 @@ def rewrite_manifest(package: Path, change) -> None:
     path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
 
 
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
 def test_seed_package_passes_strict_schema():
     prepared = _prepare_package(QUESTION)
     assert prepared["question_id"] == "os-alloc"

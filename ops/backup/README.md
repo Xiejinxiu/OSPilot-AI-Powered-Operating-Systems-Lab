@@ -58,7 +58,7 @@ docker exec pg-base-restore psql -U ospilot -d ospilot -c "select count(*) from 
 docker rm -f pg-base-restore && rm -rf /tmp/pg-base-restore
 ```
 
-当前已完成 base/WAL 产出与 B 副本、逻辑恢复、物理 base 恢复和基于归档 WAL 的 PITR 冷恢复；详见 [PITR 恢复演练](../../docs/implementation/PITR恢复演练.md)。B 端备份从 2026-12-15 起只保存 `.gpg` 密文；从 B 恢复前先用 B 的私钥解密，例如：
+当前已完成 base/WAL 产出与 B 副本、逻辑恢复、物理 base 恢复和基于归档 WAL 的 PITR 冷恢复；详见 [验收与运行摘要](../../docs/implementation/验收与运行摘要.md)。B 端备份从 2026-12-15 起只保存 `.gpg` 密文；从 B 恢复前先用 B 的私钥解密，例如：
 
 ```bash
 gpg --batch --decrypt /data/backups/pg/encrypted/base/base-YYYY...tar.gz.gpg > /tmp/base.tar.gz
@@ -69,7 +69,7 @@ gpg --batch --decrypt /data/backups/pg/encrypted/base/base-YYYY...tar.gz.gpg > /
 - A 只保存公钥 `/etc/ospilot/backup-gpg.pub` 和 recipient 指纹 `/etc/ospilot/backup-gpg.recipient`；私钥只在 B 的 `/root/.gnupg`。
 - 初始化/轮换：在 B 执行 `ops/backup/backup-gpg-setup.sh`（可选传入新邮箱，如 `backup2@ospilot.local`），把生成的 `/tmp/ospilot-backup-pub.asc` 复制到 A，`gpg --import` 后把新指纹写入 `/etc/ospilot/backup-gpg.recipient`。旧私钥保留在 B，旧密文仍可解。
 - B 的私钥必须离线备份；丢失后 B 上密文不可解，A 本地明文备份仍可恢复当前数据。私钥当前无口令保护，生产建议迁移到 KMS 或离线密钥；轮换周期建议不超过 1 年。
-- 已验证：B 密文 `base`/`logical`/`wal` 解密后与 A 明文 sha256 一致；新生成的 base backup 经加密复制后 B 无明文；解密校验见 [M3 备份加密记录](../../docs/implementation/M3备份加密记录.md)。
+- 已验证：B 密文 `base`/`logical`/`wal` 解密后与 A 明文 sha256 一致；新生成的 base backup 经加密复制后 B 无明文；摘要见 [验收与运行摘要](../../docs/implementation/验收与运行摘要.md)。
 
 ## 孤儿快照清理
 

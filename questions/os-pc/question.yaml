@@ -1,6 +1,6 @@
 schema_version: "1.0"
 id: os-pc
-version: 1
+version: 2
 title: 生产者-消费者
 family: os-algo
 category: process_sync
@@ -38,7 +38,7 @@ validations:
     points: 10
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["4", "1", "1", "50"]}
+    config: {argv: ["4", "1", "1", "50"], nonce: true}
     timeout_ms: 10000
     dependencies: [build]
   - id: buf1
@@ -46,7 +46,7 @@ validations:
     points: 10
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["1", "2", "2", "100"]}
+    config: {argv: ["1", "2", "2", "100"], nonce: true}
     timeout_ms: 10000
     dependencies: [build]
   - id: multi
@@ -54,7 +54,7 @@ validations:
     points: 15
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["8", "3", "2", "200"]}
+    config: {argv: ["8", "3", "2", "200"], nonce: true}
     timeout_ms: 15000
     dependencies: [build]
   - id: many
@@ -62,7 +62,7 @@ validations:
     points: 15
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["16", "4", "4", "500"]}
+    config: {argv: ["16", "4", "4", "500"], nonce: true}
     timeout_ms: 20000
     dependencies: [build]
   - id: repeat_1
@@ -70,7 +70,7 @@ validations:
     points: 8
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["4", "2", "2", "200"]}
+    config: {argv: ["4", "2", "2", "200"], nonce: true}
     timeout_ms: 15000
     dependencies: [build]
   - id: repeat_2
@@ -78,7 +78,7 @@ validations:
     points: 8
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["4", "2", "2", "200"]}
+    config: {argv: ["4", "2", "2", "200"], nonce: true}
     timeout_ms: 15000
     dependencies: [build]
   - id: repeat_3
@@ -86,7 +86,7 @@ validations:
     points: 8
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["4", "2", "2", "200"]}
+    config: {argv: ["4", "2", "2", "200"], nonce: true}
     timeout_ms: 15000
     dependencies: [build]
   - id: repeat_4
@@ -94,7 +94,7 @@ validations:
     points: 8
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["4", "2", "2", "200"]}
+    config: {argv: ["4", "2", "2", "200"], nonce: true}
     timeout_ms: 15000
     dependencies: [build]
   - id: repeat_5
@@ -102,6 +102,6 @@ validations:
     points: 8
     validator: stdout
     expected: validations/pass.out
-    config: {argv: ["4", "2", "2", "200"]}
+    config: {argv: ["4", "2", "2", "200"], nonce: true}
     timeout_ms: 15000
     dependencies: [build]

@@ -15,7 +15,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .models import AuditLog, Question, QuestionCase, QuestionCategory, QuestionVersion
+from .env_profiles import active_profile_map, profile_snapshot
+from .models import (
+    AuditLog,
+    Question,
+    QuestionCase,
+    QuestionCategory,
+    QuestionVersion,
+)
 
 settings = get_settings()
 
@@ -24,6 +31,173 @@ MAX_UNCOMPRESSED_BYTES = 60 * 1024 * 1024
 MAX_FILES = 5000
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ALLOWED_VALIDATORS = {"stdout", "semantic", "invariant"}
+ALLOWED_LAYERS = {"L0", "L1", "L2", "L3", "L4"}
+# The deployment currently has only this administrator-approved profile.
+# New profiles must be added explicitly rather than accepted from a package.
+ALLOWED_ENV_PROFILES = {"cpp-toolchain"}
+TOP_LEVEL_FIELDS = {
+    "schema_version",
+    "id",
+    "version",
+    "title",
+    "family",
+    "category",
+    "category_name",
+    "env_profile",
+    "build",
+    "artifact",
+    "max_score",
+    "partial_credit",
+    "gdb_required",
+    "rubric_version",
+    "samples",
+    "validations",
+    "reference",
+}
+BUILD_FIELDS = {"cmd", "binary", "timeout_s", "student_may_change_makefile", "hidden_overlay"}
+ARTIFACT_FIELDS = {"include", "max_mb"}
+CASE_FIELDS = {
+    "id",
+    "layer",
+    "points",
+    "validator",
+    "config",
+    "input",
+    "expected",
+    "timeout_ms",
+    "dependencies",
+}
+
+
+def _schema_error(detail: str) -> None:
+    raise HTTPException(status_code=400, detail=f"question.yaml schema: {detail}")
+
+
+def _reject_unknown_fields(obj: dict, allowed: set[str], label: str) -> None:
+    unknown = set(obj) - allowed
+    if unknown:
+        _schema_error(f"unknown {label} field(s): {', '.join(sorted(map(str, unknown)))}")
+
+
+def _require_positive_int(value: Any, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        _schema_error(f"{label} must be a positive integer")
+    return value
+
+
+def validate_manifest_schema(manifest: dict, allowed_env_profiles: set[str] | None = None) -> None:
+    """Strictly reject unsafe or typos-prone manifest fields before import."""
+    if not isinstance(manifest, dict):
+        _schema_error("root must be an object")
+    _reject_unknown_fields(manifest, TOP_LEVEL_FIELDS, "top-level")
+    profiles = ALLOWED_ENV_PROFILES if allowed_env_profiles is None else allowed_env_profiles
+    required = {
+        "schema_version",
+        "id",
+        "version",
+        "title",
+        "family",
+        "category",
+        "env_profile",
+        "build",
+        "artifact",
+        "max_score",
+        "validations",
+    }
+    missing = sorted(required - set(manifest))
+    if missing:
+        _schema_error(f"missing field(s): {', '.join(missing)}")
+    if manifest.get("schema_version") != "1.0":
+        _schema_error('schema_version must be "1.0"')
+    if manifest.get("family") != "os-algo":
+        _schema_error("family must be os-algo")
+    if manifest.get("env_profile") not in profiles:
+        _schema_error(f"env_profile is not an approved profile: {manifest.get('env_profile')!r}")
+    for key in ("partial_credit", "gdb_required"):
+        if key in manifest and not isinstance(manifest[key], bool):
+            _schema_error(f"{key} must be a boolean")
+    for key in ("category_name", "rubric_version"):
+        if key in manifest and not isinstance(manifest[key], str):
+            _schema_error(f"{key} must be a string")
+    _require_positive_int(manifest.get("max_score"), "max_score")
+
+    build = manifest.get("build")
+    if not isinstance(build, dict):
+        _schema_error("build must be an object")
+    _reject_unknown_fields(build, BUILD_FIELDS, "build")
+    for key in ("cmd", "binary", "timeout_s", "student_may_change_makefile"):
+        if key not in build:
+            _schema_error(f"build.{key} is required")
+    cmd = build.get("cmd")
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(part, str) and part for part in cmd):
+        _schema_error("build.cmd must be a non-empty string array")
+    if not isinstance(build.get("binary"), str) or not build["binary"]:
+        _schema_error("build.binary must be a non-empty string")
+    _require_positive_int(build.get("timeout_s"), "build.timeout_s")
+    if not isinstance(build.get("student_may_change_makefile"), bool):
+        _schema_error("build.student_may_change_makefile must be a boolean")
+    overlay = build.get("hidden_overlay", [])
+    if not isinstance(overlay, list):
+        _schema_error("build.hidden_overlay must be a list")
+    for item in overlay:
+        if not isinstance(item, dict):
+            _schema_error("hidden_overlay entries must be objects")
+        _reject_unknown_fields(item, {"source", "target"}, "hidden_overlay")
+        if not isinstance(item.get("source"), str) or not isinstance(item.get("target"), str):
+            _schema_error("hidden_overlay entries need string source and target")
+
+    artifact = manifest.get("artifact")
+    if not isinstance(artifact, dict):
+        _schema_error("artifact must be an object")
+    _reject_unknown_fields(artifact, ARTIFACT_FIELDS, "artifact")
+    include = artifact.get("include")
+    if not isinstance(include, list) or not include or not all(isinstance(part, str) and part for part in include):
+        _schema_error("artifact.include must be a non-empty string array")
+    _require_positive_int(artifact.get("max_mb"), "artifact.max_mb")
+
+    reference = manifest.get("reference")
+    if reference is not None:
+        entries = reference if isinstance(reference, list) else [reference]
+        if not entries:
+            _schema_error("reference must not be empty")
+        for index, entry in enumerate(entries):
+            label = f"reference[{index}]"
+            if not isinstance(entry, dict):
+                _schema_error(f"{label} must be an object")
+            _reject_unknown_fields(entry, {"source", "target"}, label)
+            if not isinstance(entry.get("source"), str) or not entry["source"]:
+                _schema_error(f"{label}.source is required")
+            target = entry.get("target", "main.c")
+            if not isinstance(target, str) or not target or target.startswith("/") or "\\" in target:
+                _schema_error(f"{label}.target is invalid")
+            if ".." in Path(target).parts:
+                _schema_error(f"{label}.target is invalid")
+
+    for kind in ("samples", "validations"):
+        entries = manifest.get(kind, [])
+        if not isinstance(entries, list):
+            _schema_error(f"{kind} must be a list")
+        for index, entry in enumerate(entries):
+            label = f"{kind}[{index}]"
+            if not isinstance(entry, dict):
+                _schema_error(f"{label} must be an object")
+            _reject_unknown_fields(entry, CASE_FIELDS, label)
+            if "id" not in entry or "validator" not in entry or "points" not in entry:
+                _schema_error(f"{label} needs id, validator and points")
+            if entry.get("layer") is not None and entry.get("layer") not in ALLOWED_LAYERS:
+                _schema_error(f"{label}.layer must be one of {sorted(ALLOWED_LAYERS)}")
+            if "timeout_ms" in entry:
+                _require_positive_int(entry["timeout_ms"], f"{label}.timeout_ms")
+            if "dependencies" in entry and (
+                not isinstance(entry["dependencies"], list)
+                or not all(isinstance(dep, str) for dep in entry["dependencies"])
+            ):
+                _schema_error(f"{label}.dependencies must be a string array")
+            if entry.get("config") is not None and not isinstance(entry.get("config"), dict):
+                _schema_error(f"{label}.config must be an object")
+            for key in ("input", "expected"):
+                if key in entry and entry[key] is not None and not isinstance(entry[key], str):
+                    _schema_error(f"{label}.{key} must be a string")
 
 
 def utcnow() -> datetime:
@@ -50,7 +224,11 @@ def _safe_rel(root: Path, rel: Any, label: str) -> Path:
 
 def _package_hash(root: Path) -> str:
     digest = hashlib.sha256()
-    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+    for path in sorted(
+        p
+        for p in root.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
+    ):
         relative = path.relative_to(root).as_posix()
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
@@ -64,7 +242,7 @@ def _package_hash(root: Path) -> str:
     return digest.hexdigest()
 
 
-def _prepare_package(package_root: Path) -> dict:
+def _prepare_package(package_root: Path, allowed_env_profiles: set[str] | None = None) -> dict:
     yaml_path = package_root / "question.yaml"
     if not yaml_path.is_file():
         raise HTTPException(status_code=400, detail="question.yaml is missing")
@@ -74,6 +252,7 @@ def _prepare_package(package_root: Path) -> dict:
         raise HTTPException(status_code=400, detail=f"question.yaml is invalid: {exc}") from exc
     if not isinstance(manifest, dict):
         raise HTTPException(status_code=400, detail="question.yaml must be an object")
+    validate_manifest_schema(manifest, allowed_env_profiles)
     question_id = str(manifest.get("id", "")).strip()
     if not ID_RE.fullmatch(question_id):
         raise HTTPException(status_code=400, detail="question id must use lowercase letters, digits, - or _")
@@ -119,6 +298,14 @@ def _prepare_package(package_root: Path) -> dict:
         target = str(item["target"])
         if target.startswith("/") or "\\" in target or ".." in Path(target).parts:
             raise HTTPException(status_code=400, detail="hidden overlay target is invalid")
+    reference = manifest.get("reference")
+    if reference is not None:
+        entries = reference if isinstance(reference, list) else [reference]
+        for entry in entries:
+            _safe_rel(package_root / "private", entry["source"], "golden reference source")
+            target = str(entry.get("target", "main.c"))
+            if target.startswith("/") or "\\" in target or ".." in Path(target).parts:
+                raise HTTPException(status_code=400, detail="golden reference target is invalid")
 
     prepared_samples = []
     prepared_validations = []
@@ -322,10 +509,12 @@ def import_question_batch(
     try:
         _extract_zip(content, staging)
         package_roots = _discover_packages(staging)
+        profile_map = active_profile_map(db)
+        allowed_profiles = set(profile_map)
         prepared = []
         seen_packages: set[tuple[str, int]] = set()
         for package_root in package_roots:
-            item = _prepare_package(package_root)
+            item = _prepare_package(package_root, allowed_env_profiles=allowed_profiles)
             key = (item["question_id"], item["version"])
             if key in seen_packages:
                 raise HTTPException(status_code=400, detail=f"duplicate package in batch: {key[0]} v{key[1]}")
@@ -372,6 +561,7 @@ def import_question_batch(
                             question.status = "published"
                         elif question.status != "published":
                             question.status = "draft"
+                    existing.title = item["title"]
                     existing.content_hash = item["package_hash"]
                     existing.max_score = item["max_score"]
                     existing.rubric = {
@@ -380,7 +570,10 @@ def import_question_batch(
                     }
                     existing.rubric_version = item["rubric_version"]
                     existing.env_profile = item["env_profile"]
+                    existing.env_profile_snapshot = profile_snapshot(profile_map[item["env_profile"]])
                     existing.gdb_required = item["gdb_required"]
+                    existing.golden_result = None
+                    existing.golden_at = None
                     if publish:
                         existing.status = "published"
                         existing.published_at = now
@@ -513,6 +706,7 @@ def import_question_batch(
             question_version = QuestionVersion(
                 question_id=question.id,
                 version=item["version"],
+                title=item["title"],
                 content_hash=item["package_hash"],
                 max_score=item["max_score"],
                 rubric={
@@ -521,6 +715,7 @@ def import_question_batch(
                 },
                 rubric_version=item["rubric_version"],
                 env_profile=item["env_profile"],
+                env_profile_snapshot=profile_snapshot(profile_map[item["env_profile"]]),
                 gdb_required=item["gdb_required"],
                 status="published" if publish else "draft",
                 package_path="",

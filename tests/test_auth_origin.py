@@ -1,0 +1,194 @@
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from starlette.requests import Request
+from starlette.responses import Response
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+import app.main as main  # noqa: E402
+import app.security as security  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import LabSession, User  # noqa: E402
+
+
+def test_cookie_login_rejects_missing_origin():
+    client = TestClient(app)
+    response = client.post("/api/v1/auth/login", json={"username": "teacher", "password": "x"})
+    assert response.status_code == 403
+
+
+def test_logout_rejects_missing_origin():
+    client = TestClient(app)
+    response = client.post("/api/v1/auth/logout")
+    assert response.status_code == 403
+
+
+def test_logout_rejects_cross_site_origin():
+    client = TestClient(app)
+    response = client.post("/api/v1/auth/logout", headers={"Origin": "https://evil.example"})
+    assert response.status_code == 403
+
+
+def test_logout_accepts_same_origin():
+    client = TestClient(app)
+    response = client.post("/api/v1/auth/logout", headers={"Origin": "http://testserver"})
+    assert response.status_code == 200
+
+
+class _FakeDB:
+    def __init__(self, session=None, user=None):
+        self.session = session
+        self.user = user
+        self.commits = 0
+
+    def get(self, model, ident):
+        if model is LabSession:
+            return self.session
+        if model is User:
+            return self.user
+        return None
+
+    def commit(self):
+        self.commits += 1
+
+
+def _terminal_request(token: str, session_id):
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/api/v1/internal/terminal-auth",
+            "raw_path": b"/api/v1/internal/terminal-auth",
+            "query_string": b"",
+            "headers": [
+                (b"cookie", f"{main.settings.terminal_cookie_name}={token}".encode()),
+                (b"x-original-uri", f"/terminal/{session_id}/".encode()),
+            ],
+            "server": ("testserver", 80),
+            "client": ("127.0.0.1", 1),
+            "http_version": "1.1",
+            "root_path": "",
+        }
+    )
+
+
+def _session_and_user(epoch):
+    now = datetime.now(timezone.utc)
+    session_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    session = SimpleNamespace(
+        id=session_id,
+        user_id=user_id,
+        status="ready",
+        mode="terminal",
+        generation=1,
+        node_id="A",
+        updated_at=now,
+    )
+    user = SimpleNamespace(id=user_id, is_active=True, session_epoch=epoch, updated_at=now)
+    return session, user
+
+
+def test_terminal_cookie_is_rejected_after_session_epoch_changes():
+    session, user = _session_and_user(epoch=2)
+    token = security.create_terminal_cookie(
+        str(session.id), str(user.id), session.generation, session_epoch=1
+    )
+    response = main.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
+    assert response.status_code == 401
+
+
+def test_terminal_cookie_is_accepted_with_current_epoch():
+    session, user = _session_and_user(epoch=2)
+    token = security.create_terminal_cookie(
+        str(session.id), str(user.id), session.generation, session_epoch=2
+    )
+    response = main.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
+    assert response.status_code == 204
+
+
+def test_logout_with_bearer_bumps_session_epoch(monkeypatch):
+    revoked_refresh = []
+    revoked_sessions = []
+    monkeypatch.setattr(
+        main, "revoke_all_refresh_tokens", lambda db, user_id: revoked_refresh.append(user_id)
+    )
+    monkeypatch.setattr(
+        main, "revoke_all_auth_sessions", lambda db, user_id: revoked_sessions.append(user_id)
+    )
+    user = SimpleNamespace(
+        id=uuid.uuid4(),
+        is_active=True,
+        session_epoch=3,
+        updated_at=datetime.now(timezone.utc),
+    )
+    token = security.create_access_token(str(user.id), ["student"])
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/v1/auth/logout",
+            "raw_path": b"/api/v1/auth/logout",
+            "query_string": b"",
+            "headers": [
+                (b"origin", b"http://testserver"),
+                (b"authorization", f"Bearer {token}".encode()),
+            ],
+            "server": ("testserver", 80),
+            "client": ("127.0.0.1", 1),
+            "http_version": "1.1",
+            "root_path": "",
+        }
+    )
+    db = _FakeDB(user=user)
+    response = main.logout(request, Response(), db)
+    assert response == {"ok": True}
+    assert user.session_epoch == 4
+    assert db.commits == 1
+    assert revoked_refresh == [user.id]
+    assert revoked_sessions == [user.id]
+
+
+def test_terminal_ticket_is_bound_to_user_epoch():
+    user = SimpleNamespace(id=uuid.uuid4(), session_epoch=7)
+    session = SimpleNamespace(
+        user_id=user.id,
+        terminal_ticket_hash=None,
+        terminal_ticket_expires_at=None,
+        terminal_ticket_consumed_at=None,
+        updated_at=None,
+    )
+    db = _FakeDB(user=user)
+    ticket = main.issue_terminal_ticket(db, session)
+    assert ticket.startswith("7.")
+    assert session.terminal_ticket_hash == security.hash_token(ticket)
+
+
+def test_enter_terminal_rejects_ticket_from_previous_epoch():
+    user = SimpleNamespace(id=uuid.uuid4(), session_epoch=1, is_active=True)
+    session = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        terminal_ticket_hash=security.hash_token("0.old-ticket"),
+        terminal_ticket_expires_at=None,
+        terminal_ticket_consumed_at=None,
+        status="ready",
+        mode="terminal",
+        generation=1,
+        updated_at=None,
+    )
+    db = _FakeDB(session=session, user=user)
+    with pytest.raises(HTTPException) as exc:
+        main.enter_terminal(session.id, "0.old-ticket", db)
+    assert exc.value.status_code == 401

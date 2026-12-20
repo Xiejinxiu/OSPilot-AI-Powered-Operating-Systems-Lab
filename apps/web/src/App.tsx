@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { API, apiJson, authFetch, newIdempotencyKey, refreshAccessToken, setToken } from "./api";
 import StudentAppealPanel from "./StudentAppeals";
 import StudentExports from "./StudentExports";
+import AdminWorkspace from "./AdminWorkspace";
 import TeacherWorkspace from "./TeacherWorkspace";
 
 type Role = "student" | "teacher" | "admin";
@@ -65,6 +66,16 @@ type Run = {
   compileError: string;
   errorKind: string | null;
   tests?: TestResult[];
+};
+
+type CompileResult = {
+  id: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  command: string[];
+  truncated: boolean;
 };
 
 type Submission = {
@@ -277,6 +288,9 @@ function App() {
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [grades, setGrades] = useState<MyGrade[]>([]);
   const [eventStatus, setEventStatus] = useState("");
+  const [adminView, setAdminView] = useState(false);
+  const [compileResults, setCompileResults] = useState<Record<string, CompileResult>>({});
+  const [compiling, setCompiling] = useState<Record<string, boolean>>({});
   const streamRef = useRef<AbortController | null>(null);
   const idemRef = useRef<Record<string, string>>({});
 
@@ -348,14 +362,37 @@ function App() {
       setSessions((prev) => ({ ...prev, [aqid]: data }));
       setGdbFlags((prev) => ({ ...prev, [aqid]: data.gdbEnabled }));
       setSessionModes((prev) => ({ ...prev, [aqid]: data.mode }));
+      setCompileResults((prev) => {
+        const next = { ...prev };
+        delete next[aqid];
+        return next;
+      });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      if (message.includes("IDE_QUOTA_FULL")) {
+      if (message.includes("IDE_QUOTA_EXHAUSTED")) {
         setError("IDE 名额已满，请改用终端模式");
         setSessionModes((prev) => ({ ...prev, [aqid]: "terminal" }));
       } else {
         setError(message);
       }
+    }
+  };
+
+  const compile = async (aqid: string) => {
+    const session = sessions[aqid];
+    if (!session) {
+      setError("请先启动实验会话");
+      return;
+    }
+    setCompiling((previous) => ({ ...previous, [aqid]: true }));
+    setError("");
+    try {
+      const result = await apiJson<CompileResult>(`/sessions/${session.id}/compile`, { method: "POST" });
+      setCompileResults((previous) => ({ ...previous, [aqid]: result }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCompiling((previous) => ({ ...previous, [aqid]: false }));
     }
   };
 
@@ -424,6 +461,8 @@ function App() {
     setSessions({});
     setSessionModes({});
     setSubmission(null);
+    setAdminView(false);
+    setCompileResults({});
   };
 
   if (booting) return <div className="page"><div className="card">正在加载…</div></div>;
@@ -443,6 +482,11 @@ function App() {
         <div className="row">
           <span>{user.displayName}（{user.username}）</span>
           <span className="chip">{user.roles.join(" / ")}</span>
+          {user.roles.includes("admin") && (
+            <button className="secondary" onClick={() => setAdminView((previous) => !previous)}>
+              {adminView ? "返回教学工作台" : "系统管理"}
+            </button>
+          )}
           <button className="secondary" onClick={logout}>退出</button>
         </div>
       </div>
@@ -450,7 +494,7 @@ function App() {
       {error && <div className="error" style={{ marginBottom: 16 }}>{error}</div>}
 
       {isTeacher ? (
-        <TeacherWorkspace />
+        adminView && user.roles.includes("admin") ? <AdminWorkspace /> : <TeacherWorkspace />
       ) : (
         <>
           <div className="card">
@@ -548,6 +592,13 @@ function App() {
                         {session?.mode === "ide" || (!session && mode === "ide") ? "打开 IDE" : "打开终端"}
                       </button>
                       <button
+                        className="secondary"
+                        disabled={!session || !!compiling[question.assignmentQuestionId]}
+                        onClick={() => void compile(question.assignmentQuestionId)}
+                      >
+                        {compiling[question.assignmentQuestionId] ? "编译中…" : "编译"}
+                      </button>
+                      <button
                         disabled={!session || ["queued", "preparing", "running"].includes(eventStatus)}
                         onClick={() => submit(question.assignmentQuestionId)}
                       >
@@ -568,6 +619,22 @@ function App() {
                       在新的浏览器标签打开{session.mode === "ide" ? " IDE" : "终端"}（入口 60 秒内有效）
                     </a>
                     <div className="muted">会话状态：{session.status} · mode {session.mode} · generation {session.generation}</div>
+                  </div>
+                )}
+                {compileResults[question.assignmentQuestionId] && (
+                  <div style={{ marginTop: 10 }}>
+                    <div className="row space">
+                      <strong>编译输出</strong>
+                      <span className="muted">
+                        exit {compileResults[question.assignmentQuestionId].exitCode ?? "-"}
+                        {compileResults[question.assignmentQuestionId].timedOut ? " · 超时" : ""}
+                        {compileResults[question.assignmentQuestionId].truncated ? " · 已截断" : ""}
+                      </span>
+                    </div>
+                    <pre style={{ maxHeight: 260, overflow: "auto", background: "#0f172a", color: "#e2e8f0", padding: 10, borderRadius: 6 }}>
+                      {compileResults[question.assignmentQuestionId].stdout}
+                      {compileResults[question.assignmentQuestionId].stderr}
+                    </pre>
                   </div>
                 )}
                 {submission && submission.assignmentQuestionId === question.assignmentQuestionId && submission.run && (

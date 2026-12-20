@@ -73,7 +73,13 @@ def check_containers() -> None:
 def check_terminal() -> dict:
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    login = request_json(opener, "POST", "/api/v1/auth/login", {"username": USERNAME, "password": PASSWORD})
+    login = request_json(
+        opener,
+        "POST",
+        "/api/v1/auth/login",
+        {"username": USERNAME, "password": PASSWORD},
+        headers={"Origin": BASE},
+    )
     token = login["accessToken"]
     auth = {"Authorization": "Bearer " + token}
     assignments = request_json(opener, "GET", "/api/v1/assignments", headers=auth)

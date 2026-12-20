@@ -9,9 +9,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -24,10 +28,40 @@ PRIVATE = LAB / "private"
 PUBLIC = LAB / "public"
 SNAPSHOT = Path(os.environ.get("SNAPSHOT_PATH", "/input/snapshot.tar.zst"))
 MAX_SCORE = int(os.environ.get("MAX_SCORE", "100"))
+RUN_ID = os.environ.get("RUN_ID", "")
+ASSIGNMENT_QUESTION_ID = os.environ.get("ASSIGNMENT_QUESTION_ID", "")
+ASSIGNMENT_QUESTION_VERSION_ID = os.environ.get("ASSIGNMENT_QUESTION_VERSION_ID", "")
+QUESTION_VERSION_ID = os.environ.get("QUESTION_VERSION_ID", "")
+RUBRIC_VERSION = os.environ.get("RUBRIC_VERSION", "")
+PARAMS_SEED_VALUE = os.environ.get("PARAMS_SEED", "")
+RUN_STARTED = time.monotonic()
+
+# The isolated grader container starts as root only so that it can read the
+# private question assets.  Every command that runs submitted code, a student
+# build rule, or a student binary is switched to this UID/GID first.
+IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+DROP_STUDENT_PRIVS = IS_ROOT and os.environ.get("GRADER_DROP_PRIVS", "1").lower() not in {"0", "false", "no"}
+STUDENT_UID = int(os.environ.get("GRADER_STUDENT_UID", "1000"))
+STUDENT_GID = int(os.environ.get("GRADER_STUDENT_GID", "1000"))
+MAKEFILE_VARIANTS = {"GNUmakefile", "makefile", "Makefile"}
+
 HEADER = "PID ARRIVAL BURST PRIORITY START FINISH WAITING TURNAROUND RESPONSE"
 PAGE_REF_RE = re.compile(r"^REF (-?\d+) (FAULT|HIT) evict=(-|\d+) frames=\[([^\]]*)\]$")
 PAGE_FAULTS_RE = re.compile(r"^FAULTS (\d+)$")
 PAGE_HITS_RE = re.compile(r"^HITS (\d+)$")
+
+
+def _result_identity() -> dict:
+    return {
+        "run_id": RUN_ID,
+        "assignment_question_id": ASSIGNMENT_QUESTION_ID,
+        "assignment_question_version_id": ASSIGNMENT_QUESTION_VERSION_ID,
+        "question_version_id": QUESTION_VERSION_ID,
+        "rubric_version": RUBRIC_VERSION,
+        "params_seed": PARAMS_SEED_VALUE,
+        "graded_at": datetime.now(timezone.utc).isoformat(),
+        "duration_ms": int((time.monotonic() - RUN_STARTED) * 1000),
+    }
 
 
 def emit(payload: dict) -> None:
@@ -37,7 +71,15 @@ def emit(payload: dict) -> None:
 
 
 def fail_platform(kind: str) -> None:
-    emit({"schema_version": "2.0", "status": "error", "error_kind": kind, "tests": []})
+    emit(
+        {
+            "schema_version": "2.0",
+            "status": "error",
+            "error_kind": kind,
+            "tests": [],
+            **_result_identity(),
+        }
+    )
     raise SystemExit(0)
 
 
@@ -56,6 +98,56 @@ def normalize(text: str) -> str:
     while lines and lines[0] == "":
         lines.pop(0)
     return "\n".join(lines) + "\n"
+
+
+def _student_credentials() -> dict:
+    """subprocess.run() keyword arguments that drop to the student UID/GID."""
+    if not DROP_STUDENT_PRIVS:
+        return {}
+    return {"user": STUDENT_UID, "group": STUDENT_GID, "extra_groups": []}
+
+
+def _student_env() -> dict[str, str]:
+    """Do not expose the grader's private paths to student-controlled commands."""
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "LANG", "LC_ALL", "TERM", "TZ", "PARAMS_SEED")
+        if key in os.environ
+    }
+    env.setdefault("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    env["HOME"] = str(WORK)
+    env["TMPDIR"] = "/tmp"
+    return env
+
+
+def _allow_student_writes(path: Path) -> None:
+    """The root grader creates build directories; the student process needs to write them."""
+    if not DROP_STUDENT_PRIVS:
+        return
+    for root, _dirs, _files in os.walk(path):
+        os.chmod(root, 0o777)
+
+
+def _contains_symlink(root: Path) -> bool:
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            if (Path(dirpath) / name).is_symlink():
+                return True
+    return False
+
+
+def _student_can_execute(path: Path) -> bool:
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    if not DROP_STUDENT_PRIVS:
+        return path.exists() and os.access(path, os.X_OK)
+    if st.st_uid == STUDENT_UID:
+        return bool(st.st_mode & stat.S_IXUSR)
+    if st.st_gid == STUDENT_GID:
+        return bool(st.st_mode & stat.S_IXGRP)
+    return bool(st.st_mode & stat.S_IXOTH)
 
 
 def parse_segment(token: str) -> tuple[str, int, int]:
@@ -488,6 +580,8 @@ def run_command(argv: list[str], input_text: str, timeout: int, cwd: Path) -> tu
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            env=_student_env(),
+            **_student_credentials(),
         )
         return result.returncode, result.stdout, result.stderr, False
     except subprocess.TimeoutExpired:
@@ -502,6 +596,24 @@ def sanitize_build_output(text: str) -> str:
     return text[:4096]
 
 
+def prepare_work_dirs() -> None:
+    """Create extraction/build directories with the extraction owner correct.
+
+    The archive contains a ``./`` entry targeting the extraction directory
+    itself.  When tar runs as the student UID, that entry requires chmod/utime
+    on the directory; a root-owned /work/submission therefore made extraction
+    fail with ``snapshot_extract_failed``.  Give that directory to the student
+    before extracting.  The grader container needs CAP_CHOWN for this step.
+    """
+    SUBMISSION.mkdir(parents=True, exist_ok=True)
+    BUILD.mkdir(parents=True, exist_ok=True)
+    if DROP_STUDENT_PRIVS:
+        # Root owns the freshly-created directory, so chmod first (CAP_FOWNER
+        # is deliberately not granted), then hand it to the student UID.
+        os.chmod(SUBMISSION, 0o777)
+        os.chown(SUBMISSION, STUDENT_UID, STUDENT_GID)
+
+
 def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
     if not SNAPSHOT.exists():
         fail_platform("snapshot_missing")
@@ -510,31 +622,60 @@ def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
     for required in ("gcc", "make", "tar", "zstd"):
         if not shutil.which(required):
             fail_platform("toolchain_missing_" + required)
-    SUBMISSION.mkdir(parents=True, exist_ok=True)
-    BUILD.mkdir(parents=True, exist_ok=True)
+    prepare_work_dirs()
+    # Extract as the unprivileged student UID so a malicious archive cannot
+    # write as root. The agent already normalises the snapshot, but this is a
+    # second line of defence for the grader container itself.
     extract = subprocess.run(
-        ["tar", "--zstd", "-xf", str(SNAPSHOT), "-C", str(SUBMISSION)],
+        [
+            "tar",
+            "--zstd",
+            "--no-same-owner",
+            "--no-same-permissions",
+            "--mode=u+rwX,go+rX",
+            "-xf",
+            str(SNAPSHOT),
+            "-C",
+            str(SUBMISSION),
+        ],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
         timeout=60,
+        env=_student_env(),
+        **_student_credentials(),
     )
     if extract.returncode != 0:
         fail_platform("snapshot_extract_failed")
+    if _contains_symlink(SUBMISSION):
+        return False, "symlinks are not allowed in submission", BUILD
     if PUBLIC.exists():
         shutil.copytree(PUBLIC, BUILD, dirs_exist_ok=True)
     student_may_change_makefile = bool(manifest.get("build", {}).get("student_may_change_makefile", False))
     binary_name = str(manifest.get("build", {}).get("binary", "sched"))
+    artifact = manifest.get("artifact") or {}
+    include_patterns = [str(pattern) for pattern in artifact.get("include", []) if pattern]
+    max_artifact_bytes = int(artifact.get("max_mb", 5) or 5) * 1024 * 1024
+    artifact_bytes = 0
     for root, dirs, files in os.walk(SUBMISSION):
         dirs[:] = [d for d in dirs if d not in {".git"}]
         for filename in files:
             source = Path(root) / filename
             rel = source.relative_to(SUBMISSION)
-            if rel.as_posix() == "Makefile" and not student_may_change_makefile:
+            # GNU make gives GNUmakefile/makefile priority over Makefile.
+            # Skipping only "Makefile" would let a student replace the trusted
+            # build rules with a file named GNUmakefile or makefile.
+            if source.name in MAKEFILE_VARIANTS and not student_may_change_makefile:
                 continue
             if rel.as_posix() in {binary_name, binary_name + ".exe"}:
                 continue
+            if include_patterns and source.name not in MAKEFILE_VARIANTS:
+                if not any(rel.match(pattern) for pattern in include_patterns):
+                    continue
+            artifact_bytes += source.stat().st_size
+            if artifact_bytes > max_artifact_bytes:
+                return False, "submission artifact exceeds artifact.max_mb", BUILD
             destination = BUILD / rel
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
@@ -559,6 +700,7 @@ def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
             fail_platform("invalid_hidden_overlay")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+    _allow_student_writes(BUILD)
     cmd = manifest.get("build", {}).get("cmd", ["make"])
     if not isinstance(cmd, list) or not cmd:
         fail_platform("invalid_build_command")
@@ -572,7 +714,8 @@ def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
-            env={**os.environ, "HOME": str(WORK)},
+            env=_student_env(),
+            **_student_credentials(),
         )
     except subprocess.TimeoutExpired:
         return False, "build timeout", BUILD
@@ -584,7 +727,7 @@ def prepare_build(manifest: dict) -> tuple[bool, str, Path]:
     if result.returncode != 0:
         message = sanitize_build_output((result.stdout or "") + "\n" + (result.stderr or ""))
         return False, message or "build failed", BUILD
-    if not binary.exists() or not os.access(binary, os.X_OK):
+    if not binary.exists() or not _student_can_execute(binary):
         return False, f"build succeeded but binary '{binary_name}' is missing", BUILD
     return True, "", BUILD
 
@@ -611,11 +754,28 @@ def main() -> None:
     if not binary.exists() and (BUILD / (binary_name + ".exe")).exists():
         binary = BUILD / (binary_name + ".exe")
     tests: list[dict] = []
+    status_by_id: dict[str, str] = {}
     for index, case in enumerate(validations):
         test_id = str(case.get("test_id"))
         layer = str(case.get("layer", "L0"))
         max_points = effective_points[index]
         config = case.get("config") or {}
+        dependencies = [str(item) for item in (case.get("dependencies") or [])]
+        if any(status_by_id.get(dependency) != "pass" for dependency in dependencies):
+            tests.append(
+                {
+                    "test_id": test_id,
+                    "kind": "validation",
+                    "layer": layer,
+                    "status": "blocked",
+                    "points": 0,
+                    "max_points": max_points,
+                    "message": "dependency failed",
+                    "detail": {},
+                }
+            )
+            status_by_id[test_id] = "blocked"
+            continue
         if config.get("check") == "build" or test_id == "build":
             tests.append(
                 {
@@ -626,9 +786,10 @@ def main() -> None:
                     "points": max_points if build_ok else 0,
                     "max_points": max_points,
                     "message": "" if build_ok else build_message,
-                    "detail": {},
+                    "detail": {"kind": "build"},
                 }
             )
+            status_by_id[test_id] = "pass" if build_ok else "fail"
             continue
         if not build_ok:
             tests.append(
@@ -643,6 +804,7 @@ def main() -> None:
                     "detail": {},
                 }
             )
+            status_by_id[test_id] = "blocked"
             continue
         timeout_ms = int(case.get("timeout_ms", 5000))
         timeout = max(1, timeout_ms // 1000)
@@ -715,10 +877,20 @@ def main() -> None:
             else:
                 input_file = case.get("input")
                 expected_file = case.get("expected")
-                if not expected_file:
+                nonce_enabled = bool(config.get("nonce", False))
+                if not nonce_enabled and not expected_file:
                     fail_platform("validation_asset_missing")
                 input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8") if input_file else ""
-                expected = safe_path(PRIVATE, expected_file).read_text(encoding="utf-8")
+                if nonce_enabled:
+                    # The harness reads this per-run marker from stdin before
+                    # calling student code and prints it only after its checks.
+                    # A submission that prints PASS and exits early cannot know
+                    # the marker, so stdout comparison no longer accepts it.
+                    marker = secrets.token_urlsafe(24)
+                    input_text = marker + "\n" + input_text
+                    expected = f"PASS {marker}\n"
+                else:
+                    expected = safe_path(PRIVATE, expected_file).read_text(encoding="utf-8")
                 argv = case_argv(binary, config)
                 rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
                 if timed_out or rc != 0:
@@ -739,6 +911,7 @@ def main() -> None:
                     "detail": {},
                 }
             )
+            status_by_id[test_id] = "pass" if ok else "fail"
         except (ValueError, OSError) as exc:
             tests.append(
                 {
@@ -752,6 +925,7 @@ def main() -> None:
                     "detail": {},
                 }
             )
+            status_by_id[test_id] = "fail"
     if not partial_credit and not all(t["status"] == "pass" for t in tests):
         for t in tests:
             t["points"] = 0
@@ -768,6 +942,7 @@ def main() -> None:
             "score": score,
             "by_layer": by_layer,
             "tests": tests,
+            **_result_identity(),
         }
     )
 

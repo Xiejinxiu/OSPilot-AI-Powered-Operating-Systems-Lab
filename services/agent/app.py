@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -17,7 +18,11 @@ from typing import Optional
 import docker
 import httpx
 import websockets
+import yaml
 from docker.errors import DockerException, NotFound
+
+from capacity import build_capacity_payload
+from snapshot import InvalidSnapshotError, capture_snapshot_window
 from docker.types import Ulimit
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
@@ -26,6 +31,11 @@ from pydantic import BaseModel, Field
 app = FastAPI(title="OSPilot sandbox-agent", version="1.5.2")
 
 AGENT_TOKEN = os.environ.get("AGENT_TOKEN", "change-me")
+if (
+    len(AGENT_TOKEN) < 32
+    or AGENT_TOKEN.lower().startswith(("change-me", "replace-with-"))
+):
+    raise RuntimeError("AGENT_TOKEN must be set to a strong random value (at least 32 characters)")
 DATA_ROOT = Path(os.environ.get("DATA_ROOT", "/data/oslab"))
 LABS_ROOT = Path(os.environ.get("LABS_ROOT", str(DATA_ROOT / "labs")))
 SNAPSHOTS_ROOT = Path(os.environ.get("SNAPSHOTS_ROOT", str(DATA_ROOT / "snapshots")))
@@ -33,6 +43,7 @@ WORKSPACE_ROOT = Path(os.environ.get("WORKSPACE_ROOT", str(DATA_ROOT / "ws")))
 TERMINAL_IMAGE = os.environ.get("TERMINAL_IMAGE", "ospilot-toolchain:dev")
 IDE_IMAGE = os.environ.get("IDE_IMAGE", "ospilot-ide:dev")
 IDE_QUOTA = int(os.environ.get("IDE_QUOTA", "4"))
+NODE_SESSION_CAPACITY = int(os.environ.get("NODE_SESSION_CAPACITY", "30"))
 IDE_MEMORY = os.environ.get("IDE_MEMORY", "1g")
 IDE_CPUS = float(os.environ.get("IDE_CPUS", "0.6"))
 INTERNAL_NETWORK = os.environ.get("INTERNAL_NETWORK", "ospilot-internal")
@@ -60,7 +71,25 @@ ALLOWED_ORIGINS.update(
 
 client = docker.from_env()
 UUID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
+IMAGE_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 IDE_LOCK = threading.Lock()
+SNAPSHOT_LOCK = threading.Lock()
+
+
+def normalize_image_digest(value: str) -> str:
+    return value[7:] if value.startswith("sha256:") else value
+
+
+IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$")
+
+
+def safe_image_ref(value: str, fallback: str, label: str = "image") -> str:
+    candidate = (value or fallback).strip()
+    if not IMAGE_REF_RE.fullmatch(candidate):
+        raise HTTPException(status_code=400, detail=f"invalid {label} reference")
+    return candidate
+
+
 TERMINAL_PORT = 7681
 IDE_PORT = 8443
 
@@ -72,6 +101,8 @@ class SandboxCreate(BaseModel):
     question_version_id: str
     mode: str = "terminal"
     gdb: bool = False
+    terminal_image: str = ""
+    ide_image: str = ""
 
 
 class SnapshotRequest(BaseModel):
@@ -83,10 +114,23 @@ class GradeRequest(BaseModel):
     snapshot_sha256: str
     question_version_id: str
     max_score: int = 100
+    params_seed: str = Field(default="", max_length=128)
+    expected_image_digest: str = ""
+    toolchain_image: str = ""
+    assignment_question_id: str = ""
+    assignment_question_version_id: str = ""
+    rubric_version: str = ""
+
+
+class GoldenRequest(BaseModel):
+    question_version_id: str
+    max_score: int = 100
+    params_seed: str = ""
+    toolchain_image: str = ""
 
 
 def require_token(x_agent_token: Optional[str] = Header(default=None, alias="X-Agent-Token")):
-    if not x_agent_token or x_agent_token != AGENT_TOKEN:
+    if not x_agent_token or not hmac.compare_digest(x_agent_token, AGENT_TOKEN):
         raise HTTPException(status_code=401, detail="invalid agent token")
 
 
@@ -228,6 +272,18 @@ def healthz() -> dict:
     return {"status": "ok", "node": os.environ.get("NODE_ID", "A")}
 
 
+@app.get("/v1/nodes/capacity", dependencies=[Depends(require_token)])
+def node_capacity() -> dict:
+    containers = client.containers.list(all=True, filters={"label": "ospilot.session_id"})
+    return build_capacity_payload(
+        node_id=os.environ.get("NODE_ID", "A"),
+        capacity=NODE_SESSION_CAPACITY,
+        containers=containers,
+        ide_quota=IDE_QUOTA,
+        heartbeat=int(time.time()),
+    )
+
+
 @app.post("/v1/sandboxes", dependencies=[Depends(require_token)])
 def create_sandbox(payload: SandboxCreate) -> dict:
     sid = validate_uuid(payload.session_id, "session_id")
@@ -236,6 +292,8 @@ def create_sandbox(payload: SandboxCreate) -> dict:
     qvid = validate_uuid(payload.question_version_id, "question_version_id")
     if payload.mode not in ("terminal", "ide"):
         raise HTTPException(status_code=400, detail="invalid sandbox mode")
+    terminal_image = safe_image_ref(payload.terminal_image, TERMINAL_IMAGE, "terminal image")
+    ide_image = safe_image_ref(payload.ide_image, IDE_IMAGE, "ide image")
     ensure_network()
     ws = prepare_workspace(uid, aqid, qvid)
     publish_host = control_gateway()
@@ -294,7 +352,7 @@ def create_sandbox(payload: SandboxCreate) -> dict:
         env = {"HOME": "/workspace", "TERM": "xterm-256color"}
         tmpfs = {"/tmp": "rw,noexec,nosuid,size=64m,mode=1777"}
         container = launch(
-            TERMINAL_IMAGE,
+            terminal_image,
             command,
             env,
             tmpfs,
@@ -311,7 +369,7 @@ def create_sandbox(payload: SandboxCreate) -> dict:
                 existing.remove(force=True)
                 existing = None
             if ide_quota_used() >= IDE_QUOTA:
-                raise HTTPException(status_code=409, detail="IDE_QUOTA_FULL")
+                raise HTTPException(status_code=409, detail="IDE_QUOTA_EXHAUSTED")
             if existing is not None:
                 existing.remove(force=True)
             command = [
@@ -343,7 +401,7 @@ def create_sandbox(payload: SandboxCreate) -> dict:
                 "/ide-data": "rw,exec,nosuid,size=256m,mode=1777",
             }
             container = launch(
-                IDE_IMAGE,
+                ide_image,
                 command,
                 env,
                 tmpfs,
@@ -376,6 +434,59 @@ def create_sandbox(payload: SandboxCreate) -> dict:
     }
 
 
+@app.post("/v1/sandboxes/{session_id}/compile", dependencies=[Depends(require_token)])
+def compile_sandbox(session_id: str) -> dict:
+    sid = validate_uuid(session_id, "session_id")
+    container = get_sandbox_container(sid)
+    if container is None:
+        raise HTTPException(status_code=404, detail="sandbox not found")
+    qvid = str((container.labels or {}).get("ospilot.question_version_id", ""))
+    validate_uuid(qvid, "question_version_id")
+    manifest_path = LABS_ROOT / qvid / "question.yaml"
+    if not manifest_path.is_file():
+        raise HTTPException(status_code=404, detail="question package not found")
+    try:
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"question.yaml is invalid: {exc}") from exc
+    build = (manifest.get("build") or {}) if isinstance(manifest, dict) else {}
+    command = build.get("cmd") or ["make"]
+    if not isinstance(command, list) or not command or not all(isinstance(part, str) and part for part in command):
+        raise HTTPException(status_code=400, detail="question build command is invalid")
+    try:
+        timeout_s = max(1, min(int(build.get("timeout_s") or 60), 300))
+    except (TypeError, ValueError):
+        timeout_s = 60
+    # This is a fixed platform verb executing the teacher-authored build
+    # command, not an arbitrary shell API.  The student never supplies argv.
+    exec_command = ["timeout", f"{timeout_s}s", *command]
+    try:
+        result = container.exec_run(
+            exec_command,
+            user="1000:1000",
+            workdir="/workspace",
+            environment={"HOME": "/workspace"},
+            demux=True,
+        )
+    except DockerException as exc:
+        raise HTTPException(status_code=503, detail="sandbox exec failed") from exc
+    exit_code = result.exit_code
+    output = result.output
+    if isinstance(output, tuple):
+        stdout_bytes, stderr_bytes = output
+    else:
+        stdout_bytes, stderr_bytes = output, b""
+    stdout = (stdout_bytes or b"").decode("utf-8", errors="replace")[:65536]
+    stderr = (stderr_bytes or b"").decode("utf-8", errors="replace")[:65536]
+    return {
+        "command": exec_command,
+        "exit_code": exit_code,
+        "timed_out": exit_code == 124,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+
+
 @app.post("/v1/sandboxes/{session_id}/snapshot", dependencies=[Depends(require_token)])
 def snapshot_sandbox(session_id: str, payload: SnapshotRequest | None = None) -> dict:
     sid = validate_uuid(session_id, "session_id")
@@ -395,45 +506,13 @@ def snapshot_sandbox(session_id: str, payload: SnapshotRequest | None = None) ->
     tmp_path = SNAPSHOTS_ROOT / f".{sid}.{secrets.token_hex(8)}.tar.zst.tmp"
     manifest: list[dict] = []
     try:
-        for dirpath, dirnames, filenames in os.walk(ws):
-            dirnames.sort()
-            for filename in sorted(filenames):
-                full = Path(dirpath) / filename
-                rel = full.relative_to(ws).as_posix()
-                if full.is_symlink():
-                    target = os.readlink(full)
-                    if os.path.isabs(target) or ".." in Path(target).parts:
-                        raise HTTPException(status_code=400, detail="invalid symlink in workspace")
-                size = full.stat().st_size
-                h = hashlib.sha256()
-                with full.open("rb") as fh:
-                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                        h.update(chunk)
-                manifest.append({"path": rel, "size": size, "sha256": h.hexdigest()})
-        container.pause()
-        try:
-            result = subprocess.run(
-                [
-                    "tar",
-                    "--sort=name",
-                    "--mtime=@0",
-                    "--owner=0",
-                    "--group=0",
-                    "--numeric-owner",
-                    "--zstd",
-                    "-cf",
-                    str(tmp_path),
-                    "-C",
-                    str(ws),
-                    ".",
-                ],
-                capture_output=True,
-                timeout=120,
-            )
-            if result.returncode != 0:
-                raise HTTPException(status_code=500, detail=f"tar failed: {result.stderr.decode(errors='replace')[:300]}")
-        finally:
-            container.unpause()
+        # Freeze the only writer, flush dirty pages, then derive both the
+        # manifest and the archive from that single paused window.  A previous
+        # version hashed files before pausing, so the manifest could describe a
+        # different state than the archive.  Snapshotting is serialized because
+        # pause/unpause is container-global state.
+        with SNAPSHOT_LOCK:
+            manifest = capture_snapshot_window(container, ws, tmp_path)
         sha = hashlib.sha256()
         size = 0
         with tmp_path.open("rb") as fh:
@@ -457,6 +536,8 @@ def snapshot_sandbox(session_id: str, payload: SnapshotRequest | None = None) ->
             "reliable_key": str(reliable_path),
             "reliable_status": "ok",
         }
+    except InvalidSnapshotError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except HTTPException:
         raise
     except Exception as exc:
@@ -642,53 +723,83 @@ async def terminal_ws(websocket: WebSocket, session_id: str):
             pass
 
 
-@app.post("/v1/grade-runs", dependencies=[Depends(require_token)])
-def grade_run(payload: GradeRequest) -> dict:
-    run_id = validate_uuid(payload.run_id, "run_id")
-    sha = payload.snapshot_sha256
-    if not re.fullmatch(r"[0-9a-f]{64}", sha):
-        raise HTTPException(status_code=400, detail="invalid snapshot sha256")
-    validate_uuid(payload.question_version_id, "question_version_id")
-    snapshot = SNAPSHOTS_ROOT / f"{sha}.tar.zst"
-    lab = LABS_ROOT / payload.question_version_id
-    if not snapshot.exists():
-        raise HTTPException(status_code=404, detail="snapshot artifact not found")
-    if not lab.exists():
-        raise HTTPException(status_code=404, detail="question package not found")
-    name = f"ospilot-grade-{run_id}"
+def _run_grade_container(
+    *,
+    name: str,
+    snapshot: Path,
+    lab: Path,
+    max_score: int,
+    params_seed: str,
+    image: str,
+    expected_digest: str = "",
+    extra_env: dict[str, str] | None = None,
+    kind: str = "grade",
+) -> dict:
+    image_ref = safe_image_ref(image, TERMINAL_IMAGE, "toolchain image")
+    expected_digest = normalize_image_digest(expected_digest.strip())
+    if expected_digest and not IMAGE_DIGEST_RE.fullmatch(expected_digest):
+        raise HTTPException(status_code=400, detail="invalid expected image digest")
     try:
         old = client.containers.get(name)
         old.remove(force=True)
     except NotFound:
         pass
+    environment = {
+        "SNAPSHOT_PATH": "/input/snapshot.tar.zst",
+        "LAB_PATH": "/root/lab",
+        "MAX_SCORE": str(max_score),
+        "HOME": "/work",
+        "PARAMS_SEED": params_seed or "",
+        "GRADER_DROP_PRIVS": "1",
+        "GRADER_STUDENT_UID": "1000",
+        "GRADER_STUDENT_GID": "1000",
+    }
+    if extra_env:
+        environment.update({str(key): str(value) for key, value in extra_env.items()})
     container = client.containers.create(
-        TERMINAL_IMAGE,
+        image_ref,
         command=["python3", "/opt/ospilot/grade.py"],
         name=name,
-        user="1000:1000",
+        # The grader process itself needs to read the private question assets.
+        # It drops privileges to the fixed student UID for every build/run
+        # operation, so submitted code never executes with grader privileges.
+        user="0:0",
         working_dir="/work",
-        environment={
-            "SNAPSHOT_PATH": "/input/snapshot.tar.zst",
-            "LAB_PATH": "/lab",
-            "MAX_SCORE": str(payload.max_score),
-            "HOME": "/work",
-        },
+        environment=environment,
         volumes={
             str(snapshot): {"bind": "/input/snapshot.tar.zst", "mode": "ro"},
-            str(lab): {"bind": "/lab", "mode": "ro"},
+            # /root is 0700 in the toolchain image and not writable by the
+            # student UID. Mounting the whole package there keeps private/
+            # unreadable to student processes while the root grader can read it.
+            str(lab): {"bind": "/root/lab", "mode": "ro"},
         },
         tmpfs={"/tmp": "rw,noexec,nosuid,size=64m,mode=1777", "/work": "rw,exec,nosuid,size=512m,mode=1777"},
         network_mode="none",
         read_only=True,
         cap_drop=["ALL"],
+        # Needed to switch the build/validation subprocesses to the
+        # unprivileged student account and to hand the extraction directory to
+        # that UID before tar runs.  The grader keeps no other capability.
+        cap_add=["SETUID", "SETGID", "CHOWN"],
         security_opt=["no-new-privileges:true"],
         pids_limit=64,
         mem_limit=GRADER_MEMORY,
         memswap_limit=GRADER_MEMORY,
         ulimits=FSIZE_ULIMITS,
         nano_cpus=int(GRADER_CPUS * 1_000_000_000),
-        labels={"ospilot.run_id": run_id, "ospilot.kind": "grade"},
+        labels={"ospilot.run_id": name, "ospilot.kind": kind},
     )
+    image_digest = ""
+    try:
+        image_digest = normalize_image_digest(str(container.image.id or ""))
+    except Exception:
+        image_digest = ""
+    if expected_digest and image_digest != expected_digest:
+        try:
+            container.remove(force=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=409, detail="toolchain image digest mismatch")
     timed_out = False
     exit_code = None
     try:
@@ -709,18 +820,178 @@ def grade_run(payload: GradeRequest) -> dict:
             parsed = json.loads(stdout.strip()) if stdout.strip() else None
         except Exception:
             parsed = None
+        if isinstance(parsed, dict):
+            parsed["image_digest"] = image_digest
         return {
             "exit_code": exit_code,
             "timed_out": timed_out,
             "stdout": stdout,
             "stderr": stderr,
             "result": parsed,
+            "image_digest": image_digest,
         }
     finally:
         try:
             container.remove(force=True)
         except Exception:
             pass
+
+
+@app.post("/v1/grade-runs", dependencies=[Depends(require_token)])
+def grade_run(payload: GradeRequest) -> dict:
+    run_id = validate_uuid(payload.run_id, "run_id")
+    sha = payload.snapshot_sha256
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise HTTPException(status_code=400, detail="invalid snapshot sha256")
+    validate_uuid(payload.question_version_id, "question_version_id")
+    snapshot = SNAPSHOTS_ROOT / f"{sha}.tar.zst"
+    lab = LABS_ROOT / payload.question_version_id
+    if not snapshot.exists():
+        raise HTTPException(status_code=404, detail="snapshot artifact not found")
+    if not lab.exists():
+        raise HTTPException(status_code=404, detail="question package not found")
+    return _run_grade_container(
+        name=f"ospilot-grade-{run_id}",
+        snapshot=snapshot,
+        lab=lab,
+        max_score=payload.max_score,
+        params_seed=payload.params_seed,
+        image=payload.toolchain_image,
+        expected_digest=payload.expected_image_digest,
+        extra_env={
+            "RUN_ID": run_id,
+            "ASSIGNMENT_QUESTION_ID": payload.assignment_question_id,
+            "ASSIGNMENT_QUESTION_VERSION_ID": payload.assignment_question_version_id,
+            "QUESTION_VERSION_ID": payload.question_version_id,
+            "RUBRIC_VERSION": payload.rubric_version,
+        },
+        kind="grade",
+    )
+
+
+def _safe_package_path(base: Path, relative: str) -> Path:
+    if not relative or relative.startswith("/") or "\\" in relative or ".." in Path(relative).parts:
+        raise HTTPException(status_code=400, detail="invalid golden reference path")
+    root = base.resolve()
+    path = (root / relative).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="golden reference escapes package") from exc
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"golden reference file missing: {relative}")
+    return path
+
+
+def _build_golden_snapshot(lab: Path) -> tuple[Path, Path]:
+    manifest_path = lab / "question.yaml"
+    if not manifest_path.is_file():
+        raise HTTPException(status_code=404, detail="question package is missing")
+    try:
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"question.yaml is invalid: {exc}") from exc
+    public = lab / "public"
+    private = lab / "private"
+    if not public.is_dir():
+        raise HTTPException(status_code=400, detail="question public directory is missing")
+    tmp = Path(tempfile.mkdtemp(prefix="ospilot-golden-"))
+    ws = tmp / "workspace"
+    try:
+        shutil.copytree(public, ws)
+        reference = manifest.get("reference") if isinstance(manifest, dict) else None
+        if reference is not None:
+            entries = reference if isinstance(reference, list) else [reference]
+            for entry in entries:
+                if not isinstance(entry, dict) or not entry.get("source"):
+                    raise HTTPException(status_code=400, detail="invalid golden reference")
+                source = _safe_package_path(private, str(entry["source"]))
+                target = str(entry.get("target", "main.c"))
+                if target.startswith("/") or "\\" in target or ".." in Path(target).parts:
+                    raise HTTPException(status_code=400, detail="invalid golden reference target")
+                destination = ws / target
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+        else:
+            ref_dir = private / "reference"
+            if not ref_dir.is_dir():
+                raise HTTPException(status_code=400, detail="golden reference solution is not configured")
+            files = sorted(p for p in ref_dir.rglob("*") if p.is_file())
+            if not files:
+                raise HTTPException(status_code=400, detail="golden reference solution is missing")
+            if any(p.name == "main.c" for p in files):
+                for source in files:
+                    destination = ws / source.relative_to(ref_dir)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, destination)
+            elif len(files) == 1 and files[0].suffix in {".c", ".h"}:
+                shutil.copy2(files[0], ws / "main.c")
+            else:
+                for source in files:
+                    destination = ws / source.relative_to(ref_dir)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, destination)
+        snapshot = tmp / "snapshot.tar.zst"
+        result = subprocess.run(
+            [
+                "tar",
+                "--sort=name",
+                "--mtime=@0",
+                "--owner=0",
+                "--group=0",
+                "--numeric-owner",
+                "--zstd",
+                "-cf",
+                str(snapshot),
+                "-C",
+                str(ws),
+                ".",
+            ],
+            capture_output=True,
+            timeout=120,
+        )
+        if result.returncode != 0:
+            raise HTTPException(
+                status_code=500,
+                detail=f"golden snapshot failed: {result.stderr.decode(errors='replace')[:300]}",
+            )
+        return tmp, snapshot
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+
+@app.post("/v1/golden-runs", dependencies=[Depends(require_token)])
+def golden_run(payload: GoldenRequest) -> dict:
+    qvid = validate_uuid(payload.question_version_id, "question_version_id")
+    lab = LABS_ROOT / qvid
+    if not lab.exists():
+        raise HTTPException(status_code=404, detail="question package not found")
+    manifest = yaml.safe_load((lab / "question.yaml").read_text(encoding="utf-8"))
+    max_score = int(manifest.get("max_score", 0))
+    if max_score <= 0:
+        raise HTTPException(status_code=400, detail="invalid question max_score")
+    tmp_dir, snapshot = _build_golden_snapshot(lab)
+    golden_id = f"golden-{uuid.uuid4().hex}"
+    try:
+        return _run_grade_container(
+            name=f"ospilot-golden-{uuid.uuid4().hex}",
+            snapshot=snapshot,
+            lab=lab,
+            max_score=max_score,
+            params_seed=payload.params_seed or "golden",
+            image=payload.toolchain_image,
+            extra_env={
+                "RUN_ID": golden_id,
+                "QUESTION_VERSION_ID": qvid,
+                "RUBRIC_VERSION": str(manifest.get("rubric_version", "r1")),
+                "ASSIGNMENT_QUESTION_ID": "",
+                "ASSIGNMENT_QUESTION_VERSION_ID": "",
+            },
+            kind="golden",
+        )
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 @app.api_route("/ide/{session_id}/", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])

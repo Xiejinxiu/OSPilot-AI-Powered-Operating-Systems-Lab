@@ -45,3 +45,30 @@ groups:
         annotations:
           summary: "Host disk free space below 10% ({{ $labels.node }})"
           description: "Node {{ $labels.node }} root filesystem free space is below 10% for 10 minutes."
+
+      - alert: OSPilotBackupStale
+        expr: (time() - ospilot_backup_last_success_timestamp_seconds) > 7200
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OSPilot backup stale ({{ $labels.node }})"
+          description: "Latest backup on node {{ $labels.node }} is more than 2 hours old."
+
+      - alert: OSPilotBackupHealthcheckStale
+        expr: (time() - ospilot_healthcheck_last_run_timestamp_seconds) > 300
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OSPilot backup health exporter stale ({{ $labels.node }})"
+          description: "Backup/unit health exporter has not updated for more than 5 minutes."
+
+      - alert: OSPilotUnitFailed
+        expr: ospilot_unit_failed == 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OSPilot unit failed: {{ $labels.unit }}"
+          description: "systemd unit {{ $labels.unit }} is in failed state on {{ $labels.node }}."

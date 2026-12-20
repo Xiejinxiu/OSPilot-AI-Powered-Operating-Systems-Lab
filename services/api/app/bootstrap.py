@@ -7,8 +7,11 @@ from pathlib import Path
 
 import yaml
 
+from .bootstrap_credentials import write_initial_credentials
 from .config import get_settings
 from .db import SessionLocal
+from .env_profiles import latest_active_profile, profile_snapshot
+from .question_import import _package_hash
 from .models import (
     Assignment,
     AssignmentQuestion,
@@ -142,17 +145,21 @@ def main() -> None:
             .first()
         )
         if qv is None:
+            env_code = manifest.get("env_profile", "cpp-toolchain")
+            env_profile = latest_active_profile(db, env_code)
             qv = QuestionVersion(
                 question_id=question.id,
                 version=int(manifest["version"]),
-                content_hash=hashlib.sha256(raw_yaml).hexdigest(),
+                title=manifest.get("title"),
+                content_hash=_package_hash(package_src),
                 max_score=int(manifest["max_score"]),
                 rubric={
                     "partial_credit": bool(manifest.get("partial_credit", True)),
-                    "env_profile": manifest.get("env_profile", "cpp-toolchain"),
+                    "env_profile": env_code,
                 },
-                rubric_version="r1",
-                env_profile=manifest.get("env_profile", "cpp-toolchain"),
+                rubric_version=manifest.get("rubric_version", "r1"),
+                env_profile=env_code,
+                env_profile_snapshot=profile_snapshot(env_profile) if env_profile is not None else None,
                 gdb_required=bool(manifest.get("gdb_required", False)),
                 status="published",
                 package_path="",
@@ -248,6 +255,17 @@ def main() -> None:
             db.flush()
         aq.current_version_id = aqv.id
         db.commit()
+        credentials_file = None
+        if credentials:
+            # Never put plaintext credentials in container logs. Write them
+            # once to a root-only file instead; the operator can retrieve and
+            # distribute them, then remove the file.
+            path = Path(
+                os.environ.get("BOOTSTRAP_CREDENTIALS_FILE")
+                or (Path(settings.data_root) / "bootstrap-credentials.json")
+            )
+            write_initial_credentials(path, credentials)
+            credentials_file = str(path)
         print(
             {
                 "status": "ok",
@@ -257,7 +275,8 @@ def main() -> None:
                 "questionVersionId": str(qv.id),
                 "assignmentQuestionId": str(aq.id),
                 "assignmentQuestionVersionId": str(aqv.id),
-                "newCredentials": credentials,
+                "newCredentialCount": len(credentials),
+                "credentialsFile": credentials_file,
             }
         )
     except Exception:

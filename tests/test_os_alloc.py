@@ -132,6 +132,101 @@ int main(void) { printf("PASS\\n"); return 0; }
     reason="toolchain not complete in this environment",
 )
 @pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+@pytest.mark.parametrize("makefile_name", ["GNUmakefile", "makefile"])
+def test_alloc_ignores_student_makefile_variants(makefile_name):
+    source = (PRIVATE / "reference" / "main.c").read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snapshot = snapshot_with(work, {"main.c": source, makefile_name: "all:\n\ttouch gnumake_was_used\n"})
+        data = run_grader(work, snapshot)
+        assert data["status"] == "done"
+        assert data["score"] == 100
+        assert not (work / "gradework" / "build" / "gnumake_was_used").exists()
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in TOOLCHAIN),
+    reason="toolchain not complete in this environment",
+)
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+def test_alloc_rejects_fake_pass_early_exit():
+    source = """#include "alloc.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+void heap_init(void *base, size_t size) {
+    (void)base;
+    (void)size;
+    printf("PASS\\n");
+    fflush(stdout);
+    exit(0);
+}
+void *my_malloc(size_t size) { (void)size; return NULL; }
+void my_free(void *ptr) { (void)ptr; }
+void *my_realloc(void *ptr, size_t size) { (void)ptr; (void)size; return NULL; }
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snapshot = snapshot_with(work, {"main.c": source})
+        data = run_grader(work, snapshot)
+        assert data["status"] == "done"
+        assert data["score"] == 10
+        assert next(t for t in data["tests"] if t["test_id"] == "build")["status"] == "pass"
+        assert all(t["status"] == "fail" for t in data["tests"] if t["test_id"] != "build")
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in TOOLCHAIN),
+    reason="toolchain not complete in this environment",
+)
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+def test_alloc_build_case_marks_its_detail():
+    source = (PRIVATE / "reference" / "main.c").read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snapshot = snapshot_with(work, {"main.c": source})
+        data = run_grader(work, snapshot)
+        build = next(t for t in data["tests"] if t["test_id"] == "build")
+        assert build["detail"] == {"kind": "build"}
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in TOOLCHAIN),
+    reason="toolchain not complete in this environment",
+)
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+def test_alloc_artifact_include_ignores_large_non_source_files():
+    source = (PRIVATE / "reference" / "main.c").read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snapshot = snapshot_with(work, {"main.c": source, "notes.bin": "0" * (6 * 1024 * 1024)})
+        data = run_grader(work, snapshot, max_score=100)
+    assert data["status"] == "done"
+    assert data["score"] == 100
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in TOOLCHAIN),
+    reason="toolchain not complete in this environment",
+)
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+def test_alloc_artifact_size_limit_rejects_large_included_files():
+    source = (PRIVATE / "reference" / "main.c").read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snapshot = snapshot_with(work, {"main.c": source, "extra.c": "0" * (6 * 1024 * 1024)})
+        data = run_grader(work, snapshot, max_score=100)
+    assert data["status"] == "done"
+    build = next(test for test in data["tests"] if test["test_id"] == "build")
+    assert build["status"] == "fail"
+    assert "artifact.max_mb" in build["message"]
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in TOOLCHAIN),
+    reason="toolchain not complete in this environment",
+)
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
 def test_alloc_rejects_system_malloc_pointer():
     source = """#include "alloc.h"
 #include <stdlib.h>

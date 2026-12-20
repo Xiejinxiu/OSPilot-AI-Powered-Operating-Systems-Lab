@@ -24,3 +24,18 @@ jobs:
       - name: Build web
         working-directory: apps/web
         run: npm ci && npm run build
+
+  grader-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install host tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tar zstd
+      - name: Build toolchain image
+        run: docker build -f ops/images/toolchain.Dockerfile -t ospilot-toolchain:dev .
+      - name: Verify root grader container
+        run: python ops/verify_grader_root.py

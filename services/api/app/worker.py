@@ -9,15 +9,21 @@ from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session
 
 from .agent_client import delete_sandbox, grade_run, health_sandbox, stop_sandbox
+from .config import get_settings, validate_runtime_secrets
 from .db import SessionLocal
+from .env_profiles import resolve_profile_snapshot, selected_image
 from .exports import process_export_job
+from .state_rules import run_belongs_to_current_version
 from .models import (
+    AssignmentQuestion,
     AuditLog,
     ExportJob,
     GradeEvent,
     GradeRun,
     LabSession,
     NodeFence,
+    QuestionCase,
+    QuestionVersion,
     SnapshotBlob,
     Submission,
     TestResult,
@@ -32,6 +38,8 @@ LEASE_SECONDS = int(os.environ.get("GRADE_LEASE_SECONDS", "600"))
 SESSION_IDLE_SECONDS = int(os.environ.get("SESSION_IDLE_SECONDS", "900"))
 SESSION_DESTROY_SECONDS = int(os.environ.get("SESSION_DESTROY_SECONDS", "7200"))
 REAP_INTERVAL_SECONDS = int(os.environ.get("SESSION_REAP_INTERVAL_SECONDS", "30"))
+GRADE_EVENT_RETENTION_DAYS = int(os.environ.get("GRADE_EVENT_RETENTION_DAYS", "7"))
+GRADE_EVENT_REAP_INTERVAL_SECONDS = int(os.environ.get("GRADE_EVENT_REAP_INTERVAL_SECONDS", "3600"))
 REAP_LOCK_KEY = 76190231
 
 
@@ -144,6 +152,26 @@ def reap_sessions() -> None:
                 db.commit()
             except Exception:
                 db.rollback()
+        db.close()
+
+
+def reap_grade_events() -> int:
+    """Delete grading events past the 7-day SSE replay retention window."""
+    db = SessionLocal()
+    try:
+        cutoff = utcnow() - timedelta(days=max(1, GRADE_EVENT_RETENTION_DAYS))
+        deleted = int(
+            db.query(GradeEvent)
+            .filter(GradeEvent.created_at < cutoff)
+            .delete(synchronize_session=False)
+            or 0
+        )
+        db.commit()
+        return deleted
+    except Exception:
+        db.rollback()
+        raise
+    finally:
         db.close()
 
 
@@ -260,14 +288,45 @@ def process_run(run_id: str, lease_token: str) -> None:
         run.status = "running"
         run.lease_expires_at = utcnow() + timedelta(seconds=LEASE_SECONDS)
         add_event(db, run.id, "stage", {"runId": str(run.id), "stage": "running", "ts": utcnow().isoformat()})
+        total_expected = int(
+            db.query(func.count(QuestionCase.id))
+            .filter(
+                QuestionCase.question_version_id == run.question_version_id,
+                QuestionCase.kind == "validation",
+            )
+            .scalar()
+            or 0
+        )
+        add_event(
+            db,
+            run.id,
+            "progress",
+            {"runId": str(run.id), "done": 0, "total": total_expected},
+        )
         db.commit()
         try:
+            question_version = db.get(QuestionVersion, run.question_version_id)
+            profile = (
+                resolve_profile_snapshot(
+                    db,
+                    question_version.env_profile if question_version else "",
+                    question_version.env_profile_snapshot if question_version else None,
+                )
+                if question_version is not None
+                else None
+            )
             agent_result = grade_run(
                 {
                     "run_id": str(run.id),
                     "snapshot_sha256": blob.sha256,
                     "question_version_id": str(run.question_version_id),
+                    "assignment_question_id": str(getattr(submission, "assignment_question_id", "") or ""),
+                    "assignment_question_version_id": str(getattr(run, "assignment_question_version_id", "") or ""),
+                    "rubric_version": str(getattr(run, "rubric_version", "") or ""),
                     "max_score": run.max_score,
+                    "params_seed": run.params_seed or "seed",
+                    "expected_image_digest": run.image_digest or "",
+                    "toolchain_image": selected_image(profile, "toolchainImage", ""),
                 },
                 node_id=WORKER_NODE,
             )
@@ -280,12 +339,15 @@ def process_run(run_id: str, lease_token: str) -> None:
                 add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "agent_error", "message": str(exc)[:500]})
                 db.commit()
             return
+        image_digest = str(agent_result.get("image_digest") or "")[:128]
         if agent_result.get("timed_out"):
             run = db.get(GradeRun, run.id)
             if run and run.lease_token == lease_token and run.status not in {"done", "error", "timeout", "cancelled"}:
                 run.status = "timeout"
                 run.error_code = "run_timeout"
                 run.finished_at = utcnow()
+                if image_digest:
+                    run.image_digest = image_digest
                 add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "run_timeout", "message": "grader timed out"})
                 db.commit()
             return
@@ -297,6 +359,8 @@ def process_run(run_id: str, lease_token: str) -> None:
                 run.status = "error"
                 run.error_code = str(result.get("error_kind") or "grader_error")
                 run.finished_at = utcnow()
+                if image_digest:
+                    run.image_digest = image_digest
                 add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": run.error_code, "message": str(result.get("error_kind") or "grader error")})
                 db.commit()
             return
@@ -319,14 +383,16 @@ def process_run(run_id: str, lease_token: str) -> None:
         if not run or run.lease_token != lease_token or run.status in {"done", "error", "timeout", "cancelled"}:
             db.rollback()
             return
+        if image_digest:
+            run.image_digest = image_digest
         db.query(TestResult).filter(TestResult.grade_run_id == run.id).delete()
         passed = 0
-        total_validation = 0
+        total_validation = sum(1 for t in tests if str(t.get("kind", "validation")) == "validation")
+        progress_done = 0
         for t in tests:
             kind = str(t.get("kind", "validation"))
             status_text = str(t.get("status", "fail"))
             if kind == "validation":
-                total_validation += 1
                 if status_text == "pass":
                     passed += 1
             db.add(
@@ -342,6 +408,14 @@ def process_run(run_id: str, lease_token: str) -> None:
                     detail=t.get("detail") if isinstance(t.get("detail"), dict) else {},
                 )
             )
+            if kind == "validation":
+                progress_done += 1
+                add_event(
+                    db,
+                    run.id,
+                    "progress",
+                    {"runId": str(run.id), "done": progress_done, "total": total_validation},
+                )
         if node_is_fenced(db, WORKER_NODE):
             run.status = "cancelled"
             run.error_code = "node_fenced"
@@ -360,12 +434,51 @@ def process_run(run_id: str, lease_token: str) -> None:
         run.by_layer = by_layer
         run.finished_at = utcnow()
         run.lease_expires_at = None
-        old_current = submission.current_grade_run_id
-        if old_current and old_current != run.id:
-            old_run = db.get(GradeRun, old_current)
-            if old_run:
-                old_run.superseded_by = run.id
-        submission.current_grade_run_id = run.id
+
+        # A run may finish after the teacher has applied a newer assignment
+        # question version. Lock the assignment question in the same
+        # transaction as the teacher's version update and only let a run of
+        # the currently-effective version replace the submission's current
+        # grade. Older successful runs remain as history but cannot roll the
+        # student's grade back to an obsolete version.
+        aq = (
+            db.query(AssignmentQuestion)
+            .filter(AssignmentQuestion.id == submission.assignment_question_id)
+            .with_for_update(read=True)
+            .one_or_none()
+        )
+        replaces_current = run_belongs_to_current_version(
+            run.assignment_question_version_id,
+            aq.current_version_id if aq is not None else None,
+        )
+        if replaces_current:
+            old_current = submission.current_grade_run_id
+            if old_current and old_current != run.id:
+                old_run = db.get(GradeRun, old_current)
+                if old_run:
+                    old_run.superseded_by = run.id
+            submission.current_grade_run_id = run.id
+        add_event(
+            db,
+            run.id,
+            "progress",
+            {"runId": str(run.id), "done": total_validation, "total": total_validation},
+        )
+        for test in tests:
+            add_event(
+                db,
+                run.id,
+                "test",
+                {},
+                teacher={
+                    "runId": str(run.id),
+                    "testId": str(test.get("test_id", "")),
+                    "status": str(test.get("status", "fail")),
+                    "points": int(test.get("points", 0)),
+                    "maxPoints": int(test.get("max_points", 0)),
+                    "message": str(test.get("message") or "")[:4096],
+                },
+            )
         add_event(
             db,
             run.id,
@@ -449,7 +562,9 @@ def claim_export_job() -> Optional[str]:
 
 
 def main() -> None:
+    validate_runtime_secrets(get_settings(), require_jwt=False)
     last_reap = 0.0
+    last_event_reap = 0.0
     while True:
         now = time.monotonic()
         if REAP_SESSIONS and REAP_INTERVAL_SECONDS > 0 and now - last_reap >= REAP_INTERVAL_SECONDS:
@@ -458,6 +573,18 @@ def main() -> None:
             except Exception as exc:
                 print(f"reaper loop error: {exc}", flush=True)
             last_reap = now
+        if (
+            REAP_SESSIONS
+            and GRADE_EVENT_REAP_INTERVAL_SECONDS > 0
+            and now - last_event_reap >= GRADE_EVENT_REAP_INTERVAL_SECONDS
+        ):
+            try:
+                deleted = reap_grade_events()
+                if deleted:
+                    print(f"reaper: deleted {deleted} expired grade events", flush=True)
+            except Exception as exc:
+                print(f"grade event reaper error: {exc}", flush=True)
+            last_event_reap = now
         claimed = claim_run()
         if claimed is not None:
             run_id, lease_token = claimed

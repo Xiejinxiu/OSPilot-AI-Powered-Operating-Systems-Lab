@@ -2,6 +2,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from urllib.parse import urlsplit
 
 import jwt
 from argon2 import PasswordHasher
@@ -38,6 +39,48 @@ def new_refresh_token() -> str:
     return secrets.token_urlsafe(48)
 
 
+def trusted_browser_origins() -> set[str]:
+    """Explicit browser origins allowed to use cookie-authenticated endpoints."""
+    return {
+        settings.public_origin.rstrip("/"),
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://127.0.0.1:18080",
+        "http://localhost:18080",
+    }
+
+
+def _origin_from_request(request: Request) -> str | None:
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return origin.rstrip("/")
+    referer = request.headers.get("referer")
+    if referer:
+        parts = urlsplit(referer)
+        if parts.scheme in {"http", "https"} and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}"
+    return None
+
+
+def require_trusted_browser_origin(request: Request) -> None:
+    """Protect cookie-writing browser endpoints against cross-site requests.
+
+    An explicit allow-list is used, plus the request's own Host so the
+    SSH-tunneled acceptance entry (localhost:<tunnel port>) and a reverse-proxy
+    hostname work without embedding every entry point in source.
+    """
+    origin = _origin_from_request(request)
+    if not origin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="trusted origin required")
+    if origin in trusted_browser_origins():
+        return
+    parts = urlsplit(origin)
+    host = request.headers.get("host") or request.url.netloc
+    if parts.scheme in {"http", "https"} and host and parts.netloc.lower() == host.lower():
+        return
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="untrusted origin")
+
+
 def create_access_token(user_id: str, roles: list[str], jti: str | None = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
@@ -51,12 +94,13 @@ def create_access_token(user_id: str, roles: list[str], jti: str | None = None) 
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def create_terminal_cookie(session_id: str, user_id: str, generation: int) -> str:
+def create_terminal_cookie(session_id: str, user_id: str, generation: int, session_epoch: int = 0) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "sid": session_id,
         "gen": generation,
+        "epoch": int(session_epoch),
         "type": "terminal",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=8)).timestamp()),

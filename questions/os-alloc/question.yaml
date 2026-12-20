@@ -1,6 +1,6 @@
 schema_version: "1.0"
 id: os-alloc
-version: 1
+version: 2
 title: 简化动态分配器
 family: os-algo
 category: memory_management
@@ -38,6 +38,7 @@ validations:
     validator: stdout
     input: validations/basic.in
     expected: validations/pass.out
+    config: {nonce: true}
     dependencies: [build]
   - id: trace_realloc
     layer: L2
@@ -45,6 +46,7 @@ validations:
     validator: stdout
     input: validations/realloc.in
     expected: validations/pass.out
+    config: {nonce: true}
     dependencies: [build]
   - id: trace_oom
     layer: L2
@@ -52,6 +54,7 @@ validations:
     validator: stdout
     input: validations/oom.in
     expected: validations/pass.out
+    config: {nonce: true}
     dependencies: [build]
   - id: trace_zero
     layer: L2
@@ -59,6 +62,7 @@ validations:
     validator: stdout
     input: validations/zero.in
     expected: validations/pass.out
+    config: {nonce: true}
     dependencies: [build]
   - id: random17
     layer: L3
@@ -66,6 +70,7 @@ validations:
     validator: stdout
     input: validations/random17.in
     expected: validations/pass.out
+    config: {nonce: true}
     dependencies: [build]
   - id: random29
     layer: L3
@@ -73,6 +78,7 @@ validations:
     validator: stdout
     input: validations/random29.in
     expected: validations/pass.out
+    config: {nonce: true}
     dependencies: [build]
   - id: random43
     layer: L3
@@ -80,4 +86,5 @@ validations:
     validator: stdout
     input: validations/random43.in
     expected: validations/pass.out
+    config: {nonce: true}
     dependencies: [build]

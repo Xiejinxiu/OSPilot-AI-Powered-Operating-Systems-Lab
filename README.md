@@ -1,10 +1,11 @@
 # OS 算法与系统编程实验平台（v1.5.2）
 
-> **当前阶段：M1 单题闭环已在受控验收环境部署并通过 4 h 稳定性；M2 已开始（自动重判切片）；M3 未开始，尚未正式上线。**
+> **当前阶段：M1/M2 与 M3 技术演练已完成；2026-12-15 安全事件已完成 P0 止损，但仍有 P1 风险和外部门禁，当前不能正式开课/上线。**
 > 唯一设计基线：[docs/project-plan/13_v1.5设计基线与修订记录.md](docs/project-plan/13_v1.5设计基线与修订记录.md)
 > 总览：[docs/project-plan/00_项目总览.md](docs/project-plan/00_项目总览.md)
 > 实施计划：[docs/implementation/实施计划.md](docs/implementation/实施计划.md) ｜ [M1 验收记录](docs/implementation/M1验收记录.md) ｜ [M2 进展](docs/implementation/M2进展记录.md)
 > 设计评审：[research/design-review/README.md](research/design-review/README.md)
+> 安全事件处置：[安全事件处置记录-20261215](docs/implementation/安全事件处置记录-20261215.md) ｜ [M3 就绪检查与灰度上线清单](docs/implementation/M3就绪检查与灰度上线清单.md)
 
 ---
 

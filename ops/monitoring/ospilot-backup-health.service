@@ -1,0 +1,7 @@
+[Unit]
+Description=Export OSPilot backup and systemd health metrics for Prometheus
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ospilot/ops/monitoring/backup_health.sh

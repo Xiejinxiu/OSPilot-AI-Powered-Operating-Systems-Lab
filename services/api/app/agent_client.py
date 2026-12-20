@@ -71,5 +71,13 @@ def health_sandbox(session_id: str, node_id: str = "A") -> dict:
     return _request("GET", f"/v1/sandboxes/{session_id}/health", timeout=15.0, node_id=node_id)
 
 
+def compile_sandbox(session_id: str, node_id: str = "A") -> dict:
+    return _request("POST", f"/v1/sandboxes/{session_id}/compile", timeout=360.0, node_id=node_id)
+
+
 def grade_run(payload: dict, node_id: str = "A") -> dict:
     return _request("POST", "/v1/grade-runs", payload, timeout=600.0, node_id=node_id)
+
+
+def golden_run(payload: dict, node_id: str = "A") -> dict:
+    return _request("POST", "/v1/golden-runs", payload, timeout=600.0, node_id=node_id)

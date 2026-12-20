@@ -21,14 +21,27 @@ export async function refreshAccessToken(): Promise<string | null> {
   return data.accessToken;
 }
 
-export async function authFetch(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
+export async function authFetch(
+  path: string,
+  init: RequestInit = {},
+  retry = true,
+  idempotencyKey?: string,
+): Promise<Response> {
   const token = getToken();
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  const method = (init.method ?? "GET").toUpperCase();
+  const isWrite = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+  const key =
+    idempotencyKey ??
+    (isWrite && !path.startsWith("/auth/")
+      ? headers.get("Idempotency-Key") ?? newIdempotencyKey()
+      : undefined);
+  if (key && isWrite && !path.startsWith("/auth/")) headers.set("Idempotency-Key", key);
   const response = await fetch(`${API}${path}`, { ...init, headers, credentials: "include" });
   if (response.status === 401 && retry) {
     const refreshed = await refreshAccessToken();
-    if (refreshed) return authFetch(path, init, false);
+    if (refreshed) return authFetch(path, init, false, key);
   }
   return response;
 }

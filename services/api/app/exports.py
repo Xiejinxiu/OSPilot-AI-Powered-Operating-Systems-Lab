@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from openpyxl import Workbook
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from .config import get_settings
@@ -141,6 +142,7 @@ def _active_questions(
     course_id: UUID,
     assignment_id: UUID | None = None,
     assignment_question_id: UUID | None = None,
+    student_visible: bool = False,
 ):
     query = (
         db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion, QuestionVersion, Question)
@@ -154,6 +156,9 @@ def _active_questions(
             AssignmentQuestion.status == "active",
         )
     )
+    if student_visible:
+        now = utcnow()
+        query = query.filter(or_(Assignment.opens_at.is_(None), Assignment.opens_at <= now))
     if assignment_id:
         query = query.filter(Assignment.id == assignment_id)
     if assignment_question_id:
@@ -194,16 +199,17 @@ def _submission_stats(db: Session, submissions: list[Submission]) -> dict[tuple[
         run = _current_run(db, submission)
         if not run or run.status != "done" or run.score is None:
             continue
+        achieved_at = as_utc(run.finished_at) if run.finished_at else as_utc(submission.created_at)
         if (
             state["best"] is None
             or run.score > state["best"]
-            or (run.score == state["best"] and as_utc(submission.created_at) < as_utc(state["best_at"]))
+            or (run.score == state["best"] and as_utc(achieved_at) < as_utc(state["best_at"]))
         ):
             state["best"] = run.score
-            state["best_at"] = submission.created_at
+            state["best_at"] = achieved_at
         if run.max_score > 0 and run.score == run.max_score:
-            if state["first_pass_at"] is None or as_utc(submission.created_at) < as_utc(state["first_pass_at"]):
-                state["first_pass_at"] = submission.created_at
+            if state["first_pass_at"] is None or as_utc(achieved_at) < as_utc(state["first_pass_at"]):
+                state["first_pass_at"] = achieved_at
     for state in stats.values():
         latest = state["latest"]
         run = _current_run(db, latest) if latest else None
@@ -232,7 +238,7 @@ def _adjustment_summary(db: Session, adjustments: list[GradeAdjustment]) -> str:
 def _build_gradebook(db: Session, job: ExportJob, course: Course):
     filters = job.filters or {}
     student_filter = UUID(filters["studentId"]) if filters.get("studentId") else None
-    qrows = _active_questions(db, course.id)
+    qrows = _active_questions(db, course.id, student_visible=bool(filters.get("studentVisible")))
     students = _students(db, course.id, student_filter)
     submissions = db.query(Submission).filter(Submission.course_id == course.id).all()
     stats = _submission_stats(db, submissions)

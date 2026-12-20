@@ -15,6 +15,7 @@ services:
       SANDBOX_SUBNET: 172.30.0.0/24
       CONTROL_NETWORK: bridge
       DATA_ROOT: /data/oslab
+    command: ["uvicorn", "app:app", "--host", "127.0.0.1", "--port", "8100", "--no-access-log"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /data/oslab:/data/oslab
@@ -39,11 +40,13 @@ services:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
+      - /var/lib/node_exporter/textfile_collector:/var/lib/node_exporter/textfile_collector:ro
     command:
       - --path.procfs=/host/proc
       - --path.sysfs=/host/sys
       - --path.rootfs=/rootfs
       - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+      - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
       - --web.listen-address=127.0.0.1:9100
 
   worker:

@@ -37,6 +37,26 @@ class Settings(BaseSettings):
     session_default_quota_bytes: int = 1024 * 1024 * 1024
 
 
+def _is_weak_secret(value: str, minimum_length: int) -> bool:
+    return (
+        not value
+        or len(value) < minimum_length
+        or value.lower().startswith(("change-me", "replace-with-"))
+    )
+
+
+def validate_runtime_secrets(settings: Settings, *, require_jwt: bool = True) -> None:
+    """Fail fast when a service is about to run with placeholder credentials."""
+    if require_jwt and _is_weak_secret(settings.jwt_secret, 32):
+        raise RuntimeError("JWT_SECRET must be set to a strong random value (at least 32 characters)")
+    if _is_weak_secret(settings.agent_token, 32):
+        raise RuntimeError("AGENT_TOKEN must be set to a strong random value (at least 32 characters)")
+    if require_jwt and settings.jwt_secret == settings.agent_token:
+        raise RuntimeError("JWT_SECRET and AGENT_TOKEN must not be the same value")
+    if settings.public_origin.lower().startswith("https://") and not settings.cookie_secure:
+        raise RuntimeError("COOKIE_SECURE must be true when PUBLIC_ORIGIN uses https")
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

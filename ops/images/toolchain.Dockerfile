@@ -8,7 +8,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates zstd tar file \
     && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /workspace /opt/ospilot \
+RUN mkdir -p /workspace /opt/ospilot /root/lab \
+    && chmod 0700 /root /root/lab \
     && chown -R 1000:1000 /workspace
 
 COPY services/grader/grade.py /opt/ospilot/grade.py

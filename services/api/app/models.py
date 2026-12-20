@@ -12,6 +12,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 
@@ -39,6 +40,9 @@ class User(Base):
     is_active = Column(Boolean, nullable=False, default=True, server_default="true")
     failed_login_count = Column(Integer, nullable=False, default=0, server_default="0")
     locked_until = Column(DateTime(timezone=True), nullable=True)
+    # Incremented on logout / password change / refresh-token reuse. Terminal
+    # cookies carry this value so those events revoke existing terminals too.
+    session_epoch = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
@@ -75,6 +79,7 @@ class RefreshToken(Base):
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     token_hash = Column(String(128), nullable=False, unique=True)
+    parent_id = Column(PGUUID(as_uuid=True), ForeignKey("refresh_tokens.id", ondelete="SET NULL"), nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
@@ -125,14 +130,18 @@ class QuestionVersion(Base):
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     question_id = Column(PGUUID(as_uuid=True), ForeignKey("questions.id", ondelete="CASCADE"), nullable=False)
     version = Column(Integer, nullable=False)
+    title = Column(String(256), nullable=True)
     content_hash = Column(String(128), nullable=False)
     max_score = Column(Integer, nullable=False, default=100)
     rubric = Column(JSONB, nullable=False, default=dict)
     rubric_version = Column(String(32), nullable=False, default="r1")
     env_profile = Column(String(64), nullable=False, default="cpp-toolchain")
+    env_profile_snapshot = Column(JSONB, nullable=True)
     gdb_required = Column(Boolean, nullable=False, default=False, server_default="false")
     status = Column(String(32), nullable=False, default="published")
     package_path = Column(String(512), nullable=False, default="")
+    golden_result = Column(JSONB, nullable=True)
+    golden_at = Column(DateTime(timezone=True), nullable=True)
     published_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
@@ -176,7 +185,16 @@ class AssignmentQuestion(Base):
     assignment_id = Column(PGUUID(as_uuid=True), ForeignKey("assignments.id", ondelete="CASCADE"), nullable=False)
     ordinal = Column(Integer, nullable=False, default=0)
     status = Column(String(16), nullable=False, default="active")
-    current_version_id = Column(PGUUID(as_uuid=True), nullable=True)
+    current_version_id = Column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "assignment_question_versions.id",
+            name="fk_aq_current_version",
+            use_alter=True,
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
@@ -234,6 +252,13 @@ class LabSession(Base):
     __tablename__ = "lab_sessions"
     __table_args__ = (
         Index("ix_lab_sessions_user_aq_status", "user_id", "assignment_question_id", "status"),
+        Index(
+            "uq_lab_sessions_active_user_aq",
+            "user_id",
+            "assignment_question_id",
+            unique=True,
+            postgresql_where=text("status IN ('creating', 'ready', 'idle', 'stopped')"),
+        ),
     )
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
@@ -265,10 +290,29 @@ class SandboxInstance(Base):
     container_id = Column(String(128), nullable=False, default="")
     host_port = Column(Integer, nullable=True)
     profile_digest = Column(String(128), nullable=False, default="")
+    mode = Column(String(16), nullable=True)
+    gdb_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     status = Column(String(32), nullable=False, default="creating")
     health = Column(JSONB, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+class SessionProcess(Base):
+    """Bounded compile/process interaction data; never a grading fact."""
+
+    __tablename__ = "session_processes"
+    __table_args__ = (Index("ix_session_processes_session_created", "session_id", "created_at"),)
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id = Column(PGUUID(as_uuid=True), ForeignKey("lab_sessions.id", ondelete="CASCADE"), nullable=False)
+    generation = Column(Integer, nullable=False, default=0)
+    kind = Column(String(32), nullable=False, default="compile")
+    command = Column(JSONB, nullable=False, default=list)
+    exit_code = Column(Integer, nullable=True)
+    stdout = Column(Text, nullable=False, default="")
+    stderr = Column(Text, nullable=False, default="")
+    timed_out = Column(Boolean, nullable=False, default=False, server_default="false")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
 class SnapshotBlob(Base):
@@ -314,7 +358,16 @@ class Submission(Base):
     idempotency_key = Column(String(128), nullable=False)
     request_fingerprint = Column(String(128), nullable=False)
     due_at_snapshot = Column(DateTime(timezone=True), nullable=True)
-    current_grade_run_id = Column(PGUUID(as_uuid=True), nullable=True)
+    current_grade_run_id = Column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "grade_runs.id",
+            name="fk_submission_current_grade_run",
+            use_alter=True,
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
@@ -342,7 +395,11 @@ class GradeRun(Base):
     max_score = Column(Integer, nullable=False, default=100)
     by_layer = Column(JSONB, nullable=True)
     error_code = Column(String(64), nullable=True)
-    superseded_by = Column(PGUUID(as_uuid=True), nullable=True)
+    superseded_by = Column(
+        PGUUID(as_uuid=True),
+        ForeignKey("grade_runs.id", name="fk_grade_run_superseded_by", ondelete="SET NULL"),
+        nullable=True,
+    )
     queued_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
     started_at = Column(DateTime(timezone=True), nullable=True)
     finished_at = Column(DateTime(timezone=True), nullable=True)
@@ -454,3 +511,52 @@ class AuditLog(Base):
     after_summary = Column(JSONB, nullable=True)
     result = Column(String(32), nullable=False, default="ok")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+class EnvironmentProfile(Base):
+    """An administrator-approved runtime image/toolchain profile.
+
+    Profiles are versioned: a new image set is a new ``(code, version)`` row so
+    existing question versions keep their frozen snapshot.
+    """
+
+    __tablename__ = "environment_profiles"
+    __table_args__ = (UniqueConstraint("code", "version", name="uq_env_profile_code_version"),)
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code = Column(String(64), nullable=False, index=True)
+    version = Column(Integer, nullable=False, default=1)
+    name = Column(String(128), nullable=False)
+    description = Column(Text, nullable=False, default="")
+    terminal_image = Column(String(512), nullable=False)
+    ide_image = Column(String(512), nullable=False)
+    toolchain_image = Column(String(512), nullable=False)
+    status = Column(String(16), nullable=False, default="active")
+    created_by = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+class PlatformSetting(Base):
+    __tablename__ = "platform_settings"
+    key = Column(String(128), primary_key=True)
+    value = Column(JSONB, nullable=False, default=dict)
+    updated_by = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+    __table_args__ = (
+        UniqueConstraint("user_id", "scope", "key", name="uq_idempotency_user_scope_key"),
+        Index("ix_idempotency_created", "created_at"),
+    )
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    scope = Column(String(256), nullable=False)
+    key = Column(String(128), nullable=False)
+    request_hash = Column(String(128), nullable=False)
+    status_code = Column(Integer, nullable=False, default=200)
+    content_type = Column(String(128), nullable=False, default="application/json")
+    response = Column(JSONB, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    expires_at = Column(DateTime(timezone=True), nullable=True)

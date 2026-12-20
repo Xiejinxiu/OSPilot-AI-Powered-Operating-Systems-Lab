@@ -13,12 +13,14 @@ type Course = {
 type BankVersion = {
   id: string;
   version: number;
+  title: string;
   maxScore: number;
   status: string;
   gdbRequired: boolean;
   envProfile: string;
   rubricVersion: string;
   contentHash: string;
+  goldenStatus: string;
   publishedAt: string | null;
 };
 
@@ -38,17 +40,53 @@ type BankCase = {
   points: number;
   layer: string;
   validator: string;
+  config: Record<string, unknown>;
   inputKey: string | null;
   expectedKey: string | null;
+  timeoutMs: number;
+  dependencies: string[];
 };
 
 type BankVersionDetail = {
   id: string;
   questionId: string;
+  title: string;
   version: number;
   status: string;
   maxScore: number;
+  gdbRequired: boolean;
+  envProfile: string;
+  rubric: Record<string, unknown>;
+  rubricVersion: string;
+  contentHash: string;
+  goldenResult: { status?: string; score?: number | null; maxScore?: number; errorKind?: string | null } | null;
+  goldenAt: string | null;
+  publishedAt: string | null;
+  readme: string | null;
   cases: BankCase[];
+};
+
+type EnvProfile = {
+  id: string;
+  code: string;
+  version: number;
+  name: string;
+  status: string;
+};
+
+type CaseForm = {
+  testId: string;
+  kind: string;
+  points: number;
+  layer: string;
+  validator: string;
+  input: string;
+  expected: string;
+  timeoutMs: number;
+  dependencies: string;
+  configText: string;
+  inputContent: string;
+  expectedContent: string;
 };
 
 type TeacherQuestion = {
@@ -488,13 +526,34 @@ function AssignmentCard({
 function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]; onRefresh: () => Promise<void> }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [publishOnImport, setPublishOnImport] = useState(true);
   const [replaceDraft, setReplaceDraft] = useState(false);
   const [caseSaving, setCaseSaving] = useState(false);
   const [versionBusy, setVersionBusy] = useState("");
   const [caseDetail, setCaseDetail] = useState<(BankVersionDetail & { questionId: string }) | null>(null);
+  const [envProfiles, setEnvProfiles] = useState<EnvProfile[]>([]);
+  const [rubricText, setRubricText] = useState("{}");
+  const [draftSaving, setDraftSaving] = useState(false);
+  const [caseForm, setCaseForm] = useState<CaseForm | null>(null);
+  const [caseEditTarget, setCaseEditTarget] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    void apiJson<EnvProfile[]>("/env-profiles")
+      .then(setEnvProfiles)
+      .catch(() => undefined);
+  }, []);
+
+  const applyDetail = (detail: BankVersionDetail, questionId: string) => {
+    setCaseDetail({ ...detail, questionId });
+    setRubricText(JSON.stringify(detail.rubric ?? {}, null, 2));
+    setCaseForm(null);
+    setCaseEditTarget(null);
+  };
+
+  const patchDetail = (patch: Partial<BankVersionDetail>) => {
+    setCaseDetail((previous) => (previous ? { ...previous, ...patch } : previous));
+  };
 
   const importQuestions = async () => {
     if (!file) {
@@ -507,7 +566,7 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
     try {
       const form = new FormData();
       form.append("file", file);
-      form.append("publish", publishOnImport ? "true" : "false");
+      form.append("publish", "false");
       form.append("replaceDraft", replaceDraft ? "true" : "false");
       const response = await authFetch("/questions/import", { method: "POST", body: form });
       if (!response.ok) throw new Error(await responseError(response));
@@ -532,7 +591,7 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
     setError("");
     setNotice("");
     try {
-      await apiJson(`/questions/${questionId}/versions/${version}/${action}`, { method: "POST" });
+      await apiJson(`/teacher/questions/${questionId}/versions/${version}/${action}`, { method: "POST" });
       setNotice(`v${version} 已${action === "publish" ? "发布" : "归档"}`);
       await onRefresh();
     } catch (e) {
@@ -546,12 +605,245 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
     setVersionBusy(`${questionId}:${version}`);
     setError("");
     try {
-      const detail = await apiJson<BankVersionDetail>(`/questions/${questionId}/versions/${version}`);
-      setCaseDetail({ ...detail, questionId });
+      const detail = await apiJson<BankVersionDetail>(`/teacher/questions/${questionId}/versions/${version}`);
+      applyDetail(detail, questionId);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setVersionBusy("");
+    }
+  };
+
+  const createVersion = async (questionId: string) => {
+    setVersionBusy(`new:${questionId}`);
+    setError("");
+    setNotice("");
+    try {
+      const detail = await apiJson<BankVersionDetail>(`/teacher/questions/${questionId}/versions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      applyDetail(detail, questionId);
+      setNotice(`已创建草稿 v${detail.version}，可修改题面、用例和 rubric 后执行校验与 golden-run`);
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionBusy("");
+    }
+  };
+
+  const validateVersion = async () => {
+    if (!caseDetail) return;
+    setVersionBusy(`${caseDetail.questionId}:${caseDetail.version}:validate`);
+    setError("");
+    setNotice("");
+    try {
+      const response = await apiJson<{ valid: boolean; maxScore: number; sampleCount: number; validationCount: number }>(
+        `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/validate`,
+        { method: "POST" },
+      );
+      setNotice(`v${caseDetail.version} 校验通过：${response.sampleCount} 个样例、${response.validationCount} 个验证用例，满分 ${response.maxScore}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionBusy("");
+    }
+  };
+
+  const runGolden = async () => {
+    if (!caseDetail) return;
+    setVersionBusy(`${caseDetail.questionId}:${caseDetail.version}:golden`);
+    setError("");
+    setNotice("");
+    try {
+      const response = await apiJson<{
+        goldenPassed: boolean;
+        result: { score: number | null; maxScore: number; status: string; errorKind?: string | null };
+      }>(`/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/golden-run`, { method: "POST" });
+      setNotice(
+        response.goldenPassed
+          ? `v${caseDetail.version} 参考解 golden-run 满分通过（${response.result.score}/${response.result.maxScore}）`
+          : `v${caseDetail.version} golden-run 未通过：${response.result.errorKind ?? response.result.status}（${response.result.score ?? "-"}/${response.result.maxScore}）`,
+      );
+      const detail = await apiJson<BankVersionDetail>(
+        `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}`,
+      );
+      applyDetail(detail, caseDetail.questionId);
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionBusy("");
+    }
+  };
+
+  const deleteVersion = async (questionId: string, version: number) => {
+    if (!window.confirm(`删除 v${version}？被作业引用的版本会被拒绝删除。`)) return;
+    setVersionBusy(`${questionId}:${version}`);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(`/teacher/questions/${questionId}/versions/${version}`, { method: "DELETE" });
+      setNotice(`v${version} 已删除`);
+      if (caseDetail?.questionId === questionId && caseDetail.version === version) {
+        setCaseDetail(null);
+        setCaseForm(null);
+        setCaseEditTarget(null);
+      }
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionBusy("");
+    }
+  };
+
+  const saveDraft = async () => {
+    if (!caseDetail) return;
+    let rubric: Record<string, unknown>;
+    try {
+      rubric = JSON.parse(rubricText) as Record<string, unknown>;
+      if (!rubric || Array.isArray(rubric) || typeof rubric !== "object") throw new Error("rubric 必须是 JSON 对象");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    setDraftSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const detail = await apiJson<BankVersionDetail>(
+        `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: caseDetail.title,
+            maxScore: caseDetail.maxScore,
+            gdbRequired: caseDetail.gdbRequired,
+            envProfile: caseDetail.envProfile,
+            rubricVersion: caseDetail.rubricVersion,
+            rubric,
+            readme: caseDetail.readme ?? "",
+          }),
+        },
+      );
+      applyDetail(detail, caseDetail.questionId);
+      setNotice(`v${detail.version} 草稿已保存；请重新校验/golden-run 后发布`);
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDraftSaving(false);
+    }
+  };
+
+  const emptyCaseForm = (): CaseForm => ({
+    testId: "",
+    kind: "validation",
+    points: 0,
+    layer: "L0",
+    validator: "stdout",
+    input: "",
+    expected: "",
+    timeoutMs: 5000,
+    dependencies: "",
+    configText: "{}",
+    inputContent: "",
+    expectedContent: "",
+  });
+
+  const openNewCase = () => {
+    setCaseEditTarget(null);
+    setCaseForm(emptyCaseForm());
+  };
+
+  const openEditCase = (item: BankCase) => {
+    setCaseEditTarget(item.testId);
+    setCaseForm({
+      testId: item.testId,
+      kind: item.kind,
+      points: item.points,
+      layer: item.layer,
+      validator: item.validator,
+      input: item.inputKey ?? "",
+      expected: item.expectedKey ?? "",
+      timeoutMs: item.timeoutMs,
+      dependencies: (item.dependencies ?? []).join(", "),
+      configText: JSON.stringify(item.config ?? {}, null, 2),
+      inputContent: "",
+      expectedContent: "",
+    });
+  };
+
+  const saveCase = async () => {
+    if (!caseDetail || !caseForm) return;
+    let config: Record<string, unknown>;
+    try {
+      config = JSON.parse(caseForm.configText || "{}") as Record<string, unknown>;
+      if (!config || Array.isArray(config) || typeof config !== "object") throw new Error("config 必须是 JSON 对象");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    setCaseSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const payload: Record<string, unknown> = {
+        testId: caseForm.testId,
+        kind: caseForm.kind,
+        points: Number(caseForm.points),
+        layer: caseForm.layer,
+        validator: caseForm.validator,
+        timeoutMs: Number(caseForm.timeoutMs),
+        dependencies: caseForm.dependencies.split(",").map((item) => item.trim()).filter(Boolean),
+        config,
+      };
+      if (caseForm.input.trim()) payload.input = caseForm.input.trim();
+      if (caseForm.expected.trim()) payload.expected = caseForm.expected.trim();
+      if (caseForm.inputContent) payload.inputContent = caseForm.inputContent;
+      if (caseForm.expectedContent) payload.expectedContent = caseForm.expectedContent;
+      const detail = await apiJson<BankVersionDetail>(
+        caseEditTarget
+          ? `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases/${encodeURIComponent(caseEditTarget)}`
+          : `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases`,
+        {
+          method: caseEditTarget ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      );
+      applyDetail(detail, caseDetail.questionId);
+      setNotice(caseEditTarget ? `用例 ${caseForm.testId} 已更新` : `用例 ${caseForm.testId} 已创建`);
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCaseSaving(false);
+    }
+  };
+
+  const deleteCase = async (testId: string) => {
+    if (!caseDetail) return;
+    if (!window.confirm(`删除用例 ${testId}？`)) return;
+    setCaseSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const detail = await apiJson<BankVersionDetail>(
+        `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases/${encodeURIComponent(testId)}`,
+        { method: "DELETE" },
+      );
+      applyDetail(detail, caseDetail.questionId);
+      setNotice(`用例 ${testId} 已删除`);
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCaseSaving(false);
     }
   };
 
@@ -565,14 +857,14 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
         .filter((item) => item.kind === "validation")
         .map((item) => ({ testId: item.testId, points: item.points }));
       const detail = await apiJson<BankVersionDetail>(
-        `/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases`,
+        `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ cases }),
         },
       );
-      setCaseDetail({ ...detail, questionId: caseDetail.questionId });
+      applyDetail(detail, caseDetail.questionId);
       setNotice(`v${detail.version} 用例分值已保存，content hash 已更新`);
       await onRefresh();
     } catch (e) {
@@ -612,14 +904,6 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
             style={{ maxWidth: 420 }}
             onChange={(event) => setFile(event.target.files?.[0] ?? null)}
           />
-          <label className="row" title="取消勾选时入库为 draft，稍后再发布">
-            <input
-              type="checkbox"
-              checked={publishOnImport}
-              onChange={(event) => setPublishOnImport(event.target.checked)}
-            />
-            导入后直接发布
-          </label>
           <label className="row" title="仅允许覆盖同 id/version 的草稿版本；已发布版本不可覆盖">
             <input
               type="checkbox"
@@ -644,24 +928,37 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
                 {question.slug} · {question.category?.name ?? "未分类"} · {question.status}
               </div>
             </div>
-            <span className="chip">{question.versions.length} 个版本</span>
+            <div className="row">
+              <span className="chip">{question.versions.length} 个版本</span>
+              <button
+                className="secondary"
+                disabled={versionBusy === `new:${question.id}`}
+                onClick={() => void createVersion(question.id)}
+              >
+                {versionBusy === `new:${question.id}` ? "创建中…" : "新建草稿版本"}
+              </button>
+            </div>
           </div>
           <table style={{ marginTop: 12 }}>
-            <thead><tr><th>版本</th><th>满分</th><th>状态</th><th>gdb</th><th>rubric</th><th>content hash</th><th>操作</th></tr></thead>
+            <thead><tr><th>版本</th><th>满分</th><th>状态</th><th>环境</th><th>golden</th><th>content hash</th><th>操作</th></tr></thead>
             <tbody>
               {question.versions.map((version) => (
                 <tr key={version.id}>
                   <td>v{version.version}</td>
                   <td>{version.maxScore}</td>
                   <td>{version.status}</td>
-                  <td>{version.gdbRequired ? "必需" : "可选"}</td>
-                  <td>{version.rubricVersion}</td>
+                  <td>{version.envProfile}</td>
+                  <td>{version.goldenStatus === "passed" ? "通过" : version.goldenStatus === "failed" ? "失败" : "未运行"}</td>
                   <td title={version.contentHash}>{version.contentHash.slice(0, 12)}…</td>
                   <td>
                     <div className="row">
                       {version.status === "draft" && (
                         <button
-                          disabled={versionBusy === `${question.id}:${version.version}`}
+                          disabled={
+                            versionBusy === `${question.id}:${version.version}` ||
+                            (version.goldenStatus ?? "not_run") !== "passed"
+                          }
+                          title={(version.goldenStatus ?? "not_run") === "passed" ? "发布" : "先运行 golden-run 并取得满分"}
                           onClick={() => void changeVersionStatus(question.id, version.version, "publish")}
                         >
                           发布
@@ -681,7 +978,34 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
                         disabled={versionBusy === `${question.id}:${version.version}`}
                         onClick={() => void loadCases(question.id, version.version)}
                       >
-                        用例
+                        编辑/用例
+                      </button>
+                      {version.status === "draft" && (
+                        <>
+                          <button
+                            className="secondary"
+                            disabled={versionBusy === `${question.id}:${version.version}:validate`}
+                            onClick={() => void validateVersion()}
+                            hidden={caseDetail?.questionId !== question.id || caseDetail.version !== version.version}
+                          >
+                            校验
+                          </button>
+                          <button
+                            className="secondary"
+                            disabled={versionBusy === `${question.id}:${version.version}:golden`}
+                            onClick={() => void runGolden()}
+                            hidden={caseDetail?.questionId !== question.id || caseDetail.version !== version.version}
+                          >
+                            golden-run
+                          </button>
+                        </>
+                      )}
+                      <button
+                        className="secondary"
+                        disabled={versionBusy === `${question.id}:${version.version}`}
+                        onClick={() => void deleteVersion(question.id, version.version)}
+                      >
+                        删除
                       </button>
                     </div>
                   </td>
@@ -692,10 +1016,107 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
           {caseDetail && caseDetail.questionId === question.id && (
             <div style={{ marginTop: 12 }}>
               <h4 style={{ margin: "0 0 8px" }}>
-                v{caseDetail.version} 用例（{caseDetail.status === "draft" ? "草稿可编辑分值" : "只读"}）
+                v{caseDetail.version}（{caseDetail.status === "draft" ? "草稿可编辑" : "只读"}）
               </h4>
+              {caseDetail.status === "draft" && (
+                <div className="card" style={{ background: "#f8fafc" }}>
+                  <h4 style={{ marginTop: 0 }}>版本设置</h4>
+                  <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <label>
+                      <div className="muted">标题</div>
+                      <input
+                        style={{ minWidth: 260 }}
+                        value={caseDetail.title}
+                        onChange={(event) => patchDetail({ title: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <div className="muted">满分</div>
+                      <input
+                        type="number"
+                        min={1}
+                        value={caseDetail.maxScore}
+                        style={{ width: 90 }}
+                        onChange={(event) => patchDetail({ maxScore: Number(event.target.value) })}
+                      />
+                    </label>
+                    <label>
+                      <div className="muted">rubric 版本</div>
+                      <input
+                        value={caseDetail.rubricVersion}
+                        style={{ width: 100 }}
+                        onChange={(event) => patchDetail({ rubricVersion: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <div className="muted">环境档案</div>
+                      <select
+                        value={caseDetail.envProfile}
+                        onChange={(event) => patchDetail({ envProfile: event.target.value })}
+                      >
+                        {!envProfiles.some((profile) => profile.code === caseDetail.envProfile) && (
+                          <option value={caseDetail.envProfile}>{caseDetail.envProfile}</option>
+                        )}
+                        {envProfiles.map((profile) => (
+                          <option key={profile.id} value={profile.code}>
+                            {profile.code}（v{profile.version}）
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="row">
+                      <input
+                        type="checkbox"
+                        checked={caseDetail.gdbRequired}
+                        onChange={(event) => patchDetail({ gdbRequired: event.target.checked })}
+                      />
+                      需要 gdb
+                    </label>
+                  </div>
+                  <div className="row" style={{ marginTop: 10, alignItems: "flex-start", flexWrap: "wrap" }}>
+                    <label style={{ flex: 1, minWidth: 260 }}>
+                      <div className="muted">rubric JSON</div>
+                      <textarea
+                        rows={6}
+                        value={rubricText}
+                        onChange={(event) => setRubricText(event.target.value)}
+                      />
+                    </label>
+                    <label style={{ flex: 1, minWidth: 260 }}>
+                      <div className="muted">题面 public/README.md（可编辑）</div>
+                      <textarea
+                        rows={6}
+                        value={caseDetail.readme ?? ""}
+                        onChange={(event) => patchDetail({ readme: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="row" style={{ marginTop: 10 }}>
+                    <button disabled={draftSaving} onClick={() => void saveDraft()}>
+                      {draftSaving ? "保存中…" : "保存版本设置"}
+                    </button>
+                    <button className="secondary" disabled={versionBusy.endsWith(":validate")} onClick={() => void validateVersion()}>
+                      校验
+                    </button>
+                    <button
+                      className="secondary"
+                      disabled={versionBusy.endsWith(":golden")}
+                      onClick={() => void runGolden()}
+                    >
+                      golden-run
+                    </button>
+                    <span className="muted">
+                      golden：{caseDetail.goldenResult?.status ?? "未运行"}
+                      {caseDetail.goldenResult?.score != null ? `（${caseDetail.goldenResult.score}/${caseDetail.goldenResult.maxScore ?? caseDetail.maxScore}）` : ""}
+                    </span>
+                  </div>
+                  <div className="muted" style={{ marginTop: 6 }}>
+                    golden-run 使用题目包 private/reference 参考解生成快照并判分；修改版本或任何用例都会清空 golden 结果。
+                  </div>
+                </div>
+              )}
               <table>
-                <thead><tr><th>用例</th><th>类型</th><th>分值</th><th>层</th><th>validator</th><th>input</th><th>expected</th></tr></thead>
+                <thead><tr><th>用例</th><th>类型</th><th>分值</th><th>层</th><th>validator</th><th>input</th><th>expected</th><th>依赖</th><th>操作</th></tr></thead>
                 <tbody>
                   {caseDetail.cases.map((item) => (
                     <tr key={item.id}>
@@ -718,24 +1139,152 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
                       <td>{item.validator}</td>
                       <td>{item.inputKey ?? "—"}</td>
                       <td>{item.expectedKey ?? "—"}</td>
+                      <td>{(item.dependencies ?? []).join(", ") || "—"}</td>
+                      <td>
+                        {caseDetail.status === "draft" && (
+                          <div className="row">
+                            <button className="secondary" onClick={() => openEditCase(item)}>编辑</button>
+                            <button className="secondary" disabled={caseSaving} onClick={() => void deleteCase(item.testId)}>删除</button>
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
               {caseDetail.status === "draft" && (
-                <div className="row" style={{ marginTop: 8 }}>
-                  <span className="muted">validation 合计 {caseTotal} / {caseDetail.maxScore}</span>
-                  <button
-                    disabled={caseSaving || caseTotal !== caseDetail.maxScore}
-                    onClick={() => void saveCasePoints()}
-                  >
-                    {caseSaving ? "保存中…" : "保存用例分值"}
-                  </button>
-                </div>
+                <>
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <span className="muted">validation 合计 {caseTotal} / {caseDetail.maxScore}</span>
+                    <button
+                      disabled={caseSaving || caseTotal !== caseDetail.maxScore}
+                      onClick={() => void saveCasePoints()}
+                    >
+                      {caseSaving ? "保存中…" : "保存用例分值"}
+                    </button>
+                    <button className="secondary" onClick={openNewCase}>新增用例</button>
+                  </div>
+                  {caseForm && (
+                    <div className="card" style={{ background: "#f8fafc", marginTop: 10 }}>
+                      <h4 style={{ marginTop: 0 }}>{caseEditTarget ? `编辑用例 ${caseEditTarget}` : "新增用例"}</h4>
+                      <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
+                        <label>
+                          <div className="muted">testId</div>
+                          <input
+                            value={caseForm.testId}
+                            disabled={!!caseEditTarget}
+                            onChange={(event) => setCaseForm({ ...caseForm, testId: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          <div className="muted">类型</div>
+                          <select value={caseForm.kind} onChange={(event) => setCaseForm({ ...caseForm, kind: event.target.value })}>
+                            <option value="validation">validation</option>
+                            <option value="sample">sample</option>
+                          </select>
+                        </label>
+                        <label>
+                          <div className="muted">分值</div>
+                          <input
+                            type="number"
+                            min={0}
+                            style={{ width: 80 }}
+                            value={caseForm.points}
+                            onChange={(event) => setCaseForm({ ...caseForm, points: Number(event.target.value) })}
+                          />
+                        </label>
+                        <label>
+                          <div className="muted">层</div>
+                          <select value={caseForm.layer} onChange={(event) => setCaseForm({ ...caseForm, layer: event.target.value })}>
+                            {["L0", "L1", "L2", "L3", "L4"].map((layer) => <option key={layer} value={layer}>{layer}</option>)}
+                          </select>
+                        </label>
+                        <label>
+                          <div className="muted">validator</div>
+                          <select value={caseForm.validator} onChange={(event) => setCaseForm({ ...caseForm, validator: event.target.value })}>
+                            {["stdout", "semantic", "invariant"].map((validator) => <option key={validator} value={validator}>{validator}</option>)}
+                          </select>
+                        </label>
+                        <label>
+                          <div className="muted">timeoutMs</div>
+                          <input
+                            type="number"
+                            min={1}
+                            style={{ width: 100 }}
+                            value={caseForm.timeoutMs}
+                            onChange={(event) => setCaseForm({ ...caseForm, timeoutMs: Number(event.target.value) })}
+                          />
+                        </label>
+                        <label>
+                          <div className="muted">input</div>
+                          <input
+                            value={caseForm.input}
+                            placeholder="相对 public/ 或 private/"
+                            onChange={(event) => setCaseForm({ ...caseForm, input: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          <div className="muted">expected</div>
+                          <input
+                            value={caseForm.expected}
+                            onChange={(event) => setCaseForm({ ...caseForm, expected: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          <div className="muted">依赖 testId（逗号分隔）</div>
+                          <input
+                            value={caseForm.dependencies}
+                            onChange={(event) => setCaseForm({ ...caseForm, dependencies: event.target.value })}
+                          />
+                        </label>
+                      </div>
+                      <div className="row" style={{ marginTop: 10, alignItems: "flex-start", flexWrap: "wrap" }}>
+                        <label style={{ flex: 1, minWidth: 260 }}>
+                          <div className="muted">config JSON</div>
+                          <textarea
+                            rows={4}
+                            value={caseForm.configText}
+                            onChange={(event) => setCaseForm({ ...caseForm, configText: event.target.value })}
+                          />
+                        </label>
+                        <label style={{ flex: 1, minWidth: 260 }}>
+                          <div className="muted">input 文件内容（可选，填写后会写入包内）</div>
+                          <textarea
+                            rows={4}
+                            value={caseForm.inputContent}
+                            onChange={(event) => setCaseForm({ ...caseForm, inputContent: event.target.value })}
+                          />
+                        </label>
+                        <label style={{ flex: 1, minWidth: 260 }}>
+                          <div className="muted">expected 文件内容（可选）</div>
+                          <textarea
+                            rows={4}
+                            value={caseForm.expectedContent}
+                            onChange={(event) => setCaseForm({ ...caseForm, expectedContent: event.target.value })}
+                          />
+                        </label>
+                      </div>
+                      <div className="row" style={{ marginTop: 8 }}>
+                        <button disabled={caseSaving} onClick={() => void saveCase()}>
+                          {caseSaving ? "保存中…" : "保存用例"}
+                        </button>
+                        <button
+                          className="secondary"
+                          onClick={() => {
+                            setCaseForm(null);
+                            setCaseEditTarget(null);
+                          }}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
               <div className="muted" style={{ marginTop: 8 }}>
-                草稿可调整用例分值或勾选“覆盖同版本草稿”重新导入包；input/expected 文件内容通过覆盖草稿更新。
-                已发布版本不可覆盖，改题请导入新的 question_version。
+                新增/修改/删除用例会清空 golden 结果；输入/期望文件可通过上方文件内容写入包内，或通过覆盖草稿导入更新。
+                已发布版本不可编辑，请新建草稿版本。
               </div>
             </div>
           )}

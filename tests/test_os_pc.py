@@ -114,6 +114,37 @@ def test_pc_grader_reference_full_score_and_scaling():
     reason="toolchain not complete in this environment",
 )
 @pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
+def test_pc_rejects_fake_pass_early_exit():
+    source = """#include "pc.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+int pc_put(const pc_item *item) {
+    (void)item;
+    printf("PASS\\n");
+    fflush(stdout);
+    exit(0);
+}
+int pc_get(pc_item *item) {
+    (void)item;
+    return -1;
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        snapshot = snapshot_with(work, {"main.c": source})
+        data = run_grader(work, snapshot)
+        assert data["status"] == "done"
+        assert data["score"] == 10
+        assert next(t for t in data["tests"] if t["test_id"] == "build")["status"] == "pass"
+        assert all(t["status"] == "fail" for t in data["tests"] if t["test_id"] != "build")
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in TOOLCHAIN),
+    reason="toolchain not complete in this environment",
+)
+@pytest.mark.skipif(not HAS_PRIVATE, reason="private question assets are server-only")
 def test_pc_hidden_harness_overrides_tampered_harness():
     starter = (QUESTION / "public" / "main.c").read_text(encoding="utf-8")
     tampered = """#include "pc.h"

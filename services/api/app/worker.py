@@ -176,6 +176,13 @@ def reap_grade_events() -> int:
 
 
 def add_event(db: Session, run_id, event_type: str, student: dict, teacher: dict | None = None) -> int:
+    # Event writers for one run must be serialized.  Sessions are configured
+    # with autoflush=False, so allocating seq from a query without flushing
+    # would let two events in the same transaction receive the same number.
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:key AS text), 0))"),
+        {"key": f"ospilot:grade-event:{run_id}"},
+    )
     seq = (
         db.query(func.coalesce(func.max(GradeEvent.seq), 0))
         .filter(GradeEvent.grade_run_id == run_id)
@@ -191,6 +198,9 @@ def add_event(db: Session, run_id, event_type: str, student: dict, teacher: dict
             teacher_payload={**(teacher or student), "seq": seq},
         )
     )
+    # Make the inserted event visible to the next max(seq) query in this
+    # transaction before the caller commits.
+    db.flush()
     return seq
 
 

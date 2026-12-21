@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -12,7 +13,7 @@ import tempfile
 import threading
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional
 
 import docker
@@ -98,6 +99,7 @@ def safe_image_ref(value: str, fallback: str, label: str = "image") -> str:
 
 TERMINAL_PORT = 7681
 IDE_PORT = 8443
+MAKEFILE_VARIANTS = {"GNUmakefile", "makefile", "Makefile"}
 
 
 class SandboxCreate(BaseModel):
@@ -113,6 +115,15 @@ class SandboxCreate(BaseModel):
 
 class SnapshotRequest(BaseModel):
     pass
+
+
+class WorkspaceFileWriteRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=512)
+    content: str = Field(max_length=2_000_000)
+
+
+class SandboxRunRequest(BaseModel):
+    sample_id: Optional[str] = Field(default=None, max_length=128)
 
 
 class GradeRequest(BaseModel):
@@ -239,6 +250,239 @@ def prepare_workspace(user_id: str, assignment_question_id: str, question_versio
             shutil.copytree(public_dir, ws, dirs_exist_ok=True)
     chown_tree(ws)
     return ws
+
+
+MAX_EDIT_FILE_BYTES = 1_000_000
+MAX_PREVIEW_RUN_SECONDS = 10
+
+
+def workspace_for_container(container) -> tuple[Path, dict, str]:
+    labels = container.labels or {}
+    ws_text = labels.get("ospilot.workspace_path")
+    qvid = str(labels.get("ospilot.question_version_id", ""))
+    if not ws_text:
+        raise HTTPException(status_code=500, detail="workspace label missing")
+    validate_uuid(qvid, "question_version_id")
+    ws = Path(ws_text).resolve()
+    root = WORKSPACE_ROOT.resolve()
+    if ws == root or root not in ws.parents:
+        raise HTTPException(status_code=400, detail="invalid workspace")
+    return ws, labels, qvid
+
+
+def load_question_manifest(question_version_id: str) -> dict:
+    manifest_path = LABS_ROOT / question_version_id / "question.yaml"
+    if not manifest_path.is_file():
+        raise HTTPException(status_code=404, detail="question package not found")
+    try:
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"question.yaml is invalid: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise HTTPException(status_code=400, detail="question.yaml is invalid")
+    return manifest
+
+
+def workspace_relative_path(value: str) -> str:
+    raw = str(value or "").strip()
+    if not raw or "\x00" in raw or "\\" in raw or raw.startswith("/"):
+        raise HTTPException(status_code=400, detail="invalid workspace path")
+    pure = PurePosixPath(raw)
+    if not pure.parts or any(part in {"", ".", ".."} for part in pure.parts):
+        raise HTTPException(status_code=400, detail="invalid workspace path")
+    return pure.as_posix()
+
+
+def workspace_target(ws: Path, value: str) -> tuple[Path, str]:
+    rel = workspace_relative_path(value)
+    target = (ws / rel).resolve()
+    if target != ws and ws not in target.parents:
+        raise HTTPException(status_code=400, detail="invalid workspace path")
+    current = ws
+    for part in PurePosixPath(rel).parts:
+        current = current / part
+        if current.is_symlink():
+            raise HTTPException(status_code=400, detail="symlinks are not allowed")
+    return target, rel
+
+
+def workspace_file_read_only(manifest: dict, rel_path: str) -> bool:
+    pure = PurePosixPath(rel_path)
+    build = manifest.get("build") if isinstance(manifest.get("build"), dict) else {}
+    if pure.name in MAKEFILE_VARIANTS and not bool(build.get("student_may_change_makefile", False)):
+        return True
+    if pure.as_posix() == "README.md":
+        return True
+    if pure.parts and pure.parts[0] == "samples":
+        return True
+    return False
+
+
+def build_workspace_tree(ws: Path, manifest: dict) -> list[dict]:
+    build = manifest.get("build") if isinstance(manifest.get("build"), dict) else {}
+    binary_name = str(build.get("binary") or "sched")
+    skip_names = {".git", "__pycache__", binary_name, binary_name + ".exe"}
+
+    def walk(directory: Path) -> list[dict]:
+        entries: list[dict] = []
+        try:
+            children = list(directory.iterdir())
+        except OSError:
+            return entries
+        children.sort(key=lambda item: (0 if item.is_dir() else 1, item.name.lower()))
+        for child in children:
+            if child.is_symlink():
+                continue
+            if child.is_dir():
+                if child.name in skip_names:
+                    continue
+                rel = child.relative_to(ws).as_posix()
+                entries.append(
+                    {
+                        "name": child.name,
+                        "path": rel,
+                        "type": "dir",
+                        "readOnly": False,
+                        "children": walk(child),
+                    }
+                )
+            elif child.is_file():
+                if child.name in skip_names or child.suffix in {".o", ".a", ".so"}:
+                    continue
+                rel = child.relative_to(ws).as_posix()
+                entries.append(
+                    {
+                        "name": child.name,
+                        "path": rel,
+                        "type": "file",
+                        "readOnly": workspace_file_read_only(manifest, rel),
+                        "size": child.stat().st_size,
+                    }
+                )
+        return entries
+
+    return walk(ws)
+
+
+def read_workspace_text(target: Path) -> str:
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="file not found")
+    if target.stat().st_size > MAX_EDIT_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="file is too large to edit")
+    data = target.read_bytes()
+    if b"\x00" in data:
+        raise HTTPException(status_code=400, detail="binary files are not editable")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="file is not valid UTF-8") from exc
+
+
+def write_workspace_text(target: Path, manifest: dict, rel_path: str, content: str) -> int:
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="file not found")
+    if workspace_file_read_only(manifest, rel_path):
+        raise HTTPException(status_code=403, detail="file is read-only")
+    encoded = content.encode("utf-8")
+    if len(encoded) > MAX_EDIT_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="file is too large to edit")
+    tmp = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
+    try:
+        tmp.write_bytes(encoded)
+        os.chmod(tmp, 0o644)
+        os.chown(tmp, 1000, 1000)
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+    return len(encoded)
+
+
+def reset_workspace_contents(ws: Path, question_version_id: str) -> None:
+    public_dir = LABS_ROOT / question_version_id / "public"
+    if not public_dir.is_dir():
+        raise HTTPException(status_code=400, detail="question public directory is missing")
+    for child in list(ws.iterdir()):
+        if child.is_symlink() or child.is_file():
+            child.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(child, ignore_errors=False)
+    shutil.copytree(public_dir, ws, dirs_exist_ok=True)
+    chown_tree(ws)
+
+
+def sample_command(manifest: dict, sample_id: Optional[str]) -> tuple[Optional[dict], list[str], Optional[str]]:
+    samples = manifest.get("samples") if isinstance(manifest.get("samples"), list) else []
+    sample = None
+    if sample_id:
+        sample = next((item for item in samples if isinstance(item, dict) and str(item.get("id")) == sample_id), None)
+        if sample is None:
+            raise HTTPException(status_code=404, detail="sample not found")
+    elif samples and isinstance(samples[0], dict):
+        sample = samples[0]
+    config = sample.get("config") if sample and isinstance(sample.get("config"), dict) else {}
+    args: list[str] = []
+    argv = config.get("argv")
+    if isinstance(argv, list) and argv:
+        args = [str(item) for item in argv]
+    elif config.get("policy") is not None:
+        args = [str(config["policy"])]
+        if config.get("quantum") is not None:
+            args.append(str(config["quantum"]))
+    input_path = None
+    if sample and sample.get("input"):
+        input_path = workspace_relative_path(str(sample["input"]))
+    return sample, args, input_path
+
+
+def run_preview_command(container, ws: Path, manifest: dict, sample_id: Optional[str]) -> dict:
+    build = manifest.get("build") if isinstance(manifest.get("build"), dict) else {}
+    binary_name = str(build.get("binary") or "sched")
+    if not binary_name or PurePosixPath(binary_name).name != binary_name or binary_name in {".", ".."}:
+        raise HTTPException(status_code=400, detail="invalid program name")
+    binary = ws / binary_name
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise HTTPException(status_code=409, detail="program is not built")
+
+    sample, args, input_path = sample_command(manifest, sample_id)
+    command = "exec " + shlex.quote("./" + binary_name)
+    if args:
+        command += " " + " ".join(shlex.quote(item) for item in args)
+    if input_path:
+        target, _ = workspace_target(ws, input_path)
+        if not target.is_file():
+            raise HTTPException(status_code=409, detail="sample input not found")
+        command += " < " + shlex.quote(input_path)
+
+    timeout_s = MAX_PREVIEW_RUN_SECONDS
+    try:
+        result = container.exec_run(
+            ["timeout", f"{timeout_s}s", "sh", "-c", command],
+            user="1000:1000",
+            workdir="/workspace",
+            environment={"HOME": "/workspace"},
+            demux=True,
+        )
+    except DockerException as exc:
+        raise HTTPException(status_code=503, detail="sandbox exec failed") from exc
+    exit_code = result.exit_code
+    output = result.output
+    if isinstance(output, tuple):
+        stdout_bytes, stderr_bytes = output
+    else:
+        stdout_bytes, stderr_bytes = output, b""
+    mark_activity(str((container.labels or {}).get("ospilot.session_id", "")))
+    return {
+        "sample_id": str(sample.get("id")) if sample and sample.get("id") is not None else None,
+        "command": command,
+        "args": args,
+        "input": input_path,
+        "exit_code": exit_code,
+        "timed_out": exit_code == 124,
+        "timeout_seconds": timeout_s,
+        "stdout": (stdout_bytes or b"").decode("utf-8", errors="replace")[:65536],
+        "stderr": (stderr_bytes or b"").decode("utf-8", errors="replace")[:65536],
+    }
 
 
 def find_free_port() -> int:
@@ -491,6 +735,79 @@ def compile_sandbox(session_id: str) -> dict:
         "stdout": stdout,
         "stderr": stderr,
     }
+
+
+@app.get("/v1/sandboxes/{session_id}/files", dependencies=[Depends(require_token)])
+def list_sandbox_files(session_id: str) -> dict:
+    sid = validate_uuid(session_id, "session_id")
+    container = get_sandbox_container(sid)
+    if container is None:
+        raise HTTPException(status_code=404, detail="sandbox not found")
+    ws, _, qvid = workspace_for_container(container)
+    manifest = load_question_manifest(qvid)
+    mark_activity(sid)
+    return {"root": "/workspace", "entries": build_workspace_tree(ws, manifest)}
+
+
+@app.get("/v1/sandboxes/{session_id}/file", dependencies=[Depends(require_token)])
+def read_sandbox_file(session_id: str, path: str) -> dict:
+    sid = validate_uuid(session_id, "session_id")
+    container = get_sandbox_container(sid)
+    if container is None:
+        raise HTTPException(status_code=404, detail="sandbox not found")
+    ws, _, qvid = workspace_for_container(container)
+    manifest = load_question_manifest(qvid)
+    target, rel = workspace_target(ws, path)
+    content = read_workspace_text(target)
+    mark_activity(sid)
+    return {
+        "path": rel,
+        "content": content,
+        "readOnly": workspace_file_read_only(manifest, rel),
+        "size": target.stat().st_size,
+    }
+
+
+@app.put("/v1/sandboxes/{session_id}/file", dependencies=[Depends(require_token)])
+def write_sandbox_file(session_id: str, payload: WorkspaceFileWriteRequest) -> dict:
+    sid = validate_uuid(session_id, "session_id")
+    container = get_sandbox_container(sid)
+    if container is None:
+        raise HTTPException(status_code=404, detail="sandbox not found")
+    ws, _, qvid = workspace_for_container(container)
+    manifest = load_question_manifest(qvid)
+    target, rel = workspace_target(ws, payload.path)
+    size = write_workspace_text(target, manifest, rel, payload.content)
+    mark_activity(sid)
+    return {
+        "ok": True,
+        "path": rel,
+        "readOnly": workspace_file_read_only(manifest, rel),
+        "size": size,
+    }
+
+
+@app.post("/v1/sandboxes/{session_id}/run", dependencies=[Depends(require_token)])
+def run_sandbox_preview(session_id: str, payload: SandboxRunRequest | None = None) -> dict:
+    sid = validate_uuid(session_id, "session_id")
+    container = get_sandbox_container(sid)
+    if container is None:
+        raise HTTPException(status_code=404, detail="sandbox not found")
+    ws, _, qvid = workspace_for_container(container)
+    manifest = load_question_manifest(qvid)
+    return run_preview_command(container, ws, manifest, payload.sample_id if payload else None)
+
+
+@app.post("/v1/sandboxes/{session_id}/reset", dependencies=[Depends(require_token)])
+def reset_sandbox_workspace(session_id: str) -> dict:
+    sid = validate_uuid(session_id, "session_id")
+    container = get_sandbox_container(sid)
+    if container is None:
+        raise HTTPException(status_code=404, detail="sandbox not found")
+    ws, _, qvid = workspace_for_container(container)
+    reset_workspace_contents(ws, qvid)
+    mark_activity(sid)
+    return {"ok": True, "root": "/workspace"}
 
 
 @app.post("/v1/sandboxes/{session_id}/snapshot", dependencies=[Depends(require_token)])

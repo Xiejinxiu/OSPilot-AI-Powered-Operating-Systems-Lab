@@ -32,8 +32,13 @@ from .agent_client import (
     delete_sandbox,
     golden_run,
     health_sandbox,
+    read_workspace_file,
+    reset_sandbox_workspace,
+    run_sandbox,
     snapshot_sandbox,
     stop_sandbox,
+    workspace_files,
+    write_workspace_file,
 )
 from .config import get_settings, validate_runtime_secrets
 from .db import SessionLocal
@@ -216,6 +221,16 @@ class SubmitRequest(BaseModel):
     assignment_question_id: uuid.UUID = Field(alias="assignmentQuestionId")
     lab_session_id: uuid.UUID = Field(alias="labSessionId")
     idempotency_key: str = Field(alias="idempotencyKey", min_length=1, max_length=128)
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class WorkspaceFileWriteRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=512)
+    content: str = Field(max_length=2_000_000)
+
+
+class WorkspaceRunRequest(BaseModel):
+    sample_id: Optional[str] = Field(default=None, alias="sampleId", max_length=128)
     model_config = ConfigDict(populate_by_name=True)
 
 
@@ -586,6 +601,8 @@ def session_view(session: LabSession, ticket: str | None = None) -> dict:
         "gdbEnabled": session.gdb_enabled,
         "status": session.status,
         "nodeId": session.node_id,
+        "createdAt": iso(session.created_at),
+        "updatedAt": iso(session.updated_at),
     }
     if ticket:
         data["terminalUrl"] = terminal_url(session.id, ticket)
@@ -632,20 +649,19 @@ def build_run_view(db: Session, run: GradeRun, teacher_view: bool) -> dict:
         "createdAt": iso(run.queued_at),
         "finishedAt": iso(run.finished_at),
     }
-    if teacher_view:
-        data["tests"] = [
-            {
-                "testId": t.test_id,
-                "kind": t.kind,
-                "layer": t.layer,
-                "status": t.status,
-                "points": t.points,
-                "maxPoints": t.max_points,
-                "message": t.message,
-                "detail": t.detail,
-            }
-            for t in results
-        ]
+    data["tests"] = [
+        {
+            "testId": t.test_id,
+            "kind": t.kind,
+            "layer": t.layer,
+            "status": t.status,
+            "points": t.points,
+            "maxPoints": t.max_points,
+            "message": t.message,
+            **({"detail": t.detail} if teacher_view else {}),
+        }
+        for t in results
+    ]
     return data
 
 
@@ -2176,6 +2192,29 @@ def assignment_question_detail(
         .order_by(QuestionCase.ordinal.asc())
         .all()
     )
+    lab_dir = Path(qv.package_path) if qv.package_path else Path(settings.labs_root) / str(qv.id)
+    readme = None
+    binary = "sched"
+    build_command: list[str] = ["make"]
+    sample_id = None
+    try:
+        readme_path = lab_dir / "public" / "README.md"
+        if readme_path.is_file():
+            readme = readme_path.read_text(encoding="utf-8")[:200000]
+        manifest_path = lab_dir / "question.yaml"
+        if manifest_path.is_file():
+            manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(manifest, dict):
+                build = manifest.get("build") if isinstance(manifest.get("build"), dict) else {}
+                binary = str(build.get("binary") or binary)
+                cmd = build.get("cmd")
+                if isinstance(cmd, list) and cmd and all(isinstance(item, str) for item in cmd):
+                    build_command = cmd
+                manifest_samples = manifest.get("samples")
+                if isinstance(manifest_samples, list) and manifest_samples and isinstance(manifest_samples[0], dict):
+                    sample_id = str(manifest_samples[0].get("id")) if manifest_samples[0].get("id") else None
+    except Exception:
+        pass
     return {
         "assignmentId": str(a.id),
         "assignmentQuestionId": str(aq.id),
@@ -2189,6 +2228,10 @@ def assignment_question_detail(
             {"testId": c.test_id, "inputKey": c.input_key, "expectedKey": c.expected_key}
             for c in samples
         ],
+        "readme": readme,
+        "binary": binary,
+        "buildCommand": build_command,
+        "sampleId": sample_id,
     }
 
 
@@ -2885,6 +2928,22 @@ def _can_access_session(db: Session, user: User, session: LabSession) -> bool:
     return session.user_id == user.id or bool(current_role_set(db, user.id) & {"teacher", "admin"})
 
 
+def _workbench_session(db: Session, user: User, session_id: uuid.UUID) -> LabSession:
+    session = db.get(LabSession, session_id)
+    if not session or session.user_id != user.id:
+        raise HTTPException(status_code=404, detail="session not found")
+    if session.status not in {"ready", "idle"}:
+        raise HTTPException(status_code=409, detail="session is not running")
+    return session
+
+
+def _touch_session(db: Session, session: LabSession) -> None:
+    now = now_utc()
+    if not session.updated_at or now - as_utc(session.updated_at) >= timedelta(seconds=30):
+        session.updated_at = now
+        db.commit()
+
+
 def _process_view(process: SessionProcess, staff: bool) -> dict:
     limit = 65536 if staff else 4096
     return {
@@ -2930,6 +2989,101 @@ def compile_session(
     return _process_view(process, staff)
 
 
+@app.get("/api/v1/sessions/{session_id}/workspace")
+def session_workspace(
+    session_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = _workbench_session(db, user, session_id)
+    data = workspace_files(str(session.id), node_id=session.node_id or "A")
+    _touch_session(db, session)
+    return data
+
+
+@app.get("/api/v1/sessions/{session_id}/workspace/file")
+def session_workspace_file(
+    session_id: uuid.UUID,
+    path: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = _workbench_session(db, user, session_id)
+    data = read_workspace_file(str(session.id), path, node_id=session.node_id or "A")
+    _touch_session(db, session)
+    return data
+
+
+@app.put("/api/v1/sessions/{session_id}/workspace/file")
+def save_session_workspace_file(
+    session_id: uuid.UUID,
+    payload: WorkspaceFileWriteRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = _workbench_session(db, user, session_id)
+    data = write_workspace_file(
+        str(session.id),
+        payload.path,
+        payload.content,
+        node_id=session.node_id or "A",
+    )
+    _touch_session(db, session)
+    return data
+
+
+@app.post("/api/v1/sessions/{session_id}/workspace/reset")
+def reset_session_workspace(
+    session_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = _workbench_session(db, user, session_id)
+    data = reset_sandbox_workspace(str(session.id), node_id=session.node_id or "A")
+    _touch_session(db, session)
+    return data
+
+
+@app.post("/api/v1/sessions/{session_id}/run")
+def run_session(
+    session_id: uuid.UUID,
+    payload: WorkspaceRunRequest | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = _workbench_session(db, user, session_id)
+    compile_data = compile_session(session_id, user, db)
+    if compile_data.get("exitCode") != 0 or compile_data.get("timedOut"):
+        _touch_session(db, session)
+        return {"stage": "compile", "compile": compile_data, "run": None}
+    result = run_sandbox(
+        str(session.id),
+        payload.sample_id if payload else None,
+        node_id=session.node_id or "A",
+    )
+    command = result.get("command") or []
+    staff = bool(current_role_set(db, user.id) & {"teacher", "admin"})
+    run_process = SessionProcess(
+        session_id=session.id,
+        generation=session.generation,
+        kind="run",
+        command=["timeout", f"{result.get('timeout_seconds', 10)}s", "sh", "-c", str(command)],
+        exit_code=result.get("exit_code"),
+        stdout=str(result.get("stdout") or "")[:65536],
+        stderr=str(result.get("stderr") or "")[:65536],
+        timed_out=bool(result.get("timed_out")),
+    )
+    db.add(run_process)
+    session.updated_at = now_utc()
+    db.commit()
+    return {
+        "stage": "run",
+        "sampleId": result.get("sample_id"),
+        "compile": compile_data,
+        "run": _process_view(run_process, staff),
+    }
+
+
 @app.get("/api/v1/sessions/{session_id}/processes")
 def list_session_processes(
     session_id: uuid.UUID,
@@ -2941,7 +3095,7 @@ def list_session_processes(
         raise HTTPException(status_code=404, detail="session not found")
     processes = (
         db.query(SessionProcess)
-        .filter(SessionProcess.session_id == session.id, SessionProcess.kind == "compile")
+        .filter(SessionProcess.session_id == session.id, SessionProcess.kind.in_(["compile", "run"]))
         .order_by(SessionProcess.created_at.desc())
         .limit(20)
         .all()

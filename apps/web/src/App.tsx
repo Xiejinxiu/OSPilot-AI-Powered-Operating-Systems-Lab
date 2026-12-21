@@ -5,6 +5,7 @@ import StudentAppealPanel from "./StudentAppeals";
 import StudentExports from "./StudentExports";
 import AdminWorkspace from "./AdminWorkspace";
 import TeacherWorkspace from "./TeacherWorkspace";
+import ExperimentWorkspace from "./ExperimentWorkspace";
 
 type Role = "student" | "teacher" | "admin";
 
@@ -289,6 +290,7 @@ function App() {
   const [grades, setGrades] = useState<MyGrade[]>([]);
   const [eventStatus, setEventStatus] = useState("");
   const [adminView, setAdminView] = useState(false);
+  const [activeQuestion, setActiveQuestion] = useState<{ assignment: AssignmentDetail; question: Question } | null>(null);
   const [compileResults, setCompileResults] = useState<Record<string, CompileResult>>({});
   const [compiling, setCompiling] = useState<Record<string, boolean>>({});
   const streamRef = useRef<AbortController | null>(null);
@@ -462,6 +464,7 @@ function App() {
     setSessionModes({});
     setSubmission(null);
     setAdminView(false);
+    setActiveQuestion(null);
     setCompileResults({});
   };
 
@@ -471,6 +474,22 @@ function App() {
 
   const isTeacher = user.roles.includes("teacher") || user.roles.includes("admin");
   const isStudent = user.roles.includes("student");
+
+  if (isStudent && !isTeacher && activeQuestion) {
+    return (
+      <ExperimentWorkspace
+        key={activeQuestion.question.assignmentQuestionId}
+        user={{ displayName: user.displayName, username: user.username, roles: user.roles }}
+        assignment={activeQuestion.assignment}
+        question={activeQuestion.question}
+        onExit={() => {
+          setActiveQuestion(null);
+          void loadAll(user);
+        }}
+        onLogout={logout}
+      />
+    );
+  }
 
   return (
     <div className="page">
@@ -501,7 +520,7 @@ function App() {
             <div className="row space">
               <div>
                 <h2 style={{ margin: 0 }}>作业</h2>
-            <div className="muted">开始终端 → 在容器内编辑/编译 → 提交并等待判分</div>
+            <div className="muted">进入实验工作台 → 编辑/运行/提交 → 查看评测结果</div>
           </div>
           <button className="secondary" onClick={() => loadAll(user)}>刷新</button>
         </div>
@@ -539,132 +558,54 @@ function App() {
               </div>
             </div>
           </div>
-          {assignment.questions.map((question) => {
-            const session = sessions[question.assignmentQuestionId];
-            const mode = sessionModes[question.assignmentQuestionId] ?? session?.mode ?? "terminal";
-            const startLabel = session
-              ? (session.mode === mode ? "刷新入口" : (mode === "ide" ? "切换到 IDE" : "切换到终端"))
-              : (mode === "ide" ? "启动 IDE" : "开始终端");
-            return (
-              <div key={question.assignmentQuestionId} style={{ borderTop: "1px solid #e2e8f0", marginTop: 16, paddingTop: 16 }}>
-                <div className="row space">
-                  <div>
-                    <strong>{question.title}</strong>
-                    <div className="muted">满分 {question.maxScore} · gdb {question.gdbRequired ? "必需" : "可选"}</div>
-                  </div>
-                  {isStudent && (
-                    <div className="row">
-                      <label title="终端使用 ttyd；IDE 使用 code-server">
-                        模式
-                        <select
-                          value={mode}
-                          onChange={(event) => {
-                            const nextMode = event.target.value;
-                            setSessionModes((prev) => ({ ...prev, [question.assignmentQuestionId]: nextMode }));
-                          }}
-                          style={{ marginLeft: 6 }}
-                        >
-                          <option value="terminal">终端</option>
-                          <option value="ide">IDE</option>
-                        </select>
-                      </label>
-                      <label className="row" title="开启 SYS_PTRACE 并重建会话代次">
-                        <input
-                          type="checkbox"
-                          checked={gdbFlags[question.assignmentQuestionId] ?? false}
-                          onChange={(event) => {
-                            const checked = event.target.checked;
-                            setGdbFlags((prev) => ({ ...prev, [question.assignmentQuestionId]: checked }));
-                          }}
-                        />
-                        gdb
-                      </label>
-                      <button onClick={() => startSession(question.assignmentQuestionId, gdbFlags[question.assignmentQuestionId] ?? false, mode)}>
-                        {startLabel}
-                      </button>
-                      <button
-                        className="secondary"
-                        disabled={!session}
-                        onClick={() => {
-                          if (session?.terminalUrl) window.open(session.terminalUrl, "_blank", "noopener");
-                        }}
-                      >
-                        {session?.mode === "ide" || (!session && mode === "ide") ? "打开 IDE" : "打开终端"}
-                      </button>
-                      <button
-                        className="secondary"
-                        disabled={!session || !!compiling[question.assignmentQuestionId]}
-                        onClick={() => void compile(question.assignmentQuestionId)}
-                      >
-                        {compiling[question.assignmentQuestionId] ? "编译中…" : "编译"}
-                      </button>
-                      <button
-                        disabled={!session || ["queued", "preparing", "running"].includes(eventStatus)}
-                        onClick={() => submit(question.assignmentQuestionId)}
-                      >
-                        提交
-                      </button>
-                      <button
-                        className="secondary"
-                        onClick={() => void openLatestSubmission(assignment.id, question.assignmentQuestionId)}
-                      >
-                        最近提交 / 申诉
-                      </button>
-                    </div>
-                  )}
+          {assignment.questions.map((question) => (
+            <div key={question.assignmentQuestionId} style={{ borderTop: "1px solid #e2e8f0", marginTop: 16, paddingTop: 16 }}>
+              <div className="row space">
+                <div>
+                  <strong>{question.title}</strong>
+                  <div className="muted">满分 {question.maxScore} · gdb {question.gdbRequired ? "必需" : "可选"}</div>
                 </div>
-                {session?.terminalUrl && (
-                  <div style={{ marginTop: 10 }}>
-                    <a href={session.terminalUrl} target="_blank" rel="noreferrer">
-                      在新的浏览器标签打开{session.mode === "ide" ? " IDE" : "终端"}（入口 60 秒内有效）
-                    </a>
-                    <div className="muted">会话状态：{session.status} · mode {session.mode} · generation {session.generation}</div>
+                {isStudent && (
+                  <div className="row">
+                    <button onClick={() => setActiveQuestion({ assignment, question })}>
+                      进入实验工作台
+                    </button>
+                    <button
+                      className="secondary"
+                      onClick={() => void openLatestSubmission(assignment.id, question.assignmentQuestionId)}
+                    >
+                      最近提交 / 申诉
+                    </button>
                   </div>
-                )}
-                {compileResults[question.assignmentQuestionId] && (
-                  <div style={{ marginTop: 10 }}>
-                    <div className="row space">
-                      <strong>编译输出</strong>
-                      <span className="muted">
-                        exit {compileResults[question.assignmentQuestionId].exitCode ?? "-"}
-                        {compileResults[question.assignmentQuestionId].timedOut ? " · 超时" : ""}
-                        {compileResults[question.assignmentQuestionId].truncated ? " · 已截断" : ""}
-                      </span>
-                    </div>
-                    <pre style={{ maxHeight: 260, overflow: "auto", background: "#0f172a", color: "#e2e8f0", padding: 10, borderRadius: 6 }}>
-                      {compileResults[question.assignmentQuestionId].stdout}
-                      {compileResults[question.assignmentQuestionId].stderr}
-                    </pre>
-                  </div>
-                )}
-                {submission && submission.assignmentQuestionId === question.assignmentQuestionId && submission.run && (
-                  <div className="result">
-                    <div className="row space">
-                      <div>
-                        <span className="chip">提交 #{submission.attemptNo}</span>
-                        <span className="chip">{eventStatus || submission.run.status}</span>
-                      </div>
-                    </div>
-                    <div className="row" style={{ marginTop: 10 }}>
-                      <div className="score">{submission.run.score ?? "—"}<span style={{ fontSize: 16 }}> / {submission.run.maxScore}</span></div>
-                      <div className="muted">
-                        通过 {submission.run.validationsPassed}/{submission.run.validationsTotal} 项 validation
-                      </div>
-                    </div>
-                    {submission.run.compileError && (
-                      <>
-                        <div style={{ marginTop: 10, fontWeight: 600 }}>编译错误</div>
-                        <pre>{submission.run.compileError}</pre>
-                      </>
-                    )}
-                  </div>
-                )}
-                {submission && submission.assignmentQuestionId === question.assignmentQuestionId && (
-                  <StudentAppealPanel submissionId={submission.id} />
                 )}
               </div>
-            );
-          })}
+              {submission && submission.assignmentQuestionId === question.assignmentQuestionId && submission.run && (
+                <div className="result">
+                  <div className="row space">
+                    <div>
+                      <span className="chip">提交 #{submission.attemptNo}</span>
+                      <span className="chip">{submission.run.status}</span>
+                    </div>
+                  </div>
+                  <div className="row" style={{ marginTop: 10 }}>
+                    <div className="score">{submission.run.score ?? "—"}<span style={{ fontSize: 16 }}> / {submission.run.maxScore}</span></div>
+                    <div className="muted">
+                      通过 {submission.run.validationsPassed}/{submission.run.validationsTotal} 项 validation
+                    </div>
+                  </div>
+                  {submission.run.compileError && (
+                    <>
+                      <div style={{ marginTop: 10, fontWeight: 600 }}>编译错误</div>
+                      <pre>{submission.run.compileError}</pre>
+                    </>
+                  )}
+                </div>
+              )}
+              {submission && submission.assignmentQuestionId === question.assignmentQuestionId && (
+                <StudentAppealPanel submissionId={submission.id} />
+              )}
+            </div>
+          ))}
         </div>
       ))}
         </>

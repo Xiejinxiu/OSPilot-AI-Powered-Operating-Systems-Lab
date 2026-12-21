@@ -54,6 +54,10 @@ def agent_health(node_id: str = "A") -> bool:
         return False
 
 
+def node_capacity(node_id: str = "A") -> dict:
+    return _request("GET", "/v1/nodes/capacity", timeout=10.0, node_id=node_id)
+
+
 def create_sandbox(payload: dict, node_id: str = "A") -> dict:
     return _request("POST", "/v1/sandboxes", payload, timeout=120.0, node_id=node_id)
 

@@ -103,6 +103,7 @@ def test_admin_routes_require_admin(client_with_roles):
     assert client_with_roles.get("/api/v1/admin/roles").status_code == 403
     assert client_with_roles.get("/api/v1/admin/env-profiles").status_code == 403
     assert client_with_roles.get("/api/v1/admin/settings").status_code == 403
+    assert client_with_roles.get("/api/v1/admin/nodes").status_code == 403
 
 
 def test_admin_can_list_roles(client_with_roles, monkeypatch):

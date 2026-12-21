@@ -3,8 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { API, apiJson, authFetch, newIdempotencyKey, refreshAccessToken, setToken } from "./api";
 import StudentAppealPanel from "./StudentAppeals";
 import StudentExports from "./StudentExports";
-import AdminWorkspace from "./AdminWorkspace";
-import TeacherWorkspace from "./TeacherWorkspace";
+import ConsoleApp from "./ConsoleApp";
 import ExperimentWorkspace from "./ExperimentWorkspace";
 
 type Role = "student" | "teacher" | "admin";
@@ -289,7 +288,6 @@ function App() {
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [grades, setGrades] = useState<MyGrade[]>([]);
   const [eventStatus, setEventStatus] = useState("");
-  const [adminView, setAdminView] = useState(false);
   const [activeQuestion, setActiveQuestion] = useState<{ assignment: AssignmentDetail; question: Question } | null>(null);
   const [compileResults, setCompileResults] = useState<Record<string, CompileResult>>({});
   const [compiling, setCompiling] = useState<Record<string, boolean>>({});
@@ -342,6 +340,14 @@ function App() {
 
   useEffect(() => {
     if (user && !user.mustChangePassword) void loadAll(user);
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const staff = user.roles.includes("teacher") || user.roles.includes("admin");
+    const adminPath = window.location.pathname.startsWith("/admin");
+    if (staff && !adminPath) window.history.replaceState({}, "", "/admin");
+    if (!staff && adminPath) window.history.replaceState({}, "", "/");
   }, [user]);
 
   const fetchSubmission = async (id: string) => {
@@ -463,7 +469,6 @@ function App() {
     setSessions({});
     setSessionModes({});
     setSubmission(null);
-    setAdminView(false);
     setActiveQuestion(null);
     setCompileResults({});
   };
@@ -475,7 +480,11 @@ function App() {
   const isTeacher = user.roles.includes("teacher") || user.roles.includes("admin");
   const isStudent = user.roles.includes("student");
 
-  if (isStudent && !isTeacher && activeQuestion) {
+  if (isTeacher) {
+    return <ConsoleApp user={user} onLogout={logout} />;
+  }
+
+  if (isStudent && activeQuestion) {
     return (
       <ExperimentWorkspace
         key={activeQuestion.question.assignmentQuestionId}
@@ -501,25 +510,16 @@ function App() {
         <div className="row">
           <span>{user.displayName}（{user.username}）</span>
           <span className="chip">{user.roles.join(" / ")}</span>
-          {user.roles.includes("admin") && (
-            <button className="secondary" onClick={() => setAdminView((previous) => !previous)}>
-              {adminView ? "返回教学工作台" : "系统管理"}
-            </button>
-          )}
           <button className="secondary" onClick={logout}>退出</button>
         </div>
       </div>
 
       {error && <div className="error" style={{ marginBottom: 16 }}>{error}</div>}
 
-      {isTeacher ? (
-        adminView && user.roles.includes("admin") ? <AdminWorkspace /> : <TeacherWorkspace />
-      ) : (
-        <>
-          <div className="card">
-            <div className="row space">
-              <div>
-                <h2 style={{ margin: 0 }}>作业</h2>
+      <div className="card">
+        <div className="row space">
+          <div>
+            <h2 style={{ margin: 0 }}>实验</h2>
             <div className="muted">进入实验工作台 → 编辑/运行/提交 → 查看评测结果</div>
           </div>
           <button className="secondary" onClick={() => loadAll(user)}>刷新</button>
@@ -546,7 +546,7 @@ function App() {
         </div>
       )}
 
-      {assignments.length === 0 && <div className="card muted">暂无已发布作业。</div>}
+      {assignments.length === 0 && <div className="card muted">暂无已发布实验。</div>}
 
       {assignments.map((assignment) => (
         <div className="card" key={assignment.id}>
@@ -608,8 +608,6 @@ function App() {
           ))}
         </div>
       ))}
-        </>
-      )}
     </div>
   );
 }

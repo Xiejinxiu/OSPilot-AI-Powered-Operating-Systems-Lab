@@ -3,17 +3,20 @@ import csv
 import io
 import json
 import logging
+import os
 import secrets
+import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional
 
 import yaml
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
@@ -32,6 +35,7 @@ from .agent_client import (
     delete_sandbox,
     golden_run,
     health_sandbox,
+    node_capacity,
     read_workspace_file,
     reset_sandbox_workspace,
     run_sandbox,
@@ -1267,6 +1271,157 @@ def admin_update_settings(
     return {"settings": _platform_settings_view(db)}
 
 
+def _configured_node_ids() -> list[str]:
+    return ["A", "B"] if settings.agent_url_b else ["A"]
+
+
+def _node_health_view(db: Session, node_id: str) -> dict:
+    fence = db.get(NodeFence, node_id)
+    healthy = agent_health(node_id)
+    capacity: dict | None = None
+    error: str | None = None
+    if healthy:
+        try:
+            capacity = node_capacity(node_id)
+        except HTTPException as exc:
+            error = str(exc.detail)
+        except Exception as exc:  # a single unhealthy node must not break the console
+            error = str(exc)[:300]
+    else:
+        error = "agent unavailable"
+    sessions = int(
+        db.query(func.count(LabSession.id))
+        .filter(
+            LabSession.node_id == node_id,
+            LabSession.status.in_(LIVE_SESSION_STATES),
+        )
+        .scalar()
+        or 0
+    )
+    ide_sessions = int(
+        db.query(func.count(LabSession.id))
+        .filter(
+            LabSession.node_id == node_id,
+            LabSession.status.in_(LIVE_SESSION_STATES),
+            LabSession.mode == "ide",
+        )
+        .scalar()
+        or 0
+    )
+    return {
+        "nodeId": node_id,
+        "healthy": bool(healthy),
+        "fenced": bool(fence and fence.fenced),
+        "fenceReason": fence.reason if fence else None,
+        "sessions": sessions,
+        "ideSessions": ide_sessions,
+        "capacity": capacity,
+        "error": error,
+    }
+
+
+@app.get("/api/v1/admin/nodes")
+def admin_nodes(
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return {"nodes": [_node_health_view(db, node_id) for node_id in _configured_node_ids()]}
+
+
+@app.get("/api/v1/admin/overview")
+def admin_overview(
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    roles = current_role_set(db, user.id)
+    is_admin = "admin" in roles
+    now = now_utc()
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def count(model, *filters) -> int:
+        query = db.query(func.count(model.id))
+        if filters:
+            query = query.filter(*filters)
+        return int(query.scalar() or 0)
+
+    grade_runs = {
+        key: 0
+        for key in ("queued", "preparing", "running", "done", "error", "timeout", "cancelled")
+    }
+    for status_value, value in (
+        db.query(GradeRun.status, func.count(GradeRun.id))
+        .group_by(GradeRun.status)
+        .all()
+    ):
+        grade_runs[str(status_value)] = int(value)
+
+    recent_experiments = []
+    recent_rows = (
+        db.query(Assignment, Course)
+        .join(Course, Course.id == Assignment.course_id)
+        .order_by(Assignment.created_at.desc(), Assignment.id.desc())
+        .limit(5)
+        .all()
+    )
+    for assignment, course in recent_rows:
+        recent_experiments.append(
+            {
+                "id": str(assignment.id),
+                "title": assignment.title,
+                "courseCode": course.code,
+                "courseTitle": course.title,
+                "status": assignment.status,
+                "opensAt": iso(assignment.opens_at),
+                "dueAt": iso(assignment.due_at),
+                "questions": count(
+                    AssignmentQuestion,
+                    AssignmentQuestion.assignment_id == assignment.id,
+                    AssignmentQuestion.status == "active",
+                ),
+            }
+        )
+
+    snapshot_bytes = db.query(func.coalesce(func.sum(SnapshotBlob.size), 0)).scalar() or 0
+    return {
+        "stats": {
+            "users": {
+                "total": count(User),
+                "active": count(User, User.is_active.is_(True)),
+            },
+            "courses": count(Course),
+            "questions": {
+                "total": count(Question),
+                "publishedVersions": count(QuestionVersion, QuestionVersion.status == "published"),
+                "draftVersions": count(QuestionVersion, QuestionVersion.status == "draft"),
+            },
+            "experiments": {
+                "total": count(Assignment),
+                "draft": count(Assignment, Assignment.status == "draft"),
+                "published": count(Assignment, Assignment.status == "published"),
+            },
+            "submissions": {
+                "total": count(Submission),
+                "today": count(Submission, Submission.created_at >= day_start),
+            },
+            "gradeRuns": grade_runs,
+            "sessions": {
+                "active": count(LabSession, LabSession.status.in_(LIVE_SESSION_STATES)),
+                "ideActive": count(
+                    LabSession,
+                    LabSession.status.in_(LIVE_SESSION_STATES),
+                    LabSession.mode == "ide",
+                ),
+            },
+            "storage": {
+                "snapshots": count(SnapshotBlob),
+                "snapshotBytes": int(snapshot_bytes),
+            },
+        },
+        "recentExperiments": recent_experiments,
+        "nodes": [_node_health_view(db, node_id) for node_id in _configured_node_ids()] if is_admin else [],
+    }
+
+
 @app.get("/api/v1/courses")
 def list_courses(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
     roles = current_role_set(db, user.id)
@@ -1734,6 +1889,64 @@ def _require_question_version(
     if qv is None:
         raise HTTPException(status_code=404, detail="question version not found")
     return question, qv
+
+
+def _remove_temp_file(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+@app.get("/api/v1/teacher/questions/{question_id}/versions/{version}/export")
+def export_question_version_package(
+    question_id: uuid.UUID,
+    version: int,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+):
+    question, qv = _require_question_version(db, question_id, version)
+    lab_dir = (
+        Path(qv.package_path) if qv.package_path else Path(settings.labs_root) / str(qv.id)
+    ).resolve()
+    labs_root = Path(settings.labs_root).resolve()
+    try:
+        lab_dir.relative_to(labs_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="question package path is invalid") from exc
+    if not lab_dir.is_dir():
+        raise HTTPException(status_code=404, detail="question package not found")
+
+    fd, temp_name = tempfile.mkstemp(prefix="ospilot-question-", suffix=".zip")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(temp_name, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(lab_dir.rglob("*")):
+                if not path.is_file() or path.is_symlink():
+                    continue
+                relative = path.relative_to(lab_dir)
+                if "__pycache__" in relative.parts or path.suffix == ".pyc":
+                    continue
+                archive.write(path, Path(question.slug) / relative)
+    except Exception:
+        _remove_temp_file(temp_name)
+        raise
+    audit(
+        db,
+        user.id,
+        "question.export",
+        "question_version",
+        str(qv.id),
+        after={"question": question.slug, "version": qv.version},
+    )
+    db.commit()
+    background_tasks.add_task(_remove_temp_file, temp_name)
+    return FileResponse(
+        temp_name,
+        media_type="application/zip",
+        filename=f"{question.slug}-v{qv.version}.zip",
+    )
 
 
 @app.post("/api/v1/questions/{question_id}/versions")

@@ -187,7 +187,7 @@ export function AppealsPanel({ courses }: { courses: Course[] }) {
           <div className="row space">
             <div>
               <strong>{appeal.displayName ?? appeal.username ?? "学生"}</strong>
-              <span className="muted"> · {appeal.assignmentTitle ?? "作业"} / {appeal.questionTitle ?? "题目"} · 提交 #{appeal.attemptNo ?? "?"}</span>
+              <span className="muted"> · {appeal.assignmentTitle ?? "实验"} / {appeal.questionTitle ?? "题目"} · 提交 #{appeal.attemptNo ?? "?"}</span>
             </div>
             <span className="chip">{APPEAL_STATUS[appeal.status] ?? appeal.status}</span>
           </div>

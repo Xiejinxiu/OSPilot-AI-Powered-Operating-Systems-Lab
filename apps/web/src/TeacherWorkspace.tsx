@@ -10,7 +10,7 @@ type Course = {
   status: string;
 };
 
-type BankVersion = {
+export type BankVersion = {
   id: string;
   version: number;
   title: string;
@@ -24,7 +24,7 @@ type BankVersion = {
   publishedAt: string | null;
 };
 
-type BankQuestion = {
+export type BankQuestion = {
   id: string;
   slug: string;
   title: string;
@@ -89,7 +89,7 @@ type CaseForm = {
   expectedContent: string;
 };
 
-type TeacherQuestion = {
+export type TeacherQuestion = {
   assignmentQuestionId: string;
   ordinal: number;
   status: string;
@@ -102,7 +102,7 @@ type TeacherQuestion = {
   gdbRequired: boolean;
 };
 
-type TeacherAssignment = {
+export type TeacherAssignment = {
   id: string;
   courseId: string;
   title: string;
@@ -133,7 +133,7 @@ type Run = {
   tests?: TestResult[];
 };
 
-type TeacherSubmission = {
+export type TeacherSubmission = {
   submissionId: string;
   username: string;
   displayName: string;
@@ -277,7 +277,7 @@ function RegradeBatchView({ batchId }: { batchId: string }) {
   );
 }
 
-function AssignmentCard({
+export function AssignmentCard({
   assignment,
   questionBank,
   onRefresh,
@@ -378,7 +378,7 @@ function AssignmentCard({
 
   const archiveQuestion = (question: TeacherQuestion) =>
     runAction("archive", async () => {
-      if (!window.confirm(`确认从作业中移除「${question.title}」？历史提交和运行记录会保留。`)) {
+      if (!window.confirm(`确认从实验中移除「${question.title}」？历史提交和运行记录会保留。`)) {
         return null;
       }
       await apiJson(`/teacher/assignments/${assignment.id}/questions/${question.assignmentQuestionId}`, {
@@ -404,13 +404,13 @@ function AssignmentCard({
         body: JSON.stringify(body),
       });
       setAddMaxScore("");
-      return "题目已加入作业";
+      return "题目已加入实验";
     });
 
   const publish = () =>
     runAction("publish", async () => {
       await apiJson(`/teacher/assignments/${assignment.id}/publish`, { method: "POST" });
-      return "作业已发布";
+      return "实验已发布";
     });
 
   return (
@@ -424,7 +424,7 @@ function AssignmentCard({
         </div>
         {assignment.status === "draft" && (
           <button disabled={busy || assignment.questions.length === 0} onClick={() => void publish()}>
-            发布作业
+            发布实验
           </button>
         )}
       </div>
@@ -474,7 +474,7 @@ function AssignmentCard({
                 </select>
               </label>
               <label className="field">
-                作业题满分
+                实验题满分
                 <input
                   type="number"
                   min={1}
@@ -512,7 +512,7 @@ function AssignmentCard({
               <input type="number" min={1} max={100000} value={addMaxScore} onChange={(event) => setAddMaxScore(event.target.value)} />
             </label>
             <div className="field field-action">
-              <button disabled={busy || !selectedAddVersion} onClick={() => void addQuestion()}>加入作业</button>
+              <button disabled={busy || !selectedAddVersion} onClick={() => void addQuestion()}>加入实验</button>
             </div>
           </div>
         </div>
@@ -523,7 +523,17 @@ function AssignmentCard({
   );
 }
 
-function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]; onRefresh: () => Promise<void> }) {
+export function QuestionBankPanel({
+  questions,
+  onRefresh,
+  hideImport = false,
+  importOnly = false,
+}: {
+  questions: BankQuestion[];
+  onRefresh: () => Promise<void>;
+  hideImport?: boolean;
+  importOnly?: boolean;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [replaceDraft, setReplaceDraft] = useState(false);
@@ -680,7 +690,7 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
   };
 
   const deleteVersion = async (questionId: string, version: number) => {
-    if (!window.confirm(`删除 v${version}？被作业引用的版本会被拒绝删除。`)) return;
+    if (!window.confirm(`删除 v${version}？被实验引用的版本会被拒绝删除。`)) return;
     setVersionBusy(`${questionId}:${version}`);
     setError("");
     setNotice("");
@@ -887,8 +897,7 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
       .filter((item) => item.kind === "validation")
       .reduce((sum, item) => sum + item.points, 0) ?? 0;
 
-  return (
-    <>
+  const importCard = (
       <div className="card">
         <h3 style={{ marginTop: 0 }}>题库导入</h3>
         <p className="muted">
@@ -921,6 +930,12 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
           </button>
         </div>
       </div>
+  );
+  if (importOnly) return importCard;
+
+  return (
+    <>
+      {!hideImport && importCard}
 
       {questions.length === 0 && <div className="card muted">题库为空。</div>}
       {questions.map((question) => (
@@ -1303,7 +1318,7 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
   );
 }
 
-function SubmissionsPanel({ submissions }: { submissions: TeacherSubmission[] }) {
+export function SubmissionsPanel({ submissions }: { submissions: TeacherSubmission[] }) {
   return (
     <div className="card">
       <div className="row space">
@@ -1313,7 +1328,7 @@ function SubmissionsPanel({ submissions }: { submissions: TeacherSubmission[] })
       {submissions.length === 0 && <div className="muted" style={{ marginTop: 12 }}>暂无提交。</div>}
       {submissions.length > 0 && (
         <table style={{ marginTop: 12 }}>
-          <thead><tr><th>学生</th><th>作业题</th><th>状态</th><th>分数</th><th>尝试</th><th>validation</th></tr></thead>
+          <thead><tr><th>学生</th><th>实验题</th><th>状态</th><th>分数</th><th>尝试</th><th>validation</th></tr></thead>
           <tbody>
             {submissions.map((item) => (
               <tr key={item.submissionId}>
@@ -1399,7 +1414,7 @@ export default function TeacherWorkspace() {
 
   const createAssignment = async () => {
     if (!newCourseId || !newTitle.trim()) {
-      setError("请选择课程并填写作业标题");
+      setError("请选择课程并填写实验标题");
       return;
     }
     setBusy(true);
@@ -1420,7 +1435,7 @@ export default function TeacherWorkspace() {
       setNewOpens("");
       setNewDue("");
       await refresh();
-      setNotice("草稿作业已创建");
+      setNotice("草稿实验已创建");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1434,14 +1449,14 @@ export default function TeacherWorkspace() {
         <div className="row space">
           <div>
             <h2 style={{ margin: 0 }}>教师 / 管理员工作台</h2>
-            <div className="muted">题库、作业组题、日程、改题重判、提交记录、申诉、人工调分与导出</div>
+            <div className="muted">题库、实验组题、日程、改题重判、提交记录、申诉、人工调分与导出</div>
           </div>
           <button className="secondary" onClick={() => void refresh()}>刷新</button>
         </div>
         {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
         {notice && <div className="success" style={{ marginTop: 12 }}>{notice}</div>}
         <div className="tabs">
-          <button className={tab === "assignments" ? "tab active" : "tab"} onClick={() => setTab("assignments")}>作业</button>
+          <button className={tab === "assignments" ? "tab active" : "tab"} onClick={() => setTab("assignments")}>实验</button>
           <button className={tab === "questions" ? "tab active" : "tab"} onClick={() => setTab("questions")}>题库</button>
           <button className={tab === "submissions" ? "tab active" : "tab"} onClick={() => setTab("submissions")}>提交记录</button>
           <button className={tab === "appeals" ? "tab active" : "tab"} onClick={() => setTab("appeals")}>申诉</button>
@@ -1455,7 +1470,7 @@ export default function TeacherWorkspace() {
       {!loading && tab === "assignments" && (
         <>
           <div className="card">
-            <h3 style={{ marginTop: 0 }}>新建草稿作业</h3>
+            <h3 style={{ marginTop: 0 }}>新建草稿实验</h3>
             <div className="form-grid">
               <label className="field">
                 课程
@@ -1466,7 +1481,7 @@ export default function TeacherWorkspace() {
                 </select>
               </label>
               <label className="field">
-                作业标题
+                实验标题
                 <input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="例如：实验2：内存与并发" />
               </label>
               <label className="field">
@@ -1485,7 +1500,7 @@ export default function TeacherWorkspace() {
             </div>
           </div>
 
-          {assignments.length === 0 && <div className="card muted">还没有作业。</div>}
+          {assignments.length === 0 && <div className="card muted">还没有实验。</div>}
           {assignments.map((assignment) => (
             <AssignmentCard
               key={assignment.id}

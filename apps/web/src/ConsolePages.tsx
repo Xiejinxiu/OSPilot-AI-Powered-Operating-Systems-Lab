@@ -1,0 +1,2408 @@
+import { useEffect, useMemo, useState } from "react";
+
+import { apiJson, authFetch } from "./api";
+import {
+  Alert,
+  Dialog,
+  Empty,
+  Icon,
+  Pagination,
+  Panel,
+  SearchInput,
+  Switch,
+  Tag,
+  errorText,
+  formatBytes,
+  formatTime,
+  usePaged,
+} from "./ConsoleUI";
+import { AppealsPanel, ExportsPanel, GradesPanel } from "./TeacherGovernance";
+import {
+  AssignmentCard,
+  QuestionBankPanel,
+  SubmissionsPanel,
+  type BankQuestion,
+  type TeacherAssignment,
+  type TeacherSubmission,
+} from "./TeacherWorkspace";
+
+type Navigate = (path: string, replace?: boolean) => void;
+
+type ConsoleUser = {
+  id: string;
+  username: string;
+  displayName: string;
+  roles: string[];
+};
+
+type Course = {
+  id: string;
+  code: string;
+  title: string;
+  term?: string;
+  status: string;
+  role?: string | null;
+};
+
+type NodeInfo = {
+  nodeId: string;
+  healthy: boolean;
+  fenced: boolean;
+  fenceReason: string | null;
+  sessions: number;
+  ideSessions: number;
+  capacity: {
+    node: string;
+    capacity: number;
+    active: number;
+    ideQuota: number;
+    ideActive: number;
+    heartbeat: number;
+  } | null;
+  error: string | null;
+};
+
+type Overview = {
+  stats: {
+    users: { total: number; active: number };
+    courses: number;
+    questions: { total: number; publishedVersions: number; draftVersions: number };
+    experiments: { total: number; draft: number; published: number };
+    submissions: { total: number; today: number };
+    gradeRuns: Record<string, number>;
+    sessions: { active: number; ideActive: number };
+    storage: { snapshots: number; snapshotBytes: number };
+  };
+  recentExperiments: {
+    id: string;
+    title: string;
+    courseCode: string;
+    courseTitle: string;
+    status: string;
+    opensAt: string | null;
+    dueAt: string | null;
+    questions: number;
+  }[];
+  nodes: NodeInfo[];
+};
+
+function responseError(response: Response): Promise<string> {
+  return response
+    .json()
+    .catch(() => ({}))
+    .then((body: { detail?: unknown }) => String(body.detail ?? response.status));
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function fromLocalInput(value: string): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}
+
+function statusTone(status: string): "info" | "success" | "warning" | "danger" | "primary" {
+  if (["published", "active", "done", "normal"].includes(status)) return "success";
+  if (["draft", "queued", "preparing", "running", "pending"].includes(status)) return "warning";
+  if (["error", "timeout", "cancelled", "failed"].includes(status)) return "danger";
+  if (status === "archived") return "info";
+  return "primary";
+}
+
+function statusText(status: string): string {
+  const labels: Record<string, string> = {
+    draft: "草稿",
+    published: "已发布",
+    archived: "已归档",
+    active: "启用",
+    inactive: "停用",
+    queued: "排队中",
+    preparing: "准备中",
+    running: "运行中",
+    done: "完成",
+    error: "错误",
+    timeout: "超时",
+    cancelled: "已取消",
+    failed: "失败",
+    pending: "待处理",
+  };
+  return labels[status] ?? status;
+}
+
+/* ------------------------------------------------------------------ */
+/* 仪表盘                                                              */
+/* ------------------------------------------------------------------ */
+
+export function DashboardPage({
+  user,
+  isAdmin,
+  navigate,
+}: {
+  user: ConsoleUser;
+  isAdmin: boolean;
+  navigate: Navigate;
+}) {
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      const [data, me] = await Promise.all([
+        apiJson<Overview>("/admin/overview"),
+        apiJson<{ courses: Course[] }>("/me"),
+      ]);
+      setOverview(data);
+      setCourses(me.courses ?? []);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  if (loading) {
+    return (
+      <Panel title="仪表盘">
+        <Empty text="正在加载仪表盘…" />
+      </Panel>
+    );
+  }
+
+  if (!overview) {
+    return (
+      <Panel title="仪表盘">
+        <Alert>{error || "加载失败"}</Alert>
+        <button type="button" className="secondary" onClick={() => void load()}>
+          重试
+        </button>
+      </Panel>
+    );
+  }
+
+  const stats = overview.stats;
+  const gradePending = (stats.gradeRuns.queued ?? 0) + (stats.gradeRuns.preparing ?? 0) + (stats.gradeRuns.running ?? 0);
+  const cards: { label: string; value: number; hint: string; icon: Parameters<typeof Icon>[0]["name"] }[] = [
+    {
+      label: "用户总数",
+      value: stats.users.total,
+      hint: `启用 ${stats.users.active} 人`,
+      icon: "users",
+    },
+    {
+      label: "课程总数",
+      value: stats.courses,
+      hint: "当前平台课程",
+      icon: "folder",
+    },
+    {
+      label: "题目总数",
+      value: stats.questions.total,
+      hint: `已发布版本 ${stats.questions.publishedVersions} · 草稿 ${stats.questions.draftVersions}`,
+      icon: "book",
+    },
+    {
+      label: "实验总数",
+      value: stats.experiments.total,
+      hint: `已发布 ${stats.experiments.published} · 草稿 ${stats.experiments.draft}`,
+      icon: "flask",
+    },
+    {
+      label: "提交总数",
+      value: stats.submissions.total,
+      hint: `今日 ${stats.submissions.today} 次`,
+      icon: "file",
+    },
+    {
+      label: "当前会话",
+      value: stats.sessions.active,
+      hint: `其中 IDE ${stats.sessions.ideActive} 个`,
+      icon: "server",
+    },
+    {
+      label: "运行中判分",
+      value: gradePending,
+      hint: `已完成 ${stats.gradeRuns.done ?? 0} · 错误 ${stats.gradeRuns.error ?? 0}`,
+      icon: "refresh",
+    },
+    {
+      label: "快照存储",
+      value: stats.storage.snapshots,
+      hint: formatBytes(stats.storage.snapshotBytes),
+      icon: "package",
+    },
+  ];
+  const visibleCards = isAdmin
+    ? cards
+    : cards.filter((card) => card.label !== "用户总数" && card.label !== "快照存储");
+
+  return (
+    <div className="adm-dash">
+      <Panel title="账号信息">
+        <div className="adm-avatar">{(user.displayName || user.username).slice(0, 1).toUpperCase()}</div>
+        <div className="adm-profile-name">{user.displayName || user.username}</div>
+        <div className="adm-inline-tags">
+          {user.roles.map((role) => (
+            <Tag key={role} tone={role === "admin" ? "danger" : role === "teacher" ? "warning" : "primary"}>
+              {role === "admin" ? "管理员" : role === "teacher" ? "教师" : role === "student" ? "学生" : role}
+            </Tag>
+          ))}
+        </div>
+        <dl className="adm-info-list">
+          <div>
+            <dt>用户名</dt>
+            <dd>{user.username}</dd>
+          </div>
+          <div>
+            <dt>显示名</dt>
+            <dd>{user.displayName}</dd>
+          </div>
+          <div>
+            <dt>管理范围</dt>
+            <dd>{isAdmin ? "全部课程 + 系统配置" : "全部课程教学数据"}</dd>
+          </div>
+          <div>
+            <dt>课程数</dt>
+            <dd>{courses.length}</dd>
+          </div>
+          <div>
+            <dt>平台版本</dt>
+            <dd>OSPilot 1.5.2</dd>
+          </div>
+        </dl>
+        <div className="adm-form-actions">
+          <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
+            <Icon name="refresh" size={14} />
+            刷新
+          </button>
+        </div>
+      </Panel>
+
+      <div>
+        {error && <Alert>{error}</Alert>}
+        <div className="adm-stat-grid">
+          {visibleCards.map((card) => (
+            <div className="adm-stat" key={card.label}>
+              <div>
+                <div className="adm-stat-label">{card.label}</div>
+                <div className="adm-stat-value">{card.value}</div>
+                <div className="adm-subtle" style={{ marginTop: 4 }}>{card.hint}</div>
+              </div>
+              <span className="adm-stat-icon">
+                <Icon name={card.icon} size={20} />
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {isAdmin && (
+          <Panel
+            title="系统状态"
+            extra={
+              <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
+                <Icon name="refresh" size={14} />
+                刷新
+              </button>
+            }
+          >
+            {overview.nodes.length === 0 ? (
+              <Empty text="未配置判题节点" />
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>节点</th>
+                    <th>健康</th>
+                    <th>禁用</th>
+                    <th>会话</th>
+                    <th>IDE</th>
+                    <th>容器容量</th>
+                    <th>心跳 / 错误</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {overview.nodes.map((node) => (
+                    <tr key={node.nodeId}>
+                      <td><strong>{node.nodeId}</strong></td>
+                      <td>
+                        <Tag tone={node.healthy ? "success" : "danger"}>{node.healthy ? "正常" : "异常"}</Tag>
+                      </td>
+                      <td>
+                        {node.fenced ? (
+                          <Tag tone="warning">已禁用{node.fenceReason ? `：${node.fenceReason}` : ""}</Tag>
+                        ) : (
+                          <Tag tone="info">否</Tag>
+                        )}
+                      </td>
+                      <td>{node.sessions}</td>
+                      <td>
+                        {node.ideSessions} / {node.capacity?.ideQuota ?? "—"}
+                      </td>
+                      <td>
+                        {node.capacity ? `${node.capacity.active} / ${node.capacity.capacity}` : "—"}
+                      </td>
+                      <td className="adm-subtle">
+                        {node.capacity
+                          ? formatTime(new Date(node.capacity.heartbeat * 1000).toISOString())
+                          : node.error ?? "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </Panel>
+        )}
+
+        {isAdmin && (
+        <Panel
+          title="判分队列"
+          extra={
+            <span className="adm-subtle">
+              运行中 {stats.gradeRuns.running ?? 0} · 排队 {stats.gradeRuns.queued ?? 0}
+            </span>
+          }
+        >
+          <div className="adm-kv-grid">
+            {(
+              [
+                ["queued", "排队"],
+                ["preparing", "准备中"],
+                ["running", "运行中"],
+                ["done", "完成"],
+                ["error", "错误"],
+                ["timeout", "超时"],
+                ["cancelled", "已取消"],
+              ] as [string, string][]
+            ).map(([key, label]) => (
+              <div className="adm-kv" key={key}>
+                <div className="adm-kv-label">{label}</div>
+                <div className="adm-kv-value">{stats.gradeRuns[key] ?? 0}</div>
+              </div>
+            ))}
+          </div>
+        </Panel>
+        )}
+
+        <Panel
+          title="最近实验"
+          extra={
+            <button type="button" className="secondary adm-btn-small" onClick={() => navigate("/admin/experiments")}>
+              全部实验
+            </button>
+          }
+        >
+          {overview.recentExperiments.length === 0 ? (
+            <Empty text="暂无实验" />
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>实验</th>
+                  <th>课程</th>
+                  <th>状态</th>
+                  <th>开放时间</th>
+                  <th>截止时间</th>
+                  <th>题目数</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {overview.recentExperiments.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.title}</td>
+                    <td>{item.courseCode} {item.courseTitle}</td>
+                    <td>
+                      <Tag tone={statusTone(item.status)}>{statusText(item.status)}</Tag>
+                    </td>
+                    <td>{formatTime(item.opensAt)}</td>
+                    <td>{formatTime(item.dueAt)}</td>
+                    <td>{item.questions}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="adm-btn-text"
+                        onClick={() => navigate(`/admin/experiments/${item.id}/edit`)}
+                      >
+                        编辑
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 用户管理                                                            */
+/* ------------------------------------------------------------------ */
+
+type AdminUser = {
+  id: string;
+  username: string;
+  displayName: string;
+  isActive: boolean;
+  mustChangePassword: boolean;
+  roles: string[];
+  createdAt: string | null;
+  updatedAt?: string | null;
+};
+
+type AdminRole = { id: string; code: string; name: string };
+
+type UserDraft = {
+  username: string;
+  displayName: string;
+  password: string;
+  roles: string[];
+  isActive: boolean;
+};
+
+function emptyUserDraft(): UserDraft {
+  return { username: "", displayName: "", password: "", roles: ["teacher"], isActive: true };
+}
+
+export function UsersPage({ currentUserId }: { currentUserId: string }) {
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [roles, setRoles] = useState<AdminRole[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [credential, setCredential] = useState<{ username: string; password: string; kind: "create" | "reset" } | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<AdminUser | null>(null);
+  const [draft, setDraft] = useState<UserDraft>(emptyUserDraft());
+  const [dialogError, setDialogError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      const [userRows, roleRows] = await Promise.all([
+        apiJson<AdminUser[]>("/admin/users"),
+        apiJson<AdminRole[]>("/admin/roles"),
+      ]);
+      setUsers(userRows);
+      setRoles(roleRows);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const roleName = (code: string) => roles.find((role) => role.code === code)?.name ?? code;
+
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    const rows = kw
+      ? users.filter((user) =>
+          [user.username, user.displayName, ...user.roles, ...user.roles.map(roleName)]
+            .join(" ")
+            .toLowerCase()
+            .includes(kw),
+        )
+      : users;
+    return rows;
+  }, [users, roles, keyword]);
+
+  const paged = usePaged(filtered, 10);
+
+  const openCreate = () => {
+    setEditing(null);
+    setDraft(emptyUserDraft());
+    setDialogError("");
+    setDialogOpen(true);
+  };
+
+  const openEdit = (user: AdminUser) => {
+    setEditing(user);
+    setDraft({
+      username: user.username,
+      displayName: user.displayName,
+      password: "",
+      roles: [...user.roles],
+      isActive: user.isActive,
+    });
+    setDialogError("");
+    setDialogOpen(true);
+  };
+
+  const toggleRole = (code: string) => {
+    setDraft((previous) => ({
+      ...previous,
+      roles: previous.roles.includes(code)
+        ? previous.roles.filter((item) => item !== code)
+        : [...previous.roles, code],
+    }));
+  };
+
+  const saveUser = async () => {
+    if (!draft.username.trim() || !draft.displayName.trim()) {
+      setDialogError("用户名和显示名必填");
+      return;
+    }
+    if (draft.roles.length === 0) {
+      setDialogError("至少选择一个角色");
+      return;
+    }
+    setSaving(true);
+    setDialogError("");
+    setError("");
+    setNotice("");
+    try {
+      if (editing) {
+        const updated = await apiJson<AdminUser>(`/admin/users/${editing.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            displayName: draft.displayName.trim(),
+            isActive: draft.isActive,
+            roles: draft.roles,
+          }),
+        });
+        setUsers((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
+        setNotice(`用户 ${updated.username} 已更新`);
+      } else {
+        const created = await apiJson<AdminUser & { temporaryPassword?: string }>("/admin/users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: draft.username.trim(),
+            displayName: draft.displayName.trim(),
+            password: draft.password || undefined,
+            roles: draft.roles,
+          }),
+        });
+        setCredential(
+          created.temporaryPassword
+            ? { username: created.username, password: created.temporaryPassword, kind: "create" }
+            : null,
+        );
+        setNotice(`用户 ${created.username} 已创建`);
+        await load();
+      }
+      setDialogOpen(false);
+      setEditing(null);
+    } catch (e) {
+      setDialogError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleActive = async (user: AdminUser, next: boolean) => {
+    setBusyId(user.id);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await apiJson<AdminUser>(`/admin/users/${user.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName: user.displayName,
+          isActive: next,
+          roles: user.roles,
+        }),
+      });
+      setUsers((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
+      setNotice(`用户 ${updated.username} 已${next ? "启用" : "停用"}`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const resetPassword = async (user: AdminUser) => {
+    if (!window.confirm(`重置 ${user.username} 的密码？该账号现有会话会被撤销。`)) return;
+    setBusyId(user.id);
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiJson<{ username: string; temporaryPassword: string }>(
+        `/users/${user.id}/reset-password`,
+        { method: "POST" },
+      );
+      setCredential({ username: result.username, password: result.temporaryPassword, kind: "reset" });
+      setNotice(`用户 ${result.username} 密码已重置`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  return (
+    <>
+      <Panel
+        title="用户管理"
+        extra={
+          <SearchInput
+            value={keyword}
+            onChange={(value) => {
+              setKeyword(value);
+              paged.setPage(1);
+            }}
+            placeholder="搜索用户名 / 显示名 / 角色"
+          />
+        }
+      >
+        {error && <Alert>{error}</Alert>}
+        {notice && <Alert kind="success">{notice}</Alert>}
+        {credential && (
+          <Alert kind="success">
+            <div>
+              账号 <strong>{credential.username}</strong>{" "}
+              {credential.kind === "create" ? "已创建" : "密码已重置"}，临时密码：
+              <code>{credential.password}</code>
+            </div>
+            <div className="adm-subtle">此密码只显示一次，请转交用户并提醒首次登录修改。</div>
+          </Alert>
+        )}
+        {loading ? (
+          <Empty text="正在加载用户…" />
+        ) : paged.pageRows.length === 0 ? (
+          <Empty text="没有符合条件的用户" />
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>用户名</th>
+                <th>显示名</th>
+                <th>角色</th>
+                <th>状态</th>
+                <th>首次改密</th>
+                <th>创建时间</th>
+                <th style={{ width: 150 }}>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paged.pageRows.map((user) => (
+                <tr key={user.id}>
+                  <td>
+                    <strong>{user.username}</strong>
+                    {user.id === currentUserId && <span className="adm-subtle">（当前账号）</span>}
+                  </td>
+                  <td>{user.displayName}</td>
+                  <td>
+                    <div className="adm-inline-tags">
+                      {user.roles.map((role) => (
+                        <Tag key={role} tone={role === "admin" ? "danger" : role === "teacher" ? "warning" : "primary"}>
+                          {roleName(role)}
+                        </Tag>
+                      ))}
+                    </div>
+                  </td>
+                  <td>
+                    <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                      <Switch
+                        checked={user.isActive}
+                        disabled={busyId === user.id}
+                        label={user.isActive ? "启用" : "停用"}
+                        onChange={(checked) => void toggleActive(user, checked)}
+                      />
+                      <Tag tone={user.isActive ? "success" : "info"}>{user.isActive ? "启用" : "停用"}</Tag>
+                    </div>
+                  </td>
+                  <td>
+                    {user.mustChangePassword ? <Tag tone="warning">待修改</Tag> : <Tag tone="info">否</Tag>}
+                  </td>
+                  <td>{formatTime(user.createdAt)}</td>
+                  <td>
+                    <button type="button" className="adm-btn-text" onClick={() => openEdit(user)}>
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="adm-btn-text"
+                      disabled={busyId === user.id}
+                      onClick={() => void resetPassword(user)}
+                    >
+                      重置密码
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="adm-panel-options">
+          <button type="button" onClick={openCreate}>
+            <Icon name="plus" size={14} />
+            新建用户
+          </button>
+          <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
+        </div>
+      </Panel>
+
+      <Dialog
+        open={dialogOpen}
+        title={editing ? `编辑用户 · ${editing.username}` : "新建用户"}
+        onClose={() => setDialogOpen(false)}
+        footer={
+          <>
+            <button type="button" className="secondary" onClick={() => setDialogOpen(false)}>
+              取消
+            </button>
+            <button type="button" disabled={saving} onClick={() => void saveUser()}>
+              {saving ? "保存中…" : "保存"}
+            </button>
+          </>
+        }
+      >
+        {dialogError && <Alert>{dialogError}</Alert>}
+        <div className="adm-form-block">
+          <label className="adm-field">
+            <span className="adm-field-label">用户名</span>
+            <input
+              value={draft.username}
+              disabled={Boolean(editing)}
+              placeholder="学号或登录账号"
+              onChange={(event) => setDraft({ ...draft, username: event.target.value })}
+            />
+          </label>
+        </div>
+        <div className="adm-form-block">
+          <label className="adm-field">
+            <span className="adm-field-label">显示名</span>
+            <input
+              value={draft.displayName}
+              placeholder="真实姓名"
+              onChange={(event) => setDraft({ ...draft, displayName: event.target.value })}
+            />
+          </label>
+        </div>
+        {!editing && (
+          <div className="adm-form-block">
+            <label className="adm-field">
+              <span className="adm-field-label">初始密码</span>
+              <input
+                type="password"
+                value={draft.password}
+                placeholder="留空则自动生成临时密码"
+                onChange={(event) => setDraft({ ...draft, password: event.target.value })}
+              />
+              <span className="adm-field-hint">新账号首次登录必须修改密码。</span>
+            </label>
+          </div>
+        )}
+        <div className="adm-form-block">
+          <div className="adm-field-label" style={{ marginBottom: 6 }}>角色</div>
+          <div className="adm-checkbox-row">
+            {roles.map((role) => (
+              <label className="adm-checkbox" key={role.id}>
+                <input
+                  type="checkbox"
+                  checked={draft.roles.includes(role.code)}
+                  onChange={() => toggleRole(role.code)}
+                />
+                {role.name}（{role.code}）
+              </label>
+            ))}
+          </div>
+          <div className="adm-field-hint" style={{ marginTop: 6 }}>
+            角色变更或停用会撤销该账号现有会话。
+          </div>
+        </div>
+        {editing && (
+          <div className="adm-form-block">
+            <div className="adm-checkbox-row">
+              <span>账号状态：</span>
+              <Switch
+                checked={draft.isActive}
+                label="启用/停用"
+                onChange={(checked) => setDraft({ ...draft, isActive: checked })}
+              />
+              <span className="adm-subtle">{draft.isActive ? "启用" : "停用"}</span>
+            </div>
+          </div>
+        )}
+      </Dialog>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 课程管理                                                            */
+/* ------------------------------------------------------------------ */
+
+type RosterRow = {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: string;
+  mustChangePassword: boolean;
+};
+
+type RosterImportResult = {
+  created: { username: string; initialPassword: string }[];
+  existing: number;
+  enrolled: number;
+};
+
+export function CoursesPage() {
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [roster, setRoster] = useState<RosterRow[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [courseCode, setCourseCode] = useState("");
+  const [courseTitle, setCourseTitle] = useState("");
+  const [courseTerm, setCourseTerm] = useState("2026-2027-1");
+  const [dialogError, setDialogError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [rosterFile, setRosterFile] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<RosterImportResult | null>(null);
+
+  const loadCourses = async (selectId?: string) => {
+    try {
+      const rows = await apiJson<Course[]>("/courses");
+      setCourses(rows);
+      setSelectedId((current) => {
+        const wanted = selectId ?? current;
+        if (wanted && rows.some((row) => row.id === wanted)) return wanted;
+        return rows[0]?.id ?? "";
+      });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadCourses();
+  }, []);
+
+  const loadRoster = async (courseId: string) => {
+    if (!courseId) {
+      setRoster([]);
+      return;
+    }
+    setRosterLoading(true);
+    try {
+      setRoster(await apiJson<RosterRow[]>(`/courses/${courseId}/roster`));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setRosterLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadRoster(selectedId);
+  }, [selectedId]);
+
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return kw
+      ? courses.filter((course) =>
+          [course.code, course.title, course.term ?? ""].join(" ").toLowerCase().includes(kw),
+        )
+      : courses;
+  }, [courses, keyword]);
+  const paged = usePaged(filtered, 10);
+  const selectedCourse = courses.find((course) => course.id === selectedId) ?? null;
+
+  const createCourse = async () => {
+    if (!courseCode.trim() || !courseTitle.trim()) {
+      setDialogError("课程代码和名称必填");
+      return;
+    }
+    setSaving(true);
+    setDialogError("");
+    setError("");
+    setNotice("");
+    try {
+      const created = await apiJson<Course>("/courses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: courseCode.trim(), title: courseTitle.trim(), term: courseTerm.trim() }),
+      });
+      setDialogOpen(false);
+      setCourseCode("");
+      setCourseTitle("");
+      setNotice(`课程 ${created.code} 已创建`);
+      await loadCourses(created.id);
+    } catch (e) {
+      setDialogError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const importRoster = async () => {
+    if (!selectedId) {
+      setError("请先选择课程");
+      return;
+    }
+    if (!rosterFile) {
+      setError("请选择 CSV 名册文件");
+      return;
+    }
+    setImporting(true);
+    setError("");
+    setNotice("");
+    setImportResult(null);
+    try {
+      const form = new FormData();
+      form.append("file", rosterFile);
+      const response = await authFetch(`/courses/${selectedId}/roster/import`, {
+        method: "POST",
+        body: form,
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = (await response.json()) as RosterImportResult;
+      setImportResult(result);
+      setNotice(`名册导入完成：新建 ${result.created.length} 人，已存在 ${result.existing} 人，新选课 ${result.enrolled} 人`);
+      setRosterFile(null);
+      setFileInputKey((value) => value + 1);
+      await loadRoster(selectedId);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <>
+      <Panel
+        title="课程管理"
+        extra={
+          <SearchInput
+            value={keyword}
+            onChange={(value) => {
+              setKeyword(value);
+              paged.setPage(1);
+            }}
+            placeholder="搜索课程代码 / 名称"
+          />
+        }
+      >
+        {error && <Alert>{error}</Alert>}
+        {notice && <Alert kind="success">{notice}</Alert>}
+        {loading ? (
+          <Empty text="正在加载课程…" />
+        ) : paged.pageRows.length === 0 ? (
+          <Empty text="暂无课程" />
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>课程代码</th>
+                <th>课程名称</th>
+                <th>学期</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paged.pageRows.map((course) => (
+                <tr key={course.id} style={course.id === selectedId ? { background: "#ecf5ff" } : undefined}>
+                  <td><strong>{course.code}</strong></td>
+                  <td>{course.title}</td>
+                  <td>{course.term ?? "—"}</td>
+                  <td><Tag tone={course.status === "active" ? "success" : "info"}>{statusText(course.status)}</Tag></td>
+                  <td>
+                    <button type="button" className="adm-btn-text" onClick={() => setSelectedId(course.id)}>
+                      {course.id === selectedId ? "当前课程" : "查看名册"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="adm-panel-options">
+          <button type="button" onClick={() => setDialogOpen(true)}>
+            <Icon name="plus" size={14} />
+            新建课程
+          </button>
+          <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
+        </div>
+      </Panel>
+
+      <Panel
+        title={selectedCourse ? `课程名册 · ${selectedCourse.code} ${selectedCourse.title}` : "课程名册"}
+        extra={
+          selectedCourse && (
+            <div className="adm-toolbar">
+              <input
+                key={fileInputKey}
+                type="file"
+                accept=".csv,text/csv"
+                style={{ width: 200 }}
+                onChange={(event) => setRosterFile(event.target.files?.[0] ?? null)}
+              />
+              <button type="button" disabled={importing || !rosterFile} onClick={() => void importRoster()}>
+                {importing ? "导入中…" : "导入名册"}
+              </button>
+            </div>
+          )
+        }
+      >
+        {!selectedCourse ? (
+          <Empty text="请选择一门课程查看名册" />
+        ) : rosterLoading ? (
+          <Empty text="正在加载名册…" />
+        ) : roster.length === 0 ? (
+          <Empty text="该课程还没有学生，请导入 CSV 名册" />
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>学号 / 用户名</th>
+                <th>姓名 / 显示名</th>
+                <th>课程角色</th>
+                <th>首次改密</th>
+              </tr>
+            </thead>
+            <tbody>
+              {roster.map((row) => (
+                <tr key={row.userId}>
+                  <td>{row.username}</td>
+                  <td>{row.displayName}</td>
+                  <td><Tag tone="primary">{row.role === "student" ? "学生" : row.role}</Tag></td>
+                  <td>{row.mustChangePassword ? <Tag tone="warning">待修改</Tag> : <Tag tone="info">否</Tag>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="adm-field-hint" style={{ marginTop: 10 }}>
+          CSV 需包含 <code>student_no</code> 和 <code>name</code> 两列；导入会创建不存在的学生账号并生成一次性初始密码。
+        </div>
+      </Panel>
+
+      {importResult && (
+        <Panel
+          title="名册导入结果"
+          extra={
+            <button type="button" className="secondary adm-btn-small" onClick={() => setImportResult(null)}>
+              关闭
+            </button>
+          }
+        >
+          <p className="adm-subtle">
+            新建 {importResult.created.length} 人 · 已存在 {importResult.existing} 人 · 新选课 {importResult.enrolled} 人
+          </p>
+          {importResult.created.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>学号 / 用户名</th>
+                  <th>初始密码</th>
+                </tr>
+              </thead>
+              <tbody>
+                {importResult.created.map((item) => (
+                  <tr key={item.username}>
+                    <td>{item.username}</td>
+                    <td><code>{item.initialPassword}</code></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Panel>
+      )}
+
+      <Dialog
+        open={dialogOpen}
+        title="新建课程"
+        onClose={() => setDialogOpen(false)}
+        footer={
+          <>
+            <button type="button" className="secondary" onClick={() => setDialogOpen(false)}>
+              取消
+            </button>
+            <button type="button" disabled={saving} onClick={() => void createCourse()}>
+              {saving ? "创建中…" : "创建"}
+            </button>
+          </>
+        }
+      >
+        {dialogError && <Alert>{dialogError}</Alert>}
+        <div className="adm-form-block">
+          <label className="adm-field">
+            <span className="adm-field-label">课程代码</span>
+            <input value={courseCode} placeholder="例如 OS101" onChange={(event) => setCourseCode(event.target.value)} />
+          </label>
+        </div>
+        <div className="adm-form-block">
+          <label className="adm-field">
+            <span className="adm-field-label">课程名称</span>
+            <input value={courseTitle} placeholder="例如 操作系统实验" onChange={(event) => setCourseTitle(event.target.value)} />
+          </label>
+        </div>
+        <div className="adm-form-block">
+          <label className="adm-field">
+            <span className="adm-field-label">学期</span>
+            <input value={courseTerm} onChange={(event) => setCourseTerm(event.target.value)} />
+          </label>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 系统配置                                                            */
+/* ------------------------------------------------------------------ */
+
+export function ConfigPage() {
+  const [settingsText, setSettingsText] = useState("{}");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      const data = await apiJson<{ settings: Record<string, unknown> }>("/admin/settings");
+      setSettingsText(JSON.stringify(data.settings ?? {}, null, 2));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const save = async () => {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(settingsText) as Record<string, unknown>;
+      if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") {
+        throw new Error("设置必须是 JSON 对象");
+      }
+    } catch (e) {
+      setError(errorText(e));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiJson<{ settings: Record<string, unknown> }>("/admin/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ settings: parsed }),
+      });
+      setSettingsText(JSON.stringify(result.settings ?? {}, null, 2));
+      setNotice("平台设置已保存");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel
+      title="系统配置"
+      extra={
+        <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
+          <Icon name="refresh" size={14} />
+          刷新
+        </button>
+      }
+    >
+      {error && <Alert>{error}</Alert>}
+      {notice && <Alert kind="success">{notice}</Alert>}
+      <p className="adm-subtle">
+        平台级配置以 JSON 对象保存；值为 <code>null</code> 时删除该键。配置的修改会写入审计日志。
+      </p>
+      {loading ? (
+        <Empty text="正在加载配置…" />
+      ) : (
+        <>
+          <textarea
+            rows={18}
+            value={settingsText}
+            spellCheck={false}
+            style={{ width: "100%", fontFamily: "Consolas, 'Courier New', monospace" }}
+            onChange={(event) => setSettingsText(event.target.value)}
+          />
+          <div className="adm-form-actions">
+            <button type="button" disabled={busy} onClick={() => void save()}>
+              {busy ? "保存中…" : "保存设置"}
+            </button>
+          </div>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 环境档案                                                            */
+/* ------------------------------------------------------------------ */
+
+type EnvProfile = {
+  id: string;
+  code: string;
+  version: number;
+  name: string;
+  description: string;
+  terminalImage: string;
+  ideImage: string;
+  toolchainImage: string;
+  status: string;
+  createdAt: string | null;
+};
+
+export function ProfilesPage() {
+  const [profiles, setProfiles] = useState<EnvProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogError, setDialogError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState({
+    code: "",
+    name: "",
+    description: "",
+    terminalImage: "ospilot-toolchain:dev",
+    ideImage: "ospilot-ide:dev",
+    toolchainImage: "ospilot-toolchain:dev",
+  });
+
+  const load = async () => {
+    setError("");
+    try {
+      setProfiles(await apiJson<EnvProfile[]>("/admin/env-profiles"));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const createProfile = async () => {
+    if (!draft.code.trim() || !draft.name.trim()) {
+      setDialogError("code 和名称必填");
+      return;
+    }
+    setSaving(true);
+    setDialogError("");
+    setError("");
+    setNotice("");
+    try {
+      const created = await apiJson<EnvProfile>("/admin/env-profiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: draft.code.trim(),
+          name: draft.name.trim(),
+          description: draft.description.trim(),
+          terminalImage: draft.terminalImage.trim(),
+          ideImage: draft.ideImage.trim(),
+          toolchainImage: draft.toolchainImage.trim(),
+        }),
+      });
+      setNotice(`已创建环境档案 ${created.code} v${created.version}；旧活动版本已归档`);
+      setDialogOpen(false);
+      setDraft({
+        code: "",
+        name: "",
+        description: "",
+        terminalImage: "ospilot-toolchain:dev",
+        ideImage: "ospilot-ide:dev",
+        toolchainImage: "ospilot-toolchain:dev",
+      });
+      await load();
+    } catch (e) {
+      setDialogError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const archiveProfile = async (profile: EnvProfile) => {
+    if (!window.confirm(`归档 ${profile.code} v${profile.version}？`)) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(`/admin/env-profiles/${profile.id}/archive`, { method: "POST" });
+      setNotice(`已归档 ${profile.code} v${profile.version}`);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Panel
+        title="环境档案"
+        extra={
+          <button type="button" className="adm-btn-small" onClick={() => setDialogOpen(true)}>
+            <Icon name="plus" size={14} />
+            新建环境档案版本
+          </button>
+        }
+      >
+        {error && <Alert>{error}</Alert>}
+        {notice && <Alert kind="success">{notice}</Alert>}
+        {loading ? (
+          <Empty text="正在加载环境档案…" />
+        ) : profiles.length === 0 ? (
+          <Empty text="暂未配置环境档案" />
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>code</th>
+                <th>版本</th>
+                <th>名称</th>
+                <th>终端镜像</th>
+                <th>IDE 镜像</th>
+                <th>判分镜像</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {profiles.map((profile) => (
+                <tr key={profile.id}>
+                  <td><strong>{profile.code}</strong></td>
+                  <td>v{profile.version}</td>
+                  <td>{profile.name}</td>
+                  <td className="adm-mono">{profile.terminalImage}</td>
+                  <td className="adm-mono">{profile.ideImage}</td>
+                  <td className="adm-mono">{profile.toolchainImage}</td>
+                  <td><Tag tone={profile.status === "active" ? "success" : "info"}>{statusText(profile.status)}</Tag></td>
+                  <td>
+                    {profile.status === "active" && (
+                      <button
+                        type="button"
+                        className="adm-btn-danger-text"
+                        disabled={busy}
+                        onClick={() => void archiveProfile(profile)}
+                      >
+                        归档
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="adm-field-hint" style={{ marginTop: 10 }}>
+          同 code 新建版本会自动归档旧活动版本；已发布题目版本继续使用各自冻结的环境快照。
+        </div>
+      </Panel>
+
+      <Dialog
+        open={dialogOpen}
+        title="新建环境档案版本"
+        onClose={() => setDialogOpen(false)}
+        width={720}
+        footer={
+          <>
+            <button type="button" className="secondary" onClick={() => setDialogOpen(false)}>
+              取消
+            </button>
+            <button type="button" disabled={saving} onClick={() => void createProfile()}>
+              {saving ? "创建中…" : "创建新版本"}
+            </button>
+          </>
+        }
+      >
+        {dialogError && <Alert>{dialogError}</Alert>}
+        <div className="adm-form-grid">
+          <label className="adm-field">
+            <span className="adm-field-label">code</span>
+            <input value={draft.code} placeholder="例如 cpp-toolchain" onChange={(event) => setDraft({ ...draft, code: event.target.value })} />
+          </label>
+          <label className="adm-field">
+            <span className="adm-field-label">名称</span>
+            <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+          </label>
+        </div>
+        <div className="adm-form-block" style={{ marginTop: 16 }}>
+          <label className="adm-field">
+            <span className="adm-field-label">说明</span>
+            <input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+          </label>
+        </div>
+        <div className="adm-form-block">
+          <label className="adm-field">
+            <span className="adm-field-label">终端镜像</span>
+            <input value={draft.terminalImage} onChange={(event) => setDraft({ ...draft, terminalImage: event.target.value })} />
+          </label>
+        </div>
+        <div className="adm-form-block">
+          <label className="adm-field">
+            <span className="adm-field-label">IDE 镜像</span>
+            <input value={draft.ideImage} onChange={(event) => setDraft({ ...draft, ideImage: event.target.value })} />
+          </label>
+        </div>
+        <div className="adm-form-block">
+          <label className="adm-field">
+            <span className="adm-field-label">判分工具链镜像</span>
+            <input value={draft.toolchainImage} onChange={(event) => setDraft({ ...draft, toolchainImage: event.target.value })} />
+          </label>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 判题服务器（节点）                                                  */
+/* ------------------------------------------------------------------ */
+
+export function NodesPage() {
+  const [nodes, setNodes] = useState<NodeInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busyNode, setBusyNode] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = async () => {
+    try {
+      const data = await apiJson<{ nodes: NodeInfo[] }>("/admin/nodes");
+      setNodes(data.nodes ?? []);
+      setError("");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const changeFence = async (node: NodeInfo, fenced: boolean) => {
+    const label = fenced ? "禁用" : "恢复";
+    const reason = window.prompt(`请输入${label}节点 ${node.nodeId} 的原因`, "");
+    if (reason === null) return;
+    if (fenced && !window.confirm(`禁用节点 ${node.nodeId} 会终止该节点上的会话，确认继续？`)) return;
+    setBusyNode(node.nodeId);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(`/teacher/nodes/${node.nodeId}/${fenced ? "fence" : "unfence"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason.slice(0, 512) }),
+      });
+      setNotice(`节点 ${node.nodeId} 已${label}`);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyNode("");
+    }
+  };
+
+  return (
+    <Panel
+      title="判题服务器"
+      extra={
+        <span className="adm-inline-tags">
+          <span className="adm-subtle">每 5 秒自动刷新</span>
+          <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
+            <Icon name="refresh" size={14} />
+            刷新
+          </button>
+        </span>
+      }
+    >
+      {error && <Alert>{error}</Alert>}
+      {notice && <Alert kind="success">{notice}</Alert>}
+      <p className="adm-subtle">
+        节点通过服务 token 与平台通信；本页只展示健康、容量和 fence 状态，不显示密钥。
+      </p>
+      {loading ? (
+        <Empty text="正在检查节点状态…" />
+      ) : nodes.length === 0 ? (
+        <Empty text="未配置节点" />
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>节点</th>
+              <th>健康</th>
+              <th>禁用</th>
+              <th>会话</th>
+              <th>IDE 配额</th>
+              <th>容器容量</th>
+              <th>心跳时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {nodes.map((node) => (
+              <tr key={node.nodeId}>
+                <td><strong>{node.nodeId}</strong></td>
+                <td>
+                  <Tag tone={node.healthy ? "success" : "danger"}>{node.healthy ? "正常" : "异常"}</Tag>
+                </td>
+                <td>
+                  {node.fenced ? (
+                    <Tag tone="warning">已禁用{node.fenceReason ? `：${node.fenceReason}` : ""}</Tag>
+                  ) : (
+                    <Tag tone="info">否</Tag>
+                  )}
+                </td>
+                <td>{node.sessions}</td>
+                <td>
+                  {node.ideSessions} / {node.capacity?.ideQuota ?? "—"}
+                </td>
+                <td>
+                  {node.capacity ? `${node.capacity.active} / ${node.capacity.capacity}` : "—"}
+                </td>
+                <td className="adm-subtle">
+                  {node.capacity
+                    ? formatTime(new Date(node.capacity.heartbeat * 1000).toISOString())
+                    : node.error ?? "—"}
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    className={node.fenced ? "adm-btn-text" : "adm-btn-danger-text"}
+                    disabled={busyNode === node.nodeId}
+                    onClick={() => void changeFence(node, !node.fenced)}
+                  >
+                    {node.fenced ? "解除禁用" : "禁用节点"}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Panel>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 题库                                                                */
+/* ------------------------------------------------------------------ */
+
+export function QuestionListPage({ navigate }: { navigate: Navigate }) {
+  const [questions, setQuestions] = useState<BankQuestion[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      setQuestions(await apiJson<BankQuestion[]>("/questions"));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return kw
+      ? questions.filter((question) =>
+          [question.title, question.slug, question.category?.name ?? "", question.category?.code ?? "", question.status]
+            .join(" ")
+            .toLowerCase()
+            .includes(kw),
+        )
+      : questions;
+  }, [questions, keyword]);
+  const paged = usePaged(filtered, 10);
+
+  return (
+    <Panel
+      title="题目列表"
+      extra={
+        <span className="adm-toolbar">
+          <SearchInput
+            value={keyword}
+            onChange={(value) => {
+              setKeyword(value);
+              paged.setPage(1);
+            }}
+            placeholder="搜索标题 / slug / 分类"
+          />
+        </span>
+      }
+    >
+      {error && <Alert>{error}</Alert>}
+      {loading ? (
+        <Empty text="正在加载题库…" />
+      ) : paged.pageRows.length === 0 ? (
+        <Empty text="暂无题目" />
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>题目</th>
+              <th>Slug</th>
+              <th>分类</th>
+              <th>状态</th>
+              <th>版本</th>
+              <th>最新版本</th>
+              <th>满分</th>
+              <th>golden</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {paged.pageRows.map((question) => {
+              const latest = question.versions[0];
+              return (
+                <tr key={question.id}>
+                  <td><strong>{question.title}</strong></td>
+                  <td className="adm-mono">{question.slug}</td>
+                  <td>{question.category?.name ?? "未分类"}</td>
+                  <td><Tag tone={statusTone(question.status)}>{statusText(question.status)}</Tag></td>
+                  <td>{question.versions.length} 个</td>
+                  <td>
+                    {latest ? (
+                      <span className="adm-inline-tags">
+                        <span>v{latest.version}</span>
+                        <Tag tone={statusTone(latest.status)}>{statusText(latest.status)}</Tag>
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>{latest?.maxScore ?? "—"}</td>
+                  <td>
+                    {latest ? (
+                      <Tag tone={latest.goldenStatus === "passed" ? "success" : latest.goldenStatus === "failed" ? "danger" : "info"}>
+                        {latest.goldenStatus === "passed" ? "通过" : latest.goldenStatus === "failed" ? "失败" : "未运行"}
+                      </Tag>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="adm-btn-text"
+                      onClick={() => navigate(`/admin/questions/${question.id}/edit`)}
+                    >
+                      <Icon name="edit" size={14} />
+                      编辑 / 用例
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <div className="adm-panel-options">
+        <div className="adm-toolbar">
+          <button type="button" onClick={() => navigate("/admin/questions/new")}>
+            <Icon name="plus" size={14} />
+            增加题目
+          </button>
+          <button type="button" className="secondary" onClick={() => navigate("/admin/questions/batch")}>
+            <Icon name="upload" size={14} />
+            导入 / 导出
+          </button>
+          <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
+            刷新
+          </button>
+        </div>
+        <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
+      </div>
+    </Panel>
+  );
+}
+
+export function QuestionEditPage({ id, navigate }: { id: string; navigate: Navigate }) {
+  const [questions, setQuestions] = useState<BankQuestion[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      setQuestions(await apiJson<BankQuestion[]>("/questions"));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, [id]);
+
+  const selected = questions.find((question) => question.id === id) ?? null;
+
+  return (
+    <>
+      <div className="adm-pagebar">
+        <button type="button" className="secondary" onClick={() => navigate("/admin/questions")}>
+          <Icon name="back" size={14} />
+          返回题目列表
+        </button>
+        <span className="adm-subtle">题目编辑：版本、用例、rubric、校验与 golden-run</span>
+      </div>
+      {error && <Alert>{error}</Alert>}
+      {loading ? (
+        <Panel title="题目详情">
+          <Empty text="正在加载题目…" />
+        </Panel>
+      ) : !selected ? (
+        <Panel title="题目详情">
+          <Empty text="题目不存在或已被删除" />
+        </Panel>
+      ) : (
+        <QuestionBankPanel
+          key={selected.id}
+          questions={[selected]}
+          onRefresh={load}
+          hideImport
+        />
+      )}
+    </>
+  );
+}
+
+export function QuestionNewPage({ navigate }: { navigate: Navigate }) {
+  const [questions, setQuestions] = useState<BankQuestion[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      const rows = await apiJson<BankQuestion[]>("/questions");
+      setQuestions(rows);
+      setSelectedId((current) => (current || rows[0]?.id || ""));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const createVersion = async () => {
+    if (!selectedId) {
+      setError("请选择题目");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await apiJson(`/teacher/questions/${selectedId}/versions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      navigate(`/admin/questions/${selectedId}/edit`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title="增加题目">
+      <p className="adm-subtle">
+        新题目通过 zip 题目包导入到题库，也可以为已有题目创建新的草稿版本。草稿必须通过校验并完成 golden-run 才能发布。
+      </p>
+      {error && <Alert>{error}</Alert>}
+      {loading ? (
+        <Empty text="正在加载题库…" />
+      ) : (
+        <>
+          <div className="adm-form-block">
+            <label className="adm-field">
+              <span className="adm-field-label">从已有题目新建草稿版本</span>
+              <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+                {questions.map((question) => (
+                  <option key={question.id} value={question.id}>
+                    {question.title} — {question.slug}（已有 {question.versions.length} 个版本）
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="adm-form-actions">
+            <button type="button" disabled={busy || !selectedId} onClick={() => void createVersion()}>
+              {busy ? "创建中…" : "创建草稿版本"}
+            </button>
+            <button type="button" className="secondary" onClick={() => navigate("/admin/questions/batch")}>
+              <Icon name="upload" size={14} />
+              上传题目包 / 导入题目
+            </button>
+          </div>
+          <p className="adm-field-hint" style={{ marginTop: 12 }}>
+            创建后会进入题目编辑页；可修改题目、用例、rubric，再执行校验和 golden-run。
+          </p>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+export function QuestionBatchPage({ navigate }: { navigate: Navigate }) {
+  const [questions, setQuestions] = useState<BankQuestion[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [exporting, setExporting] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      setQuestions(await apiJson<BankQuestion[]>("/questions"));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const versions = useMemo(
+    () => questions.flatMap((question) => question.versions.map((version) => ({ question, version }))),
+    [questions],
+  );
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return kw
+      ? versions.filter(({ question, version }) =>
+          [question.title, question.slug, `v${version.version}`, version.status]
+            .join(" ")
+            .toLowerCase()
+            .includes(kw),
+        )
+      : versions;
+  }, [versions, keyword]);
+  const paged = usePaged(filtered, 10);
+
+  const exportVersion = async (question: BankQuestion, version: BankQuestion["versions"][number]) => {
+    const key = `${question.id}:${version.version}`;
+    setExporting(key);
+    setError("");
+    setNotice("");
+    try {
+      const response = await authFetch(`/teacher/questions/${question.id}/versions/${version.version}/export`);
+      if (!response.ok) throw new Error(await responseError(response));
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${question.slug}-v${version.version}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`已导出 ${question.slug} v${version.version}`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setExporting("");
+    }
+  };
+
+  return (
+    <>
+      <div className="adm-pagebar">
+        <button type="button" className="secondary" onClick={() => navigate("/admin/questions")}>
+          <Icon name="back" size={14} />
+          返回题目列表
+        </button>
+        <span className="adm-subtle">导入和导出题目包</span>
+      </div>
+      <QuestionBankPanel questions={questions} onRefresh={load} importOnly />
+      <Panel
+        title="导出题目包"
+        extra={
+          <SearchInput
+            value={keyword}
+            onChange={(value) => {
+              setKeyword(value);
+              paged.setPage(1);
+            }}
+            placeholder="搜索题目 / 版本"
+          />
+        }
+      >
+        {error && <Alert>{error}</Alert>}
+        {notice && <Alert kind="success">{notice}</Alert>}
+        <p className="adm-subtle">
+          导出的 zip 包含该版本的 public/ 与 private/ 资产，用于题目备份和迁移；仅教师/管理员可导出，操作会写入审计日志。
+        </p>
+        {loading ? (
+          <Empty text="正在加载题目版本…" />
+        ) : paged.pageRows.length === 0 ? (
+          <Empty text="暂无可导出的题目版本" />
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>题目</th>
+                <th>Slug</th>
+                <th>版本</th>
+                <th>状态</th>
+                <th>满分</th>
+                <th>golden</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paged.pageRows.map(({ question, version }) => {
+                const key = `${question.id}:${version.version}`;
+                return (
+                  <tr key={key}>
+                    <td>{question.title}</td>
+                    <td className="adm-mono">{question.slug}</td>
+                    <td>v{version.version}</td>
+                    <td><Tag tone={statusTone(version.status)}>{statusText(version.status)}</Tag></td>
+                    <td>{version.maxScore}</td>
+                    <td>
+                      <Tag tone={version.goldenStatus === "passed" ? "success" : version.goldenStatus === "failed" ? "danger" : "info"}>
+                        {version.goldenStatus === "passed" ? "通过" : version.goldenStatus === "failed" ? "失败" : "未运行"}
+                      </Tag>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="adm-btn-text"
+                        disabled={exporting === key}
+                        onClick={() => void exportVersion(question, version)}
+                      >
+                        <Icon name="download" size={14} />
+                        {exporting === key ? "导出中…" : "导出 zip"}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        <div className="adm-panel-options">
+          <button type="button" className="secondary" onClick={() => navigate("/admin/questions/new")}>
+            <Icon name="plus" size={14} />
+            新建草稿版本
+          </button>
+          <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
+        </div>
+      </Panel>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 实验（对应参考站的比赛）                                            */
+/* ------------------------------------------------------------------ */
+
+export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
+  const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      const [list, courseRows] = await Promise.all([
+        apiJson<Omit<TeacherAssignment, "questions">[]>("/teacher/assignments"),
+        apiJson<Course[]>("/courses"),
+      ]);
+      const details = await Promise.all(
+        list.map((item) => apiJson<TeacherAssignment>(`/teacher/assignments/${item.id}`)),
+      );
+      setAssignments(details);
+      setCourses(courseRows);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const courseText = (courseId: string) => {
+    const course = courses.find((item) => item.id === courseId);
+    return course ? `${course.code} ${course.title}` : courseId.slice(0, 8);
+  };
+
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return kw
+      ? assignments.filter((item) =>
+          [item.title, courseText(item.courseId), item.status].join(" ").toLowerCase().includes(kw),
+        )
+      : assignments;
+  }, [assignments, courses, keyword]);
+  const paged = usePaged(filtered, 10);
+
+  return (
+    <Panel
+      title="实验列表"
+      extra={
+        <SearchInput
+          value={keyword}
+          onChange={(value) => {
+            setKeyword(value);
+            paged.setPage(1);
+          }}
+          placeholder="搜索实验 / 课程"
+        />
+      }
+    >
+      {error && <Alert>{error}</Alert>}
+      {loading ? (
+        <Empty text="正在加载实验…" />
+      ) : paged.pageRows.length === 0 ? (
+        <Empty text="暂无实验" />
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>实验名称</th>
+              <th>课程</th>
+              <th>状态</th>
+              <th>开放时间</th>
+              <th>截止时间</th>
+              <th>题目数</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {paged.pageRows.map((assignment) => (
+              <tr key={assignment.id}>
+                <td><strong>{assignment.title}</strong></td>
+                <td>{courseText(assignment.courseId)}</td>
+                <td><Tag tone={statusTone(assignment.status)}>{statusText(assignment.status)}</Tag></td>
+                <td>{formatTime(assignment.opensAt, "未设置")}</td>
+                <td>{formatTime(assignment.dueAt, "未设置")}</td>
+                <td>{assignment.questions.length}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="adm-btn-text"
+                    onClick={() => navigate(`/admin/experiments/${assignment.id}/edit`)}
+                  >
+                    <Icon name="edit" size={14} />
+                    编辑
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="adm-panel-options">
+        <div className="adm-toolbar">
+          <button type="button" onClick={() => navigate("/admin/experiments/new")}>
+            <Icon name="plus" size={14} />
+            创建实验
+          </button>
+          <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
+            刷新
+          </button>
+        </div>
+        <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
+      </div>
+    </Panel>
+  );
+}
+
+export function ExperimentNewPage({ navigate }: { navigate: Navigate }) {
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [courseId, setCourseId] = useState("");
+  const [title, setTitle] = useState("");
+  const [opens, setOpens] = useState("");
+  const [due, setDue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const rows = await apiJson<Course[]>("/courses");
+        setCourses(rows);
+        setCourseId((current) => current || rows[0]?.id || "");
+      } catch (e) {
+        setError(errorText(e));
+      }
+    })();
+  }, []);
+
+  const createExperiment = async () => {
+    if (!courseId || !title.trim()) {
+      setError("请选择课程并填写实验标题");
+      return;
+    }
+    if (opens && due && new Date(due) <= new Date(opens)) {
+      setError("截止时间必须晚于开放时间");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const created = await apiJson<{ id: string }>("/teacher/assignments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          courseId,
+          title: title.trim(),
+          opensAt: fromLocalInput(opens),
+          dueAt: fromLocalInput(due),
+        }),
+      });
+      navigate(`/admin/experiments/${created.id}/edit`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title="创建实验">
+      {error && <Alert>{error}</Alert>}
+      <div className="adm-form-grid">
+        <label className="adm-field">
+          <span className="adm-field-label">课程</span>
+          <select value={courseId} onChange={(event) => setCourseId(event.target.value)}>
+            {courses.map((course) => (
+              <option key={course.id} value={course.id}>
+                {course.code} {course.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="adm-field">
+          <span className="adm-field-label">实验标题</span>
+          <input
+            value={title}
+            placeholder="例如：实验2：内存与并发"
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        </label>
+        <label className="adm-field">
+          <span className="adm-field-label">开放时间（可选）</span>
+          <input type="datetime-local" value={opens} onChange={(event) => setOpens(event.target.value)} />
+        </label>
+        <label className="adm-field">
+          <span className="adm-field-label">截止时间（可选）</span>
+          <input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} />
+        </label>
+      </div>
+      <div className="adm-field-hint" style={{ marginTop: 10 }}>
+        创建后是草稿状态；进入编辑页后从题库选择题目、设置满分并发布。开放前学生列表不可见，截止后不接受新会话和新提交。
+      </div>
+      <div className="adm-form-actions">
+        <button type="button" disabled={busy || !courses.length} onClick={() => void createExperiment()}>
+          {busy ? "创建中…" : "创建实验"}
+        </button>
+        <button type="button" className="secondary" onClick={() => navigate("/admin/experiments")}>
+          取消
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
+export function ExperimentEditPage({ id, navigate }: { id: string; navigate: Navigate }) {
+  const [assignment, setAssignment] = useState<TeacherAssignment | null>(null);
+  const [questionBank, setQuestionBank] = useState<BankQuestion[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setError("");
+    try {
+      const [detail, bank] = await Promise.all([
+        apiJson<TeacherAssignment>(`/teacher/assignments/${id}`),
+        apiJson<BankQuestion[]>("/questions"),
+      ]);
+      setAssignment(detail);
+      setQuestionBank(bank);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, [id]);
+
+  return (
+    <>
+      <div className="adm-pagebar">
+        <button type="button" className="secondary" onClick={() => navigate("/admin/experiments")}>
+          <Icon name="back" size={14} />
+          返回实验列表
+        </button>
+        <span className="adm-subtle">编辑实验：日程、题目、满分、版本与自动重判</span>
+      </div>
+      {error && <Alert>{error}</Alert>}
+      {loading ? (
+        <Panel title="编辑实验">
+          <Empty text="正在加载实验…" />
+        </Panel>
+      ) : assignment ? (
+        <AssignmentCard
+          key={assignment.id}
+          assignment={assignment}
+          questionBank={questionBank}
+          onRefresh={load}
+        />
+      ) : (
+        <Panel title="编辑实验">
+          <Empty text="实验不存在" />
+        </Panel>
+      )}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 教学：提交 / 申诉 / 成绩 / 导出                                     */
+/* ------------------------------------------------------------------ */
+
+export function SubmissionsPage() {
+  const [submissions, setSubmissions] = useState<TeacherSubmission[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setSubmissions(await apiJson<TeacherSubmission[]>("/teacher/submissions"));
+      } catch (e) {
+        setError(errorText(e));
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  if (loading) {
+    return (
+      <Panel title="提交记录">
+        <Empty text="正在加载提交记录…" />
+      </Panel>
+    );
+  }
+  return (
+    <>
+      {error && <Alert>{error}</Alert>}
+      <SubmissionsPanel submissions={submissions} />
+    </>
+  );
+}
+
+function useCourses() {
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void apiJson<Course[]>("/courses")
+      .then(setCourses)
+      .catch((e) => setError(errorText(e)));
+  }, []);
+  return { courses, error };
+}
+
+export function AppealsPage() {
+  const { courses, error } = useCourses();
+  return (
+    <>
+      {error && <Alert>{error}</Alert>}
+      <AppealsPanel courses={courses} />
+    </>
+  );
+}
+
+export function GradesPage() {
+  const { courses, error } = useCourses();
+  return (
+    <>
+      {error && <Alert>{error}</Alert>}
+      <GradesPanel courses={courses} />
+    </>
+  );
+}
+
+export function ExportsPage() {
+  const { courses, error } = useCourses();
+  return (
+    <>
+      {error && <Alert>{error}</Alert>}
+      <ExportsPanel courses={courses} />
+    </>
+  );
+}

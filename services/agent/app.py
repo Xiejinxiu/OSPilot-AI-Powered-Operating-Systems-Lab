@@ -40,6 +40,12 @@ DATA_ROOT = Path(os.environ.get("DATA_ROOT", "/data/oslab"))
 LABS_ROOT = Path(os.environ.get("LABS_ROOT", str(DATA_ROOT / "labs")))
 SNAPSHOTS_ROOT = Path(os.environ.get("SNAPSHOTS_ROOT", str(DATA_ROOT / "snapshots")))
 WORKSPACE_ROOT = Path(os.environ.get("WORKSPACE_ROOT", str(DATA_ROOT / "ws")))
+# Golden snapshots are bind-mounted by the Docker daemon.  They must live on
+# the shared data mount (not in this container's /tmp), otherwise the daemon
+# resolves a different path on the host and creates a directory instead of
+# mounting the archive.
+GOLDEN_TMP_ROOT = Path(os.environ.get("GOLDEN_TMP_ROOT", str(DATA_ROOT / "tmp" / "golden")))
+GOLDEN_TMP_TTL_SECONDS = int(os.environ.get("GOLDEN_TMP_TTL_SECONDS", "7200"))
 TERMINAL_IMAGE = os.environ.get("TERMINAL_IMAGE", "ospilot-toolchain:dev")
 IDE_IMAGE = os.environ.get("IDE_IMAGE", "ospilot-ide:dev")
 IDE_QUOTA = int(os.environ.get("IDE_QUOTA", "4"))
@@ -883,6 +889,19 @@ def _safe_package_path(base: Path, relative: str) -> Path:
     return path
 
 
+def _cleanup_stale_golden_dirs() -> None:
+    """Remove temporary golden workspaces left behind by a crashed process."""
+    if not GOLDEN_TMP_ROOT.is_dir():
+        return
+    cutoff = time.time() - GOLDEN_TMP_TTL_SECONDS
+    for path in GOLDEN_TMP_ROOT.glob("ospilot-golden-*"):
+        try:
+            if path.is_dir() and path.stat().st_mtime < cutoff:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def _build_golden_snapshot(lab: Path) -> tuple[Path, Path]:
     manifest_path = lab / "question.yaml"
     if not manifest_path.is_file():
@@ -895,7 +914,10 @@ def _build_golden_snapshot(lab: Path) -> tuple[Path, Path]:
     private = lab / "private"
     if not public.is_dir():
         raise HTTPException(status_code=400, detail="question public directory is missing")
-    tmp = Path(tempfile.mkdtemp(prefix="ospilot-golden-"))
+    _cleanup_stale_golden_dirs()
+    GOLDEN_TMP_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(GOLDEN_TMP_ROOT, 0o700)
+    tmp = Path(tempfile.mkdtemp(prefix="ospilot-golden-", dir=str(GOLDEN_TMP_ROOT)))
     ws = tmp / "workspace"
     try:
         shutil.copytree(public, ws)

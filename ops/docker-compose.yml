@@ -75,6 +75,7 @@ services:
       SANDBOX_SUBNET: 172.30.0.0/24
       CONTROL_NETWORK: ospilot_default
       DATA_ROOT: /data/oslab
+      GOLDEN_TMP_ROOT: /data/oslab/tmp/golden
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /data/oslab:/data/oslab

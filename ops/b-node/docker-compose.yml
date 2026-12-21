@@ -15,6 +15,7 @@ services:
       SANDBOX_SUBNET: 172.30.0.0/24
       CONTROL_NETWORK: bridge
       DATA_ROOT: /data/oslab
+      GOLDEN_TMP_ROOT: /data/oslab/tmp/golden
     command: ["uvicorn", "app:app", "--host", "127.0.0.1", "--port", "8100", "--no-access-log"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

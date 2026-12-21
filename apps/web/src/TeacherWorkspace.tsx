@@ -895,6 +895,10 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
           上传 zip 题目包。zip 需在顶层包含题目目录（例如 <code>os-sched/question.yaml</code>），
           或直接把 <code>question.yaml</code> 放在 zip 根目录。
         </p>
+        <p className="muted" style={{ marginBottom: 0 }}>
+          已发布版本只读；要修改题面或用例，请先点题目上的“新建草稿版本”。草稿必须先通过校验，并运行
+          golden-run 取得参考解满分后才能发布。
+        </p>
         {error && <div className="error">{error}</div>}
         {notice && <div className="success" style={{ marginTop: 10 }}>{notice}</div>}
         <div className="row" style={{ marginTop: 12 }}>
@@ -940,7 +944,7 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
             </div>
           </div>
           <table style={{ marginTop: 12 }}>
-            <thead><tr><th>版本</th><th>满分</th><th>状态</th><th>环境</th><th>golden</th><th>content hash</th><th>操作</th></tr></thead>
+            <thead><tr><th>版本</th><th>满分</th><th>状态</th><th>环境</th><th title="golden-run：用题目包内的参考解运行全部 validation，取得本题满分后才能发布草稿">golden</th><th>content hash</th><th>操作</th></tr></thead>
             <tbody>
               {question.versions.map((version) => (
                 <tr key={version.id}>
@@ -976,9 +980,14 @@ function QuestionBankPanel({ questions, onRefresh }: { questions: BankQuestion[]
                       <button
                         className="secondary"
                         disabled={versionBusy === `${question.id}:${version.version}`}
+                        title={
+                          version.status === "draft"
+                            ? "编辑草稿版本的用例"
+                            : "已发布/归档版本只读；如需修改请先新建草稿版本"
+                        }
                         onClick={() => void loadCases(question.id, version.version)}
                       >
-                        编辑/用例
+                        {version.status === "draft" ? "编辑/用例" : "查看用例"}
                       </button>
                       {version.status === "draft" && (
                         <>

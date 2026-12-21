@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
 import { apiJson, newIdempotencyKey } from "./api";
 import { streamSubmissionEvents } from "./submissionEvents";
@@ -42,6 +42,30 @@ type QuestionDetail = {
   binary: string;
   buildCommand: string[];
   sampleId: string | null;
+  samples?: {
+    testId: string;
+    inputKey: string;
+    expectedKey: string;
+  }[];
+};
+
+type SampleRunView = {
+  sampleId: string | null;
+  expectedPath: string;
+  expected: string | null;
+  actual: string;
+  matched: boolean | null;
+  exitCode: number | null;
+  timedOut: boolean;
+  compileFailed: boolean;
+  compileLog: string;
+  stderr: string;
+};
+
+type PanelLayout = {
+  leftWidth: number;
+  rightWidth: number;
+  bottomHeight: number;
 };
 
 type Session = {
@@ -500,6 +524,40 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const LAYOUT_STORAGE_KEY = "ospilot-workbench-layout-v1";
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function readLayout(): PanelLayout {
+  const fallback: PanelLayout = { leftWidth: 286, rightWidth: 372, bottomHeight: 250 };
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<PanelLayout>;
+    return {
+      leftWidth: clamp(Number(parsed.leftWidth) || fallback.leftWidth, 200, 520),
+      rightWidth: clamp(Number(parsed.rightWidth) || fallback.rightWidth, 260, 560),
+      bottomHeight: clamp(Number(parsed.bottomHeight) || fallback.bottomHeight, 160, 560),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizeOutput(text: string): string {
+  const lines = String(text || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/\s+$/, ""));
+  while (lines.length && lines[lines.length - 1] === "") lines.pop();
+  while (lines.length && lines[0] === "") lines.shift();
+  return `${lines.join("\n")}\n`;
+}
+
 function terminalUrl(relative: string): string {
   try {
     return new URL(relative, window.location.origin).toString();
@@ -727,6 +785,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
   const [eventStatus, setEventStatus] = useState("");
   const [runLog, setRunLog] = useState("");
   const [runLogOpen, setRunLogOpen] = useState(false);
+  const [sampleRun, setSampleRun] = useState<SampleRunView | null>(null);
   const [runSummary, setRunSummary] = useState("");
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [bestScore, setBestScore] = useState<number | null>(null);
@@ -740,8 +799,22 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
   const [progressError, setProgressError] = useState("");
   const [clock, setClock] = useState(Date.now());
   const [bootNonce, setBootNonce] = useState(0);
+  const initialLayoutRef = useRef<PanelLayout | null>(null);
+  if (!initialLayoutRef.current) initialLayoutRef.current = readLayout();
+  const initialLayout = initialLayoutRef.current;
+  const [leftWidth, setLeftWidth] = useState(initialLayout.leftWidth);
+  const [rightWidth, setRightWidth] = useState(initialLayout.rightWidth);
+  const [bottomHeight, setBottomHeight] = useState(initialLayout.bottomHeight);
 
   const sessionRef = useRef<Session | null>(null);
+  const resizeRef = useRef<{
+    kind: "left" | "right" | "bottom";
+    startX: number;
+    startY: number;
+    left: number;
+    right: number;
+    bottom: number;
+  } | null>(null);
   const activePathRef = useRef("");
   const contentRef = useRef("");
   const activeReadOnlyRef = useRef(false);
@@ -906,6 +979,63 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
   }, []);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        LAYOUT_STORAGE_KEY,
+        JSON.stringify({ leftWidth, rightWidth, bottomHeight }),
+      );
+    } catch {
+      // Layout persistence is optional.
+    }
+  }, [leftWidth, rightWidth, bottomHeight]);
+
+  useEffect(() => {
+    const onPointerMove = (event: PointerEvent) => {
+      const drag = resizeRef.current;
+      if (!drag) return;
+      if (drag.kind === "left") {
+        const maxLeft = Math.max(200, Math.min(520, window.innerWidth - drag.right - 330));
+        setLeftWidth(clamp(drag.left + (event.clientX - drag.startX), 200, maxLeft));
+      } else if (drag.kind === "right") {
+        const maxRight = Math.max(260, Math.min(560, window.innerWidth - drag.left - 330));
+        setRightWidth(clamp(drag.right - (event.clientX - drag.startX), 260, maxRight));
+      } else {
+        const maxBottom = Math.max(160, Math.min(560, window.innerHeight - 280));
+        setBottomHeight(clamp(drag.bottom - (event.clientY - drag.startY), 160, maxBottom));
+      }
+    };
+    const onPointerUp = () => {
+      if (!resizeRef.current) return;
+      resizeRef.current = null;
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+  }, []);
+
+  const beginResize = (kind: "left" | "right" | "bottom") => (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    resizeRef.current = {
+      kind,
+      startX: event.clientX,
+      startY: event.clientY,
+      left: leftWidth,
+      right: rightWidth,
+      bottom: bottomHeight,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    document.body.style.cursor = kind === "bottom" ? "row-resize" : "col-resize";
+    document.body.style.userSelect = "none";
+  };
+
+  useEffect(() => {
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -924,6 +1054,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
     setBestScore(null);
     setRunLog("");
     setRunLogOpen(false);
+    setSampleRun(null);
     setRunSummary("");
     setActivePath("");
     setContent("");
@@ -1021,29 +1152,63 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(detail?.sampleId ? { sampleId: detail.sampleId } : {}),
       });
-      const parts: string[] = [];
-      if (data.compile) parts.push(processLog(data.compile, data.stage === "run"));
-      if (data.run) {
-        parts.push("");
-        parts.push(processLog(data.run, true));
+      const compileFailed = data.stage === "compile" || !data.run;
+      const sampleId = data.sampleId ?? detail?.sampleId ?? null;
+      const sample =
+        detail?.samples?.find((item) => item.testId === sampleId) ?? detail?.samples?.[0];
+      let expected: string | null = null;
+      if (sample?.expectedKey) {
+        try {
+          const expectedFile = await apiJson<WorkspaceFile>(
+            `/sessions/${currentSession.id}/workspace/file?path=${encodeURIComponent(sample.expectedKey)}`,
+          );
+          expected = expectedFile.content;
+        } catch {
+          expected = null;
+        }
       }
-      const log = parts.join("\n").trim();
-      setRunLog(log || "（无输出）");
-      if (data.stage === "compile") {
+      const actual = data.run?.stdout ?? "";
+      const stderr = data.run?.stderr ?? "";
+      const compileLog = processLog(data.compile, false);
+      const matched = !compileFailed && expected !== null
+        ? normalizeOutput(actual) === normalizeOutput(expected)
+        : null;
+      setRunLog(actual || compileLog || "（无输出）");
+      setSampleRun({
+        sampleId,
+        expectedPath: sample?.expectedKey ?? "",
+        expected,
+        actual,
+        matched,
+        exitCode: data.run?.exitCode ?? null,
+        timedOut: Boolean(data.run?.timedOut),
+        compileFailed,
+        compileLog,
+        stderr,
+      });
+      if (compileFailed) {
         setRunSummary("编译未通过");
-        showToast("编译失败，请查看运行输出");
+        showToast("编译失败，请查看公开样例结果");
       } else if (data.run?.timedOut) {
         setRunSummary("程序运行超时");
-        showToast("运行超时，请查看运行输出");
+        showToast("运行超时，请查看公开样例结果");
       } else if (data.run && data.run.exitCode !== 0) {
         setRunSummary(`程序退出码 ${data.run.exitCode}`);
         showToast("运行结束，但退出码不为 0");
+      } else if (matched === true) {
+        setRunSummary("公开样例输出一致（退出码 0）");
+        showToast("公开样例输出一致");
+      } else if (matched === false) {
+        setRunSummary("公开样例输出不一致");
+        showToast("运行完成，但输出与公开样例不一致");
       } else {
         setRunSummary("程序运行结束（退出码 0）");
-        showToast("公开样例运行完成");
+        showToast("程序运行结束（退出码 0）");
       }
     } catch (error) {
       const message = errorMessage(error);
+      setSampleRun(null);
+      setRunLogOpen(false);
       setRunLog(`运行失败：${message}`);
       setRunSummary("运行失败");
       showToast(`运行失败：${message}`);
@@ -1148,6 +1313,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
       setActiveReadOnly(false);
       setRunLog("");
       setRunLogOpen(false);
+      setSampleRun(null);
       setRunSummary("");
       const treeEntries = await fetchWorkspaceTree(currentSession.id);
       const initial = pickDefaultFile(flattenFiles(treeEntries));
@@ -1235,9 +1401,14 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
         ? "沙箱运行中"
         : "沙箱状态异常";
   const initial = user.displayName || user.username;
+  const rootStyle = {
+    "--wb-left-width": `${leftWidth}px`,
+    "--wb-right-width": `${rightWidth}px`,
+    "--wb-bottom-height": `${bottomHeight}px`,
+  } as CSSProperties;
 
   return (
-    <div className="wb-root">
+    <div className="wb-root" style={rootStyle}>
       <header className="wb-top">
         <div className="wb-brand">
           <span className="wb-logo">OS</span>
@@ -1343,6 +1514,14 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                 />
               </div>
             </aside>
+            <div
+              className="wb-splitter v"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整左侧面板宽度"
+              title="拖动调整左侧面板宽度"
+              onPointerDown={beginResize("left")}
+            />
 
             <section className="wb-col wb-center">
               <div className="wb-panehead wb-editorhead">{activePath || "未打开文件"} — /workspace</div>
@@ -1388,6 +1567,14 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                 )}
               </div>
             </section>
+            <div
+              className="wb-splitter v"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整右侧面板宽度"
+              title="拖动调整右侧面板宽度"
+              onPointerDown={beginResize("right")}
+            />
 
             <aside className="wb-col wb-right">
               <div className="wb-panehead">
@@ -1448,6 +1635,15 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
             </aside>
           </main>
 
+          <div
+            className="wb-splitter h"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="调整底部面板高度"
+            title="拖动调整底部面板高度"
+            onPointerDown={beginResize("bottom")}
+          />
+
           <footer className="wb-bottom">
             <div className="wb-btabs">
               <button type="button" className={`wb-btab${bottomTab === "terminal" ? " on" : ""}`} onClick={() => setBottomTab("terminal")}>
@@ -1466,13 +1662,66 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                     <a href={terminalSrc} target="_blank" rel="noreferrer" className="wb-termlink">新窗口打开</a>
                   )}
                 </div>
-                {runLogOpen && runLog && (
-                  <div className="wb-runlog">
-                    <div className="wb-runloghead">
-                      <span>运行输出 · 公开样例</span>
-                      <button type="button" onClick={() => setRunLogOpen(false)} title="关闭运行输出">×</button>
+                {runLogOpen && sampleRun && (
+                  <div className="wb-runoverlay">
+                    <div className="wb-runoverlayhead">
+                      <div className="wb-runoverlaytitle">
+                        <strong>公开样例运行结果</strong>
+                        <span className="wb-runsample">{sampleRun.sampleId ?? "公开样例"}</span>
+                        <span
+                          className={`wb-runbadge ${
+                            sampleRun.compileFailed || sampleRun.timedOut || sampleRun.matched === false
+                              ? "fail"
+                              : sampleRun.matched === true
+                                ? "pass"
+                                : "idle"
+                          }`}
+                        >
+                          {sampleRun.compileFailed
+                            ? "编译失败"
+                            : sampleRun.timedOut
+                              ? "运行超时"
+                              : sampleRun.matched === true
+                                ? "输出一致"
+                                : sampleRun.matched === false
+                                  ? "输出不一致"
+                                  : "未比对"}
+                        </span>
+                      </div>
+                      <button type="button" className="wb-runclose" onClick={() => setRunLogOpen(false)}>
+                        返回终端
+                      </button>
                     </div>
-                    <pre>{runLog}</pre>
+                    <div className="wb-runoverlaybody">
+                      {sampleRun.compileFailed && (
+                        <div className="wb-runfail">编译未通过，请先修复编译错误，再重新运行公开样例。</div>
+                      )}
+                      <div className="wb-runcompare">
+                        <section>
+                          <div className="wb-runlabel">实际输出</div>
+                          <pre>
+                            {sampleRun.actual ||
+                              (sampleRun.compileFailed ? "（未生成程序输出）" : "（无输出）")}
+                          </pre>
+                        </section>
+                        <section>
+                          <div className="wb-runlabel">
+                            期望输出{sampleRun.expectedPath ? ` · ${sampleRun.expectedPath}` : ""}
+                          </div>
+                          <pre>{sampleRun.expected ?? "（无法读取公开样例期望输出）"}</pre>
+                        </section>
+                      </div>
+                      {sampleRun.stderr && (
+                        <section className="wb-runstderr">
+                          <div className="wb-runlabel">程序错误输出</div>
+                          <pre>{sampleRun.stderr}</pre>
+                        </section>
+                      )}
+                      <details className="wb-compiledetails">
+                        <summary>编译记录</summary>
+                        <pre>{sampleRun.compileLog || "（无编译输出）"}</pre>
+                      </details>
+                    </div>
                   </div>
                 )}
                 {terminalSrc ? (

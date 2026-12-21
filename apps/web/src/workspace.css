@@ -238,7 +238,36 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 286px minmax(0, 1fr) 372px;
+  grid-template-columns:
+    var(--wb-left-width, 286px) 6px minmax(0, 1fr) 6px
+    var(--wb-right-width, 372px);
+}
+
+.wb-splitter {
+  position: relative;
+  z-index: 2;
+  border: 0;
+  background: #252526;
+  touch-action: none;
+  user-select: none;
+}
+
+.wb-splitter.v {
+  width: 6px;
+  cursor: col-resize;
+}
+
+.wb-splitter.h {
+  flex: 0 0 6px;
+  height: 6px;
+  cursor: row-resize;
+  border-top: 1px solid var(--wb-border);
+  border-bottom: 1px solid #171717;
+}
+
+.wb-splitter:hover,
+.wb-splitter:active {
+  background: #3794ff;
 }
 
 .wb-col {
@@ -919,10 +948,9 @@
 
 .wb-bottom {
   display: flex;
-  flex: 0 0 250px;
+  flex: 0 0 var(--wb-bottom-height, 250px);
   flex-direction: column;
   min-height: 0;
-  border-top: 1px solid var(--wb-border);
   background: var(--wb-panel);
 }
 
@@ -980,6 +1008,10 @@
   z-index: 2;
   visibility: visible;
   pointer-events: auto;
+}
+
+.wb-term {
+  position: relative;
 }
 
 .wb-termbar {
@@ -1068,6 +1100,156 @@
   min-height: 0;
   border: 0;
   background: #1e1e1e;
+}
+
+.wb-runoverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #171717;
+}
+
+.wb-runoverlayhead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid #2c2c2c;
+  background: #202022;
+}
+
+.wb-runoverlaytitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #d4d4d4;
+  font-size: 12px;
+}
+
+.wb-runsample {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #2d3a4a;
+  color: #9cc4ea;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11px;
+}
+
+.wb-runbadge {
+  padding: 1px 7px;
+  border: 1px solid #5a4b1c;
+  border-radius: 10px;
+  background: #2a2410;
+  color: #d6b455;
+  font-size: 10.5px;
+}
+
+.wb-runbadge.pass {
+  border-color: #2f5b2f;
+  background: #1f2d1f;
+  color: #9fd89f;
+}
+
+.wb-runbadge.fail {
+  border-color: #5b2f2f;
+  background: #301f1f;
+  color: #ff9b93;
+}
+
+.wb-runclose {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid #3c3c3c;
+  border-radius: 5px;
+  color: #9cc4ea;
+  font-size: 11.5px;
+}
+
+.wb-runclose:hover {
+  background: #37373d;
+  color: #fff;
+}
+
+.wb-runoverlaybody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.wb-runfail {
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  border: 1px solid #5b2f2f;
+  border-radius: 5px;
+  background: #301f1f;
+  color: #ff9b93;
+  font-size: 12px;
+}
+
+.wb-runcompare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.wb-runcompare section,
+.wb-runstderr {
+  min-width: 0;
+}
+
+.wb-runlabel {
+  margin-bottom: 4px;
+  color: #9cc4ea;
+  font-size: 11px;
+}
+
+.wb-runcompare pre,
+.wb-runstderr pre,
+.wb-compiledetails pre {
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid #2c2c2c;
+  border-radius: 5px;
+  background: #111 !important;
+  color: #cfcfcf !important;
+  font: 11.5px/1.6 Consolas, "Cascadia Mono", monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wb-runcompare pre {
+  min-height: 60px;
+  max-height: 180px;
+}
+
+.wb-runstderr {
+  margin-top: 10px;
+}
+
+.wb-compiledetails {
+  margin-top: 10px;
+}
+
+.wb-compiledetails summary {
+  color: #8b8b8b;
+  cursor: pointer;
+  font-size: 11.5px;
+}
+
+.wb-compiledetails pre {
+  max-height: 150px;
+  margin-top: 6px;
+  color: #aaa !important;
+  font-size: 11px;
 }
 
 .wb-results {
@@ -1294,12 +1476,6 @@
   background-clip: content-box;
 }
 
-@media (max-width: 1180px) {
-  .wb-ws {
-    grid-template-columns: 244px minmax(0, 1fr) 318px;
-  }
-}
-
 @media (max-width: 900px) {
   .wb-root {
     --wb-compact-top: 44px;
@@ -1309,7 +1485,8 @@
     grid-template-columns: 220px minmax(0, 1fr);
   }
 
-  .wb-right {
+  .wb-right,
+  .wb-splitter.v {
     display: none;
   }
 
@@ -1320,5 +1497,9 @@
   .wb-proto,
   .wb-clock {
     display: none;
+  }
+
+  .wb-runcompare {
+    grid-template-columns: 1fr;
   }
 }

@@ -331,7 +331,7 @@ def build_workspace_tree(ws: Path, manifest: dict) -> list[dict]:
             return entries
         children.sort(key=lambda item: (0 if item.is_dir() else 1, item.name.lower()))
         for child in children:
-            if child.is_symlink():
+            if child.is_symlink() or child.name.startswith("."):
                 continue
             if child.is_dir():
                 if child.name in skip_names:

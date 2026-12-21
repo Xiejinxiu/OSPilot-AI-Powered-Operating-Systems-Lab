@@ -829,6 +829,12 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
   const runRef = useRef<() => void>(() => undefined);
 
   const files = useMemo(() => flattenFiles(tree), [tree]);
+  // These labs only require the student to maintain main.c. Keep the file
+  // panel focused on the deliverable while the task README stays in the left pane.
+  const visibleTree = useMemo(() => {
+    const main = files.find((file) => file.path === "main.c");
+    return main ? [main] : tree;
+  }, [files, tree]);
   const readmeBody = useMemo(() => {
     if (!detail?.readme) return "";
     return detail.readme.replace(/^#\s+.*\r?\n+/m, "");
@@ -1508,7 +1514,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                   }} disabled={loadingTree}>{loadingTree ? "…" : "↻"}</button>
                 </div>
                 <FileTree
-                  entries={tree}
+                  entries={visibleTree}
                   activePath={activePath}
                   onSelect={(path) => void openFile(path)}
                 />
@@ -1698,7 +1704,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                       )}
                       <div className="wb-runcompare">
                         <section>
-                          <div className="wb-runlabel">实际输出</div>
+                          <div className="wb-runlabel">真实输出</div>
                           <pre>
                             {sampleRun.actual ||
                               (sampleRun.compileFailed ? "（未生成程序输出）" : "（无输出）")}

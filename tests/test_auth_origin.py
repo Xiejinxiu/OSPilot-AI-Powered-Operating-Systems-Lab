@@ -115,6 +115,10 @@ def test_terminal_cookie_is_accepted_with_current_epoch():
     )
     response = main.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
     assert response.status_code == 204
+    # A 204 must not carry a body; JSONResponse(content=None) used to emit "null"
+    # and trigger an ASGI Content-Length error in the real server.
+    assert response.body == b""
+    assert response.headers["x-agent-upstream"] == main.settings.agent_upstream_a
 
 
 def test_logout_with_bearer_bumps_session_epoch(monkeypatch):

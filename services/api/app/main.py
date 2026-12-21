@@ -3075,9 +3075,7 @@ def terminal_auth(
     upstream = settings.agent_upstream_a
     if session.node_id == "B" and settings.agent_upstream_b:
         upstream = settings.agent_upstream_b
-    response = JSONResponse(status_code=204, content=None)
-    response.headers["X-Agent-Upstream"] = upstream
-    return response
+    return Response(status_code=204, headers={"X-Agent-Upstream": upstream})
 
 
 @app.get("/api/v1/assignments/{assignment_id}/progress")

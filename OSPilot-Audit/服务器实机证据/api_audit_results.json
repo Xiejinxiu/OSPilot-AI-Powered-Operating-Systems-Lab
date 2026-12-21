@@ -1,0 +1,1428 @@
+{
+  "run": "36ca2a6a",
+  "startedAt": "2026-12-20T14:34:26.391473+00:00",
+  "finishedAt": "2026-12-20T14:34:44.808277+00:00",
+  "base": "http://127.0.0.1:8000",
+  "phase": "nodes",
+  "error": null,
+  "operationsAttempted": 100,
+  "operationsTotal": 100,
+  "missingOperations": [],
+  "failedCalls": [],
+  "logicalFailures": [
+    {
+      "op": "POST /api/v1/teacher/questions/{question_id}/versions/{version}/golden-run",
+      "phase": "question-bank",
+      "detail": "HTTP 200 but goldenPassed=false: status=error errorKind=snapshot_extract_failed score=None maxScore=100"
+    },
+    {
+      "op": "POST /api/v1/questions/{question_id}/versions/{version}/golden-run",
+      "phase": "question-bank",
+      "detail": "HTTP 200 but goldenPassed=false: status=error errorKind=snapshot_extract_failed score=None maxScore=100"
+    },
+    {
+      "op": "GET /api/v1/internal/terminal-auth",
+      "phase": "student-session",
+      "detail": "returned 204 but the next request on the same connection failed: ReadError: [Errno 104] Connection reset by peer"
+    }
+  ],
+  "results": [
+    {
+      "op": "POST /api/v1/auth/login",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 105.8,
+      "phase": "setup"
+    },
+    {
+      "op": "GET /api/v1/healthz",
+      "method": "GET",
+      "path": "/api/v1/healthz",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 3.2,
+      "phase": "setup"
+    },
+    {
+      "op": "GET /healthz",
+      "method": "GET",
+      "path": "/healthz",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 2.8,
+      "phase": "setup"
+    },
+    {
+      "op": "GET /api/v1/me",
+      "method": "GET",
+      "path": "/api/v1/me",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 11.2,
+      "phase": "setup"
+    },
+    {
+      "op": "GET /api/v1/admin/roles",
+      "method": "GET",
+      "path": "/api/v1/admin/roles",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 7.5,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "GET /api/v1/admin/users",
+      "method": "GET",
+      "path": "/api/v1/admin/users",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 14.0,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/admin/users",
+      "method": "POST",
+      "path": "/api/v1/admin/users",
+      "status": 201,
+      "expected": [
+        201
+      ],
+      "ok": true,
+      "ms": 99.3,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "PATCH /api/v1/admin/users/{user_id}",
+      "method": "PATCH",
+      "path": "/api/v1/admin/users/aca5d764-580a-4979-bcf1-d8e815df1a45",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 15.8,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/users/{user_id}/reset-password",
+      "method": "POST",
+      "path": "/api/v1/users/aca5d764-580a-4979-bcf1-d8e815df1a45/reset-password",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 94.0,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/auth/login",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 102.5,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/auth/change-password",
+      "method": "POST",
+      "path": "/api/v1/auth/change-password",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 172.1,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/auth/login",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 101.2,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/auth/login",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 90.8,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/auth/refresh",
+      "method": "POST",
+      "path": "/api/v1/auth/refresh",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 10.1,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/auth/logout",
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 8.7,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "GET /api/v1/env-profiles",
+      "method": "GET",
+      "path": "/api/v1/env-profiles",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 6.5,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "GET /api/v1/admin/env-profiles",
+      "method": "GET",
+      "path": "/api/v1/admin/env-profiles",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 7.0,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/admin/env-profiles",
+      "method": "POST",
+      "path": "/api/v1/admin/env-profiles",
+      "status": 201,
+      "expected": [
+        201
+      ],
+      "ok": true,
+      "ms": 10.5,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/admin/env-profiles/{profile_id}/archive",
+      "method": "POST",
+      "path": "/api/v1/admin/env-profiles/7845c2a7-dab5-4d7a-bd3b-94f4abef3aab/archive",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.2,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "GET /api/v1/admin/settings",
+      "method": "GET",
+      "path": "/api/v1/admin/settings",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 6.3,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "PUT /api/v1/admin/settings",
+      "method": "PUT",
+      "path": "/api/v1/admin/settings",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.6,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "PUT /api/v1/admin/settings",
+      "method": "PUT",
+      "path": "/api/v1/admin/settings",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.1,
+      "phase": "identity-admin"
+    },
+    {
+      "op": "POST /api/v1/courses",
+      "method": "POST",
+      "path": "/api/v1/courses",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 8.2,
+      "phase": "course-roster"
+    },
+    {
+      "op": "GET /api/v1/courses",
+      "method": "GET",
+      "path": "/api/v1/courses",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.3,
+      "phase": "course-roster"
+    },
+    {
+      "op": "POST /api/v1/courses/{course_id}/roster/import",
+      "method": "POST",
+      "path": "/api/v1/courses/e1e589d6-91aa-4225-95de-c191ac46902d/roster/import",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 98.2,
+      "phase": "course-roster"
+    },
+    {
+      "op": "GET /api/v1/courses/{course_id}/roster",
+      "method": "GET",
+      "path": "/api/v1/courses/e1e589d6-91aa-4225-95de-c191ac46902d/roster",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 6.9,
+      "phase": "course-roster"
+    },
+    {
+      "op": "POST /api/v1/auth/login",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 99.1,
+      "phase": "course-roster"
+    },
+    {
+      "op": "POST /api/v1/auth/change-password",
+      "method": "POST",
+      "path": "/api/v1/auth/change-password",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 178.8,
+      "phase": "course-roster"
+    },
+    {
+      "op": "POST /api/v1/auth/login",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 96.6,
+      "phase": "course-roster"
+    },
+    {
+      "op": "GET /api/v1/question-categories",
+      "method": "GET",
+      "path": "/api/v1/question-categories",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 5.8,
+      "phase": "question-bank"
+    },
+    {
+      "op": "GET /api/v1/questions",
+      "method": "GET",
+      "path": "/api/v1/questions",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 15.5,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/questions/import",
+      "method": "POST",
+      "path": "/api/v1/questions/import",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 36.4,
+      "phase": "question-bank"
+    },
+    {
+      "op": "GET /api/v1/questions/{question_id}/versions/{version}",
+      "method": "GET",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/1",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 11.4,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/teacher/questions/{question_id}/versions",
+      "method": "POST",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 44.9,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/questions/{question_id}/versions",
+      "method": "POST",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 42.7,
+      "phase": "question-bank"
+    },
+    {
+      "op": "GET /api/v1/teacher/questions/{question_id}/versions/{version}",
+      "method": "GET",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 10.4,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PUT /api/v1/teacher/questions/{question_id}/versions/{version}",
+      "method": "PUT",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 32.9,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PUT /api/v1/questions/{question_id}/versions/{version}",
+      "method": "PUT",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 30.8,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PUT /api/v1/teacher/questions/{question_id}/versions/{version}/rubric",
+      "method": "PUT",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/rubric",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 29.8,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PUT /api/v1/questions/{question_id}/versions/{version}/rubric",
+      "method": "PUT",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/rubric",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 30.3,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/teacher/questions/{question_id}/versions/{version}/cases",
+      "method": "POST",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 32.0,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/teacher/questions/{question_id}/versions/{version}/cases",
+      "method": "POST",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 33.7,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/questions/{question_id}/versions/{version}/cases",
+      "method": "POST",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 35.1,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/questions/{question_id}/versions/{version}/cases",
+      "method": "POST",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 37.9,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PUT /api/v1/teacher/questions/{question_id}/versions/{version}/cases",
+      "method": "PUT",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 44.2,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PUT /api/v1/questions/{question_id}/versions/{version}/cases",
+      "method": "PUT",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 36.1,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PUT /api/v1/teacher/questions/{question_id}/versions/{version}/cases/{test_id}",
+      "method": "PUT",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases/audit_36ca2a6a_a",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 36.3,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PUT /api/v1/questions/{question_id}/versions/{version}/cases/{test_id}",
+      "method": "PUT",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases/audit_36ca2a6a_b",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 39.8,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PATCH /api/v1/teacher/questions/{question_id}/versions/{version}/cases",
+      "method": "PATCH",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 39.3,
+      "phase": "question-bank"
+    },
+    {
+      "op": "PATCH /api/v1/questions/{question_id}/versions/{version}/cases",
+      "method": "PATCH",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 38.3,
+      "phase": "question-bank"
+    },
+    {
+      "op": "DELETE /api/v1/teacher/questions/{question_id}/versions/{version}/cases",
+      "method": "DELETE",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 38.7,
+      "phase": "question-bank"
+    },
+    {
+      "op": "DELETE /api/v1/questions/{question_id}/versions/{version}/cases",
+      "method": "DELETE",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 37.2,
+      "phase": "question-bank"
+    },
+    {
+      "op": "DELETE /api/v1/teacher/questions/{question_id}/versions/{version}/cases/{test_id}",
+      "method": "DELETE",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases/audit_36ca2a6a_c",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 36.0,
+      "phase": "question-bank"
+    },
+    {
+      "op": "DELETE /api/v1/questions/{question_id}/versions/{version}/cases/{test_id}",
+      "method": "DELETE",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/cases/audit_36ca2a6a_d",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 35.1,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/teacher/questions/{question_id}/versions/{version}/validate",
+      "method": "POST",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/validate",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 39.9,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/questions/{question_id}/versions/{version}/validate",
+      "method": "POST",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/validate",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 39.2,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/teacher/questions/{question_id}/versions/{version}/golden-run",
+      "method": "POST",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/golden-run",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 557.6,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/questions/{question_id}/versions/{version}/golden-run",
+      "method": "POST",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/golden-run",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 540.2,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/teacher/questions/{question_id}/versions/{version}/publish",
+      "method": "POST",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/publish",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 45.0,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/questions/{question_id}/versions/{version}/publish",
+      "method": "POST",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/publish",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 7.5,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/teacher/questions/{question_id}/versions/{version}/archive",
+      "method": "POST",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/archive",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 10.7,
+      "phase": "question-bank"
+    },
+    {
+      "op": "POST /api/v1/questions/{question_id}/versions/{version}/archive",
+      "method": "POST",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/2/archive",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 7.3,
+      "phase": "question-bank"
+    },
+    {
+      "op": "DELETE /api/v1/teacher/questions/{question_id}/versions/{version}",
+      "method": "DELETE",
+      "path": "/api/v1/teacher/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/3",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 14.0,
+      "phase": "question-bank"
+    },
+    {
+      "op": "DELETE /api/v1/questions/{question_id}/versions/{version}",
+      "method": "DELETE",
+      "path": "/api/v1/questions/3c41a530-1409-4db2-856a-bd0be10290f3/versions/1",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 15.5,
+      "phase": "question-bank"
+    },
+    {
+      "op": "GET /api/v1/teacher/assignments",
+      "method": "GET",
+      "path": "/api/v1/teacher/assignments",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 6.1,
+      "phase": "assignment"
+    },
+    {
+      "op": "POST /api/v1/teacher/assignments",
+      "method": "POST",
+      "path": "/api/v1/teacher/assignments",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.4,
+      "phase": "assignment"
+    },
+    {
+      "op": "GET /api/v1/teacher/assignments/{assignment_id}",
+      "method": "GET",
+      "path": "/api/v1/teacher/assignments/f6869146-2888-47ab-a963-4be6deef115c",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 7.2,
+      "phase": "assignment"
+    },
+    {
+      "op": "PUT /api/v1/teacher/assignments/{assignment_id}/schedule",
+      "method": "PUT",
+      "path": "/api/v1/teacher/assignments/f6869146-2888-47ab-a963-4be6deef115c/schedule",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 8.4,
+      "phase": "assignment"
+    },
+    {
+      "op": "PUT /api/v1/teacher/assignments/{assignment_id}/due",
+      "method": "PUT",
+      "path": "/api/v1/teacher/assignments/f6869146-2888-47ab-a963-4be6deef115c/due",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 8.6,
+      "phase": "assignment"
+    },
+    {
+      "op": "POST /api/v1/teacher/assignments/{assignment_id}/questions",
+      "method": "POST",
+      "path": "/api/v1/teacher/assignments/f6869146-2888-47ab-a963-4be6deef115c/questions",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 12.5,
+      "phase": "assignment"
+    },
+    {
+      "op": "POST /api/v1/teacher/assignments/{assignment_id}/publish",
+      "method": "POST",
+      "path": "/api/v1/teacher/assignments/f6869146-2888-47ab-a963-4be6deef115c/publish",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 12.3,
+      "phase": "assignment"
+    },
+    {
+      "op": "GET /api/v1/teacher/assignments",
+      "method": "GET",
+      "path": "/api/v1/teacher/assignments",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 6.5,
+      "phase": "assignment"
+    },
+    {
+      "op": "GET /api/v1/assignments",
+      "method": "GET",
+      "path": "/api/v1/assignments",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.5,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/assignments/{assignment_id}",
+      "method": "GET",
+      "path": "/api/v1/assignments/f6869146-2888-47ab-a963-4be6deef115c",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.9,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/assignments/{assignment_id}/questions/{aqid}",
+      "method": "GET",
+      "path": "/api/v1/assignments/f6869146-2888-47ab-a963-4be6deef115c/questions/32768349-dcd7-4af9-afaf-8f75fdfe2862",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 10.4,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/assignments/{assignment_id}/progress",
+      "method": "GET",
+      "path": "/api/v1/assignments/f6869146-2888-47ab-a963-4be6deef115c/progress",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.1,
+      "phase": "student-session"
+    },
+    {
+      "op": "POST /api/v1/assignment-questions/{aq_id}/sessions",
+      "method": "POST",
+      "path": "/api/v1/assignment-questions/32768349-dcd7-4af9-afaf-8f75fdfe2862/sessions",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 301.1,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/sessions/{session_id}",
+      "method": "GET",
+      "path": "/api/v1/sessions/676a216f-cb58-48e4-86de-299e05c99146",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 5.6,
+      "phase": "student-session"
+    },
+    {
+      "op": "POST /api/v1/sessions/{session_id}/compile",
+      "method": "POST",
+      "path": "/api/v1/sessions/676a216f-cb58-48e4-86de-299e05c99146/compile",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 235.7,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/sessions/{session_id}/processes",
+      "method": "GET",
+      "path": "/api/v1/sessions/676a216f-cb58-48e4-86de-299e05c99146/processes",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 8.1,
+      "phase": "student-session"
+    },
+    {
+      "op": "POST /api/v1/sessions/{session_id}/resume",
+      "method": "POST",
+      "path": "/api/v1/sessions/676a216f-cb58-48e4-86de-299e05c99146/resume",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 15.1,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/terminal/enter",
+      "method": "GET",
+      "path": "/api/v1/terminal/enter",
+      "status": 303,
+      "expected": [
+        303
+      ],
+      "ok": true,
+      "ms": 7.4,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/internal/terminal-auth",
+      "method": "GET",
+      "path": "/api/v1/internal/terminal-auth",
+      "status": 204,
+      "expected": [
+        204
+      ],
+      "ok": true,
+      "ms": 4.6,
+      "phase": "student-session"
+    },
+    {
+      "op": "POST /api/v1/submissions",
+      "method": "POST",
+      "path": "/api/v1/submissions",
+      "status": 202,
+      "expected": [
+        202
+      ],
+      "ok": true,
+      "ms": 108.2,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/submissions/{submission_id}/events",
+      "method": "GET",
+      "path": "/api/v1/submissions/11dfe3fa-461a-4a77-83cb-d17955fc790f/events",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 1045.4,
+      "phase": "student-session",
+      "sse_events": [
+        "stage",
+        "stage",
+        "error"
+      ]
+    },
+    {
+      "op": "GET /api/v1/submissions/{submission_id}",
+      "method": "GET",
+      "path": "/api/v1/submissions/11dfe3fa-461a-4a77-83cb-d17955fc790f",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 19.7,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/grade-runs/{run_id}",
+      "method": "GET",
+      "path": "/api/v1/grade-runs/c643fbbb-e44a-4e5b-83e0-a7ac15d71fc9",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.1,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/teacher/submissions",
+      "method": "GET",
+      "path": "/api/v1/teacher/submissions",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 12.9,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/teacher/submissions/{submission_id}/source",
+      "method": "GET",
+      "path": "/api/v1/teacher/submissions/11dfe3fa-461a-4a77-83cb-d17955fc790f/source",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 18.1,
+      "phase": "student-session"
+    },
+    {
+      "op": "GET /api/v1/teacher/submissions/{submission_id}/snapshot",
+      "method": "GET",
+      "path": "/api/v1/teacher/submissions/11dfe3fa-461a-4a77-83cb-d17955fc790f/snapshot",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 10.7,
+      "phase": "student-session"
+    },
+    {
+      "op": "DELETE /api/v1/sessions/{session_id}",
+      "method": "DELETE",
+      "path": "/api/v1/sessions/676a216f-cb58-48e4-86de-299e05c99146",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 176.7,
+      "phase": "student-session"
+    },
+    {
+      "op": "PUT /api/v1/teacher/assignments/{assignment_id}/questions/{aq_id}",
+      "method": "PUT",
+      "path": "/api/v1/teacher/assignments/f6869146-2888-47ab-a963-4be6deef115c/questions/32768349-dcd7-4af9-afaf-8f75fdfe2862",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 30.3,
+      "phase": "regrade"
+    },
+    {
+      "op": "GET /api/v1/teacher/regrade-batches/{batch_id}",
+      "method": "GET",
+      "path": "/api/v1/teacher/regrade-batches/18fa3016-6af6-478a-b1c0-359715caa86c",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.6,
+      "phase": "regrade"
+    },
+    {
+      "op": "GET /api/v1/teacher/regrade-batches/{batch_id}",
+      "method": "GET",
+      "path": "/api/v1/teacher/regrade-batches/18fa3016-6af6-478a-b1c0-359715caa86c",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 10.3,
+      "phase": "regrade"
+    },
+    {
+      "op": "POST /api/v1/teacher/regrade-batches/{batch_id}/retry",
+      "method": "POST",
+      "path": "/api/v1/teacher/regrade-batches/18fa3016-6af6-478a-b1c0-359715caa86c/retry",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 26.7,
+      "phase": "regrade"
+    },
+    {
+      "op": "POST /api/v1/teacher/submissions/{submission_id}/regrades",
+      "method": "POST",
+      "path": "/api/v1/teacher/submissions/11dfe3fa-461a-4a77-83cb-d17955fc790f/regrades",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 14.8,
+      "phase": "regrade"
+    },
+    {
+      "op": "GET /api/v1/grade-runs/{run_id}",
+      "method": "GET",
+      "path": "/api/v1/grade-runs/0012a7a8-6f12-47c1-b273-c7429b66c2ce",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.4,
+      "phase": "regrade"
+    },
+    {
+      "op": "POST /api/v1/submissions/{submission_id}/appeals",
+      "method": "POST",
+      "path": "/api/v1/submissions/11dfe3fa-461a-4a77-83cb-d17955fc790f/appeals",
+      "status": 201,
+      "expected": [
+        201
+      ],
+      "ok": true,
+      "ms": 18.7,
+      "phase": "appeals"
+    },
+    {
+      "op": "GET /api/v1/submissions/{submission_id}/appeals",
+      "method": "GET",
+      "path": "/api/v1/submissions/11dfe3fa-461a-4a77-83cb-d17955fc790f/appeals",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 12.6,
+      "phase": "appeals"
+    },
+    {
+      "op": "GET /api/v1/teacher/appeals",
+      "method": "GET",
+      "path": "/api/v1/teacher/appeals",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 13.0,
+      "phase": "appeals"
+    },
+    {
+      "op": "GET /api/v1/teacher/appeals/{appeal_id}",
+      "method": "GET",
+      "path": "/api/v1/teacher/appeals/c465ca0d-7a0f-4700-bc5f-9764d9228636",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 11.5,
+      "phase": "appeals"
+    },
+    {
+      "op": "POST /api/v1/teacher/appeals/{appeal_id}",
+      "method": "POST",
+      "path": "/api/v1/teacher/appeals/c465ca0d-7a0f-4700-bc5f-9764d9228636",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 20.5,
+      "phase": "appeals"
+    },
+    {
+      "op": "GET /api/v1/teacher/courses/{course_id}/gradebook",
+      "method": "GET",
+      "path": "/api/v1/teacher/courses/e1e589d6-91aa-4225-95de-c191ac46902d/gradebook",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 18.3,
+      "phase": "grades"
+    },
+    {
+      "op": "POST /api/v1/teacher/grade-adjustments",
+      "method": "POST",
+      "path": "/api/v1/teacher/grade-adjustments",
+      "status": 201,
+      "expected": [
+        201
+      ],
+      "ok": true,
+      "ms": 22.1,
+      "phase": "grades"
+    },
+    {
+      "op": "GET /api/v1/courses/{course_id}/my-grade",
+      "method": "GET",
+      "path": "/api/v1/courses/e1e589d6-91aa-4225-95de-c191ac46902d/my-grade",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 17.5,
+      "phase": "grades"
+    },
+    {
+      "op": "GET /api/v1/teacher/courses/{course_id}/gradebook",
+      "method": "GET",
+      "path": "/api/v1/teacher/courses/e1e589d6-91aa-4225-95de-c191ac46902d/gradebook",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 12.9,
+      "phase": "grades"
+    },
+    {
+      "op": "GET /api/v1/teacher/appeals",
+      "method": "GET",
+      "path": "/api/v1/teacher/appeals",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 10.9,
+      "phase": "grades"
+    },
+    {
+      "op": "POST /api/v1/exports",
+      "method": "POST",
+      "path": "/api/v1/exports",
+      "status": 202,
+      "expected": [
+        202
+      ],
+      "ok": true,
+      "ms": 15.1,
+      "phase": "exports"
+    },
+    {
+      "op": "GET /api/v1/exports/{export_id}",
+      "method": "GET",
+      "path": "/api/v1/exports/02e3e298-6e36-4083-9265-121dd8428200",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 9.8,
+      "phase": "exports"
+    },
+    {
+      "op": "GET /api/v1/exports/{export_id}/download",
+      "method": "GET",
+      "path": "/api/v1/exports/02e3e298-6e36-4083-9265-121dd8428200/download",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 11.9,
+      "phase": "exports"
+    },
+    {
+      "op": "POST /api/v1/exports/{export_id}/retry",
+      "method": "POST",
+      "path": "/api/v1/exports/3034baee-ab2f-4dbc-9313-6f8474587b95/retry",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 13.7,
+      "phase": "exports"
+    },
+    {
+      "op": "GET /api/v1/exports/{export_id}",
+      "method": "GET",
+      "path": "/api/v1/exports/3034baee-ab2f-4dbc-9313-6f8474587b95",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 7.6,
+      "phase": "exports"
+    },
+    {
+      "op": "POST /api/v1/teacher/nodes/{node_id}/fence",
+      "method": "POST",
+      "path": "/api/v1/teacher/nodes/A/fence",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 171.5,
+      "phase": "nodes"
+    },
+    {
+      "op": "POST /api/v1/teacher/nodes/{node_id}/unfence",
+      "method": "POST",
+      "path": "/api/v1/teacher/nodes/A/unfence",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 13.2,
+      "phase": "nodes"
+    },
+    {
+      "op": "DELETE /api/v1/teacher/assignments/{assignment_id}/questions/{aq_id}",
+      "method": "DELETE",
+      "path": "/api/v1/teacher/assignments/f6869146-2888-47ab-a963-4be6deef115c/questions/32768349-dcd7-4af9-afaf-8f75fdfe2862",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 15.0,
+      "phase": "nodes"
+    },
+    {
+      "op": "GET /api/v1/healthz",
+      "method": "GET",
+      "path": "/api/v1/healthz",
+      "status": 200,
+      "expected": [
+        200
+      ],
+      "ok": true,
+      "ms": 3.1,
+      "phase": "nodes"
+    }
+  ]
+}

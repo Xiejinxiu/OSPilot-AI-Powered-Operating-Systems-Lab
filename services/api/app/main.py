@@ -1776,6 +1776,9 @@ def update_question_case_points(
 
 
 def refresh_question_status(db: Session, question: Question) -> None:
+    # Sessions disable autoflush, so pending version status changes must be
+    # flushed before deriving the question-level status from the versions.
+    db.flush()
     statuses = {
         row[0]
         for row in db.query(QuestionVersion.status)

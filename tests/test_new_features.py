@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import app.main as main  # noqa: E402
 import app.security as security  # noqa: E402
 from app.main import app  # noqa: E402
+from app.question_import import _refresh_question_status as refresh_import_question_status  # noqa: E402
 from app.question_versions import _case_payload, scale_validation_points  # noqa: E402
 
 
@@ -111,6 +112,54 @@ def test_admin_can_list_roles(client_with_roles, monkeypatch):
     response = client_with_roles.get("/api/v1/admin/roles")
     assert response.status_code == 200
     assert response.json()[0]["code"] == "admin"
+
+
+def test_refresh_question_status_flushes_pending_version_changes():
+    calls: list[str] = []
+
+    class _StatusQuery:
+        def filter(self, *args, **kwargs):
+            return self
+
+        def all(self):
+            return [("published",)]
+
+    class _FlushAwareDB:
+        def flush(self):
+            calls.append("flush")
+
+        def query(self, *args, **kwargs):
+            calls.append("query")
+            return _StatusQuery()
+
+    question = SimpleNamespace(id=uuid.uuid4(), status="draft")
+    main.refresh_question_status(_FlushAwareDB(), question)
+    assert calls == ["flush", "query"]
+    assert question.status == "published"
+
+
+def test_import_refresh_question_status_flushes_pending_version_changes():
+    calls: list[str] = []
+
+    class _StatusQuery:
+        def filter(self, *args, **kwargs):
+            return self
+
+        def all(self):
+            return [("published",)]
+
+    class _FlushAwareDB:
+        def flush(self):
+            calls.append("flush")
+
+        def query(self, *args, **kwargs):
+            calls.append("query")
+            return _StatusQuery()
+
+    question = SimpleNamespace(id=uuid.uuid4(), status="draft")
+    refresh_import_question_status(_FlushAwareDB(), question)
+    assert calls == ["flush", "query"]
+    assert question.status == "published"
 
 
 def test_question_import_only_creates_drafts(client_with_roles, monkeypatch):

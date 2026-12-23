@@ -471,6 +471,9 @@ def _existing_version(db: Session, question: Question | None, version: int) -> Q
 
 
 def _refresh_question_status(db: Session, question: Question) -> None:
+    # Sessions disable autoflush; make pending version status changes visible
+    # before deriving the question-level status.
+    db.flush()
     statuses = {
         row[0]
         for row in db.query(QuestionVersion.status)

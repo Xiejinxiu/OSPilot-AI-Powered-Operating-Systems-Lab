@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
@@ -1836,7 +1836,7 @@ def delete_question_tag(
 @app.get("/api/v1/questions")
 def list_questions(
     category: str | None = None,
-    tag: list[str] | None = None,
+    tag: list[str] | None = Query(default=None),
     q: str | None = None,
     include_descendants: bool = False,
     user: User = Depends(require_roles("teacher", "admin")),

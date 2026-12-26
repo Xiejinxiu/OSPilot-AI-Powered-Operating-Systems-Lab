@@ -40,6 +40,8 @@ SESSION_DESTROY_SECONDS = int(os.environ.get("SESSION_DESTROY_SECONDS", "7200"))
 REAP_INTERVAL_SECONDS = int(os.environ.get("SESSION_REAP_INTERVAL_SECONDS", "30"))
 GRADE_EVENT_RETENTION_DAYS = int(os.environ.get("GRADE_EVENT_RETENTION_DAYS", "7"))
 GRADE_EVENT_REAP_INTERVAL_SECONDS = int(os.environ.get("GRADE_EVENT_REAP_INTERVAL_SECONDS", "3600"))
+PACKAGE_SYNC_RETRIES = int(os.environ.get("GRADE_PACKAGE_SYNC_RETRIES", "45"))
+PACKAGE_SYNC_RETRY_SECONDS = float(os.environ.get("GRADE_PACKAGE_SYNC_RETRY_SECONDS", "2"))
 REAP_LOCK_KEY = 76190231
 
 
@@ -342,7 +344,25 @@ def process_run(run_id: str, lease_token: str) -> None:
             )
         except Exception as exc:
             run = db.get(GradeRun, run.id)
+            detail = str(getattr(exc, "detail", exc))
+            status_code = getattr(exc, "status_code", None)
             if run and run.lease_token == lease_token and run.status not in {"done", "error", "timeout", "cancelled"}:
+                # Question packages are created on the control node and
+                # replicated to execution nodes on a timer.  A run can be
+                # claimed before the new package reaches this node, so wait
+                # briefly and requeue instead of failing the regrade.
+                if (
+                    status_code == 404
+                    and "question package not found" in detail
+                    and (run.attempts or 0) < PACKAGE_SYNC_RETRIES
+                ):
+                    run.status = "queued"
+                    run.worker_id = None
+                    run.lease_token = None
+                    run.lease_expires_at = None
+                    db.commit()
+                    time.sleep(PACKAGE_SYNC_RETRY_SECONDS)
+                    return
                 run.status = "error"
                 run.error_code = "agent_error"
                 run.finished_at = utcnow()

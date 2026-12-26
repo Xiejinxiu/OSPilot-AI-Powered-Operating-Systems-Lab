@@ -600,12 +600,23 @@ def version_is_referenced(db: Session, qv: QuestionVersion) -> bool:
         (LabSession, LabSession.question_version_id),
         (Submission, Submission.question_version_id),
         (GradeRun, GradeRun.question_version_id),
-        (RegradeBatch, RegradeBatch.to_assignment_question_version_id),
     )
     for model, column in checks:
         if db.query(model.id).filter(column == qv.id).first() is not None:
             return True
-    return False
+    # A regrade batch points at an assignment-question version, not at a
+    # question version, so it can only reference this question version through
+    # that assignment-question version.
+    batch = (
+        db.query(RegradeBatch.id)
+        .join(
+            AssignmentQuestionVersion,
+            AssignmentQuestionVersion.id == RegradeBatch.to_assignment_question_version_id,
+        )
+        .filter(AssignmentQuestionVersion.question_version_id == qv.id)
+        .first()
+    )
+    return batch is not None
 
 
 def delete_version(db: Session, qv: QuestionVersion) -> None:

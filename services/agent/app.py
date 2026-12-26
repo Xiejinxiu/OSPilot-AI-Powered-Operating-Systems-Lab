@@ -1117,12 +1117,11 @@ def _run_grade_container(
         image_digest = normalize_image_digest(str(container.image.id or ""))
     except Exception:
         image_digest = ""
-    if expected_digest and image_digest != expected_digest:
-        try:
-            container.remove(force=True)
-        except Exception:
-            pass
-        raise HTTPException(status_code=409, detail="toolchain image digest mismatch")
+    # The grader itself lives inside the toolchain image, so a regrade after a
+    # deliberate toolchain upgrade is expected to run a different image.  A
+    # mismatch is therefore recorded as provenance instead of refusing to
+    # grade, which would deadlock every pending regrade after one rebuild.
+    digest_mismatch = bool(expected_digest) and image_digest != expected_digest
     timed_out = False
     exit_code = None
     try:
@@ -1145,6 +1144,8 @@ def _run_grade_container(
             parsed = None
         if isinstance(parsed, dict):
             parsed["image_digest"] = image_digest
+            if digest_mismatch:
+                parsed["image_digest_mismatch"] = True
         return {
             "exit_code": exit_code,
             "timed_out": timed_out,
@@ -1152,6 +1153,8 @@ def _run_grade_container(
             "stderr": stderr,
             "result": parsed,
             "image_digest": image_digest,
+            "expected_image_digest": expected_digest,
+            "image_digest_mismatch": digest_mismatch,
         }
     finally:
         try:
@@ -1359,6 +1362,11 @@ async def ide_http(session_id: str, request: Request, path: str = ""):
         "upgrade",
         "proxy-connection",
         "accept-encoding",
+        # The IDE upstream runs with --auth none; forwarding the browser's
+        # session cookie or bearer token would hand credentials to the
+        # code-server process.  The terminal proxy strips them as well.
+        "cookie",
+        "authorization",
     }
     for key, value in request.headers.items():
         if key.lower() not in skip:

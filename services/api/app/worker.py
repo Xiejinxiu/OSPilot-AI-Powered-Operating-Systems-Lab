@@ -350,6 +350,25 @@ def process_run(run_id: str, lease_token: str) -> None:
                 db.commit()
             return
         image_digest = str(agent_result.get("image_digest") or "")[:128]
+        digest_mismatch = bool(agent_result.get("image_digest_mismatch"))
+        if digest_mismatch:
+            # The toolchain image changed since the run was queued (for example
+            # a deliberate grader upgrade followed by an auto-regrade).  The
+            # grade is still valid, but the drift has to be visible to the
+            # teacher instead of being silently accepted.
+            expected = str(agent_result.get("expected_image_digest") or "")[:128]
+            add_event(
+                db,
+                run.id,
+                "toolchain_changed",
+                {"runId": str(run.id)},
+                teacher={
+                    "runId": str(run.id),
+                    "expectedImageDigest": expected,
+                    "actualImageDigest": image_digest,
+                    "message": "判题工具链镜像与排队时不一致",
+                },
+            )
         if agent_result.get("timed_out"):
             run = db.get(GradeRun, run.id)
             if run and run.lease_token == lease_token and run.status not in {"done", "error", "timeout", "cancelled"}:

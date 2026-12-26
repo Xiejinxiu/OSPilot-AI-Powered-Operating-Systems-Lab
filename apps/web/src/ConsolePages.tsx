@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { apiJson, authFetch } from "./api";
 import {
@@ -1667,13 +1667,13 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
       .catch(() => undefined);
   }, []);
 
-  const descendantIds = useMemo(() => {
+  const collectDescendants = useMemo(() => {
     const children = new Map<string | null, string[]>();
     for (const category of categories) {
       const key = category.parentId ?? null;
       children.set(key, [...(children.get(key) ?? []), category.id]);
     }
-    const collect = (rootId: string): Set<string> => {
+    return (rootId: string): Set<string> => {
       const result = new Set<string>();
       const stack = [rootId];
       while (stack.length) {
@@ -1684,14 +1684,11 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
       }
       return result;
     };
-    return collect;
   }, [categories]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    const categoryFilter = selectedCategory
-      ? new Set(Array.from(descendantIds(selectedCategory)))
-      : null;
+    const categoryFilter = selectedCategory ? collectDescendants(selectedCategory) : null;
     return questions.filter((question) => {
       if (categoryFilter && !(question.category?.id && categoryFilter.has(question.category.id))) return false;
       if (selectedTag && !(question.tags ?? []).some((tag) => tag.code === selectedTag || tag.name === selectedTag)) {
@@ -1710,16 +1707,18 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
         .toLowerCase()
         .includes(kw);
     });
-  }, [questions, keyword, selectedCategory, selectedTag, descendantIds]);
+  }, [questions, keyword, selectedCategory, selectedTag, collectDescendants]);
   const paged = usePaged(filtered, 10);
 
-  const categoryOptions = useMemo(() => {
+  const categoryTree = useMemo(() => {
     const byParent = new Map<string | null, QuestionCategory[]>();
     for (const category of categories) {
       const key = category.parentId ?? null;
       byParent.set(key, [...(byParent.get(key) ?? []), category]);
     }
-    for (const list of byParent.values()) list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+    for (const list of byParent.values()) {
+      list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+    }
     const rows: { category: QuestionCategory; depth: number }[] = [];
     const walk = (parentId: string | null, depth: number) => {
       for (const category of byParent.get(parentId) ?? []) {
@@ -1731,157 +1730,280 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
     return rows;
   }, [categories]);
 
+  const stats = useMemo(() => {
+    const totalVersions = questions.reduce((sum, item) => sum + item.versions.length, 0);
+    const draftVersions = questions.reduce(
+      (sum, item) => sum + item.versions.filter((version) => version.status === "draft").length,
+      0,
+    );
+    const published = questions.filter((item) => item.status === "published").length;
+    const latestGoldenPassed = questions.filter(
+      (item) => item.versions[0]?.goldenStatus === "passed",
+    ).length;
+    return { totalQuestions: questions.length, published, totalVersions, draftVersions, latestGoldenPassed };
+  }, [questions]);
+
+  const hasFilter = Boolean(selectedCategory || selectedTag);
+
   return (
-    <>
-      <Panel
-        title="题目列表"
-        extra={
-          <span className="adm-toolbar">
-            <select
-              value={selectedCategory}
-              onChange={(event) => {
-                setSelectedCategory(event.target.value);
-                paged.setPage(1);
-              }}
-              aria-label="按目录筛选"
-            >
-              <option value="">全部目录</option>
-              {categoryOptions.map(({ category, depth }) => (
-                <option key={category.id} value={category.id}>
-                  {"　".repeat(depth)}
-                  {category.name}
-                </option>
+    <div className="adm-bank-page">
+      <section className="adm-bank-hero">
+        <div className="adm-bank-hero-copy">
+          <span className="adm-bank-eyebrow">QUESTION BANK</span>
+          <h1 className="adm-bank-title">题库</h1>
+          <p className="adm-bank-subtitle">
+            统一管理课程题目、版本与发布状态；按教学单元目录归类，配合知识点标签快速筛选。
+          </p>
+        </div>
+        <div className="adm-bank-hero-actions">
+          <button type="button" className="secondary" onClick={() => void load()} disabled={loading}>
+            <Icon name="refresh" size={14} />
+            刷新
+          </button>
+          <button type="button" className="secondary" onClick={() => navigate("/admin/questions/batch")}>
+            <Icon name="upload" size={14} />
+            导入 / 导出
+          </button>
+          <button type="button" className="adm-bank-primary-btn" onClick={() => navigate("/admin/questions/new")}>
+            <Icon name="plus" size={15} />
+            新增题目
+          </button>
+        </div>
+      </section>
+
+      <section className="adm-bank-stat-grid">
+        <div className="adm-bank-stat-card">
+          <div className="adm-bank-stat-icon adm-bank-stat-icon-blue"><Icon name="book" size={20} /></div>
+          <div>
+            <div className="adm-bank-stat-label">题目总数</div>
+            <div className="adm-bank-stat-value">{stats.totalQuestions}</div>
+            <div className="adm-bank-stat-hint">{categories.length} 个目录</div>
+          </div>
+        </div>
+        <div className="adm-bank-stat-card">
+          <div className="adm-bank-stat-icon adm-bank-stat-icon-green"><Icon name="check" size={20} /></div>
+          <div>
+            <div className="adm-bank-stat-label">已发布题目</div>
+            <div className="adm-bank-stat-value">{stats.published}</div>
+            <div className="adm-bank-stat-hint">可被实验选用</div>
+          </div>
+        </div>
+        <div className="adm-bank-stat-card">
+          <div className="adm-bank-stat-icon adm-bank-stat-icon-purple"><Icon name="package" size={20} /></div>
+          <div>
+            <div className="adm-bank-stat-label">题目版本</div>
+            <div className="adm-bank-stat-value">{stats.totalVersions}</div>
+            <div className="adm-bank-stat-hint">{stats.draftVersions} 个草稿版本</div>
+          </div>
+        </div>
+        <div className="adm-bank-stat-card">
+          <div className="adm-bank-stat-icon adm-bank-stat-icon-amber"><Icon name="award" size={20} /></div>
+          <div>
+            <div className="adm-bank-stat-label">最新版本 golden 通过</div>
+            <div className="adm-bank-stat-value">{stats.latestGoldenPassed}</div>
+            <div className="adm-bank-stat-hint">参考解满分验证</div>
+          </div>
+        </div>
+      </section>
+
+      {error && <Alert>{error}</Alert>}
+
+      <div className="adm-bank-layout">
+        <aside className="adm-bank-sidebar">
+          <div className="adm-bank-sidecard">
+            <div className="adm-bank-sidehead">
+              <Icon name="folder" size={14} />
+              <span>课程目录</span>
+            </div>
+            <div className="adm-bank-catlist">
+              <button
+                type="button"
+                className={`adm-bank-cat-item${selectedCategory === "" ? " active" : ""}`}
+                onClick={() => {
+                  setSelectedCategory("");
+                  paged.setPage(1);
+                }}
+              >
+                <span className="adm-bank-cat-label">全部题目</span>
+                <span className="adm-bank-cat-count">{questions.length}</span>
+              </button>
+              {categoryTree.map(({ category, depth }) => (
+                <button
+                  type="button"
+                  key={category.id}
+                  className={`adm-bank-cat-item${selectedCategory === category.id ? " active" : ""}`}
+                  style={{ paddingLeft: 12 + depth * 16 }}
+                  onClick={() => {
+                    setSelectedCategory(category.id);
+                    paged.setPage(1);
+                  }}
+                  title={category.code}
+                >
+                  <span className="adm-bank-cat-label">{category.name}</span>
+                  <span className="adm-bank-cat-count">{category.questionCount ?? 0}</span>
+                </button>
               ))}
-            </select>
-            <select
-              value={selectedTag}
-              onChange={(event) => {
-                setSelectedTag(event.target.value);
-                paged.setPage(1);
-              }}
-              aria-label="按标签筛选"
-            >
-              <option value="">全部标签</option>
+            </div>
+          </div>
+          <div className="adm-bank-sidecard">
+            <div className="adm-bank-sidehead">
+              <Icon name="package" size={14} />
+              <span>知识点标签</span>
+            </div>
+            <div className="adm-bank-tagcloud">
+              <button
+                type="button"
+                className={`adm-bank-tagchip${selectedTag === "" ? " active" : ""}`}
+                onClick={() => {
+                  setSelectedTag("");
+                  paged.setPage(1);
+                }}
+              >
+                全部
+              </button>
               {tags.map((tag) => (
-                <option key={tag.id} value={tag.code}>
-                  {tag.name}
-                </option>
+                <button
+                  type="button"
+                  key={tag.id}
+                  className={`adm-bank-tagchip${selectedTag === tag.code ? " active" : ""}`}
+                  onClick={() => {
+                    setSelectedTag(selectedTag === tag.code ? "" : tag.code);
+                    paged.setPage(1);
+                  }}
+                >
+                  #{tag.name}
+                  {tag.questionCount ? <span className="adm-bank-tagcount">{tag.questionCount}</span> : null}
+                </button>
               ))}
-            </select>
+              {tags.length === 0 && <span className="adm-subtle">暂无标签，管理员可在下方创建</span>}
+            </div>
+          </div>
+        </aside>
+
+        <main className="adm-bank-main">
+          <div className="adm-bank-toolbar">
             <SearchInput
               value={keyword}
               onChange={(value) => {
                 setKeyword(value);
                 paged.setPage(1);
               }}
-              placeholder="搜索标题 / slug / 分类 / 标签"
+              placeholder="搜索题目标题、slug、目录或标签…"
             />
-          </span>
-        }
-      >
-        {error && <Alert>{error}</Alert>}
-        {loading ? (
-          <Empty text="正在加载题库…" />
-        ) : paged.pageRows.length === 0 ? (
-          <Empty text="暂无题目" />
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>题目</th>
-                <th>Slug</th>
-                <th>目录</th>
-                <th>标签</th>
-                <th>状态</th>
-                <th>版本</th>
-                <th>最新版本</th>
-                <th>满分</th>
-                <th>golden</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paged.pageRows.map((question) => {
+            <div className="adm-bank-toolbar-meta">
+              {hasFilter && (
+                <button
+                  type="button"
+                  className="adm-btn-text adm-bank-clear"
+                  onClick={() => {
+                    setSelectedCategory("");
+                    setSelectedTag("");
+                    paged.setPage(1);
+                  }}
+                >
+                  清除筛选
+                </button>
+              )}
+              <span className="adm-subtle">
+                共 <strong>{filtered.length}</strong> 道题目
+              </span>
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="adm-bank-state">
+              <Empty text="正在加载题库…" />
+            </div>
+          ) : paged.pageRows.length === 0 ? (
+            <div className="adm-bank-state">
+              <Empty text={hasFilter || keyword ? "没有匹配筛选条件的题目" : "题库为空，请先导入题目包"} />
+            </div>
+          ) : (
+            <div className="adm-bank-list">
+              {paged.pageRows.map((question, index) => {
                 const latest = question.versions[0];
+                const goldenTone =
+                  latest?.goldenStatus === "passed"
+                    ? "success"
+                    : latest?.goldenStatus === "failed"
+                      ? "danger"
+                      : "info";
+                const goldenText =
+                  latest?.goldenStatus === "passed" ? "通过" : latest?.goldenStatus === "failed" ? "失败" : "未运行";
                 return (
-                  <tr key={question.id}>
-                    <td><strong>{question.title}</strong></td>
-                    <td className="adm-mono">{question.slug}</td>
-                    <td>{question.category?.name ?? "未分类"}</td>
-                    <td>
-                      {(question.tags ?? []).length > 0 ? (
-                        <span className="adm-inline-tags">
+                  <article key={question.id} className="adm-bank-card">
+                    <div className="adm-bank-card-main">
+                      <div className="adm-bank-ordinal">{String((paged.page - 1) * 10 + index + 1).padStart(2, "0")}</div>
+                      <div className="adm-bank-card-body">
+                        <div className="adm-bank-card-titleline">
+                          <button
+                            type="button"
+                            className="adm-bank-card-title"
+                            onClick={() => navigate(`/admin/questions/${question.id}/edit`)}
+                          >
+                            {question.title}
+                          </button>
+                          <Tag tone={statusTone(question.status)}>{statusText(question.status)}</Tag>
+                        </div>
+                        <div className="adm-bank-card-meta">
+                          <span className="adm-mono adm-bank-slug">{question.slug}</span>
+                          <span className="adm-bank-sep">·</span>
+                          <span className="adm-bank-meta-item">
+                            <Icon name="folder" size={12} />
+                            {question.category?.name ?? "未分类"}
+                          </span>
                           {(question.tags ?? []).map((tag) => (
-                            <Tag key={tag.id}>{tag.name}</Tag>
+                            <span key={tag.id} className="adm-bank-minitag">
+                              #{tag.name}
+                            </span>
                           ))}
-                        </span>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td><Tag tone={statusTone(question.status)}>{statusText(question.status)}</Tag></td>
-                    <td>{question.versions.length} 个</td>
-                    <td>
-                      {latest ? (
-                        <span className="adm-inline-tags">
-                          <span>v{latest.version}</span>
-                          <Tag tone={statusTone(latest.status)}>{statusText(latest.status)}</Tag>
-                        </span>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td>{latest?.maxScore ?? "—"}</td>
-                    <td>
-                      {latest ? (
-                        <Tag tone={latest.goldenStatus === "passed" ? "success" : latest.goldenStatus === "failed" ? "danger" : "info"}>
-                          {latest.goldenStatus === "passed" ? "通过" : latest.goldenStatus === "failed" ? "失败" : "未运行"}
-                        </Tag>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="adm-bank-card-side">
+                      <div className="adm-bank-metrics">
+                        <div className="adm-bank-metric">
+                          <span>版本</span>
+                          <strong>{question.versions.length}</strong>
+                        </div>
+                        <div className="adm-bank-metric">
+                          <span>最新</span>
+                          <strong>{latest ? `v${latest.version}` : "—"}</strong>
+                        </div>
+                        <div className="adm-bank-metric">
+                          <span>满分</span>
+                          <strong>{latest?.maxScore ?? "—"}</strong>
+                        </div>
+                        <div className="adm-bank-metric">
+                          <span>golden</span>
+                          <Tag tone={goldenTone}>{goldenText}</Tag>
+                        </div>
+                      </div>
                       <button
                         type="button"
-                        className="adm-btn-text"
+                        className="secondary adm-bank-edit-btn"
                         onClick={() => navigate(`/admin/questions/${question.id}/edit`)}
                       >
                         <Icon name="edit" size={14} />
                         编辑 / 用例
                       </button>
-                    </td>
-                  </tr>
+                    </div>
+                  </article>
                 );
               })}
-            </tbody>
-          </table>
-        )}
-        <div className="adm-panel-options">
-          <div className="adm-toolbar">
-            <button type="button" onClick={() => navigate("/admin/questions/new")}>
-              <Icon name="plus" size={14} />
-              增加题目
-            </button>
-            <button type="button" className="secondary" onClick={() => navigate("/admin/questions/batch")}>
-              <Icon name="upload" size={14} />
-              导入 / 导出
-            </button>
-            <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
-              刷新
-            </button>
+            </div>
+          )}
+
+          <div className="adm-bank-footer">
+            <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
           </div>
-          <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
-        </div>
-      </Panel>
+        </main>
+      </div>
+
       {isAdmin && (
-        <TaxonomyManager
-          categories={categories}
-          tags={tags}
-          onRefresh={load}
-        />
+        <TaxonomyManager categories={categories} tags={tags} onRefresh={load} />
       )}
-    </>
+    </div>
   );
 }
 
@@ -1903,6 +2025,10 @@ function TaxonomyManager({
   const [newCategoryOrder, setNewCategoryOrder] = useState("0");
   const [newTagName, setNewTagName] = useState("");
   const [newTagCode, setNewTagCode] = useState("");
+  const [editingCategory, setEditingCategory] = useState<string | null>(null);
+  const [categoryDraft, setCategoryDraft] = useState({ name: "", parentId: "", sortOrder: "0" });
+  const [editingTag, setEditingTag] = useState<string | null>(null);
+  const [tagDraft, setTagDraft] = useState("");
 
   const run = async (task: () => Promise<string>) => {
     setBusy(true);
@@ -1911,7 +2037,7 @@ function TaxonomyManager({
     try {
       const message = await task();
       await onRefresh();
-      setNotice(message);
+      if (message) setNotice(message);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -1938,27 +2064,27 @@ function TaxonomyManager({
       return "目录已创建";
     });
 
-  const editCategory = (category: QuestionCategory) =>
+  const startEditCategory = (category: QuestionCategory) => {
+    setEditingCategory(category.id);
+    setCategoryDraft({
+      name: category.name,
+      parentId: category.parentId ?? "",
+      sortOrder: String(category.sortOrder),
+    });
+  };
+
+  const saveCategory = (category: QuestionCategory) =>
     run(async () => {
-      const name = window.prompt("目录名称", category.name);
-      if (name === null) return "";
-      const orderText = window.prompt("排序值（数字，小的在前）", String(category.sortOrder));
-      if (orderText === null) return "";
-      const parentName = categories.find((item) => item.id === category.parentId)?.name ?? "（顶级）";
-      const parentInput = window.prompt(`父目录（输入目录 code，留空表示顶级；当前：${parentName}）`, categories.find((item) => item.id === category.parentId)?.code ?? "");
-      if (parentInput === null) return "";
-      const trimmedParent = parentInput.trim();
-      const parent = trimmedParent ? categories.find((item) => item.code === trimmedParent) : null;
-      if (trimmedParent && !parent) throw new Error("找不到父目录 code");
       await apiJson(`/admin/question-categories/${category.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: name.trim() || category.name,
-          sortOrder: Number(orderText) || 0,
-          parentId: parent ? parent.id : null,
+          name: categoryDraft.name.trim() || category.name,
+          parentId: categoryDraft.parentId || null,
+          sortOrder: Number(categoryDraft.sortOrder) || 0,
         }),
       });
+      setEditingCategory(null);
       return "目录已更新";
     });
 
@@ -1982,15 +2108,14 @@ function TaxonomyManager({
       return "标签已创建";
     });
 
-  const renameTag = (tag: QuestionTag) =>
+  const saveTag = (tag: QuestionTag) =>
     run(async () => {
-      const name = window.prompt("标签名称", tag.name);
-      if (name === null) return "";
       await apiJson(`/admin/question-tags/${tag.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim() || tag.name }),
+        body: JSON.stringify({ name: tagDraft.trim() || tag.name }),
       });
+      setEditingTag(null);
       return "标签已更新";
     });
 
@@ -2001,126 +2126,178 @@ function TaxonomyManager({
       return "标签已删除";
     });
 
-  const categoryByParent = (parentId: string | null) =>
+  const childrenByParent = (parentId: string | null) =>
     categories
       .filter((item) => (item.parentId ?? null) === parentId)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
 
+  const renderCategoryRows = (parentId: string | null, depth: number): ReactNode =>
+    childrenByParent(parentId).map((category) => (
+      <div key={category.id}>
+        <div className="adm-tax-row" style={{ paddingLeft: 12 + depth * 20 }}>
+          {editingCategory === category.id ? (
+            <div className="adm-tax-edit">
+              <input
+                value={categoryDraft.name}
+                onChange={(event) => setCategoryDraft((prev) => ({ ...prev, name: event.target.value }))}
+                placeholder="目录名称"
+              />
+              <select
+                value={categoryDraft.parentId}
+                onChange={(event) => setCategoryDraft((prev) => ({ ...prev, parentId: event.target.value }))}
+              >
+                <option value="">顶级目录</option>
+                {categories
+                  .filter((item) => item.id !== category.id)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>{item.name}</option>
+                  ))}
+              </select>
+              <input
+                type="number"
+                style={{ width: 80 }}
+                value={categoryDraft.sortOrder}
+                onChange={(event) => setCategoryDraft((prev) => ({ ...prev, sortOrder: event.target.value }))}
+                aria-label="排序"
+              />
+              <button className="adm-btn-small" disabled={busy} onClick={() => void saveCategory(category)}>保存</button>
+              <button className="secondary adm-btn-small" disabled={busy} onClick={() => setEditingCategory(null)}>取消</button>
+            </div>
+          ) : (
+            <>
+              <div className="adm-tax-row-main">
+                <div className="adm-tax-name">
+                  {depth > 0 && <span className="adm-tax-branch">└</span>}
+                  {category.name}
+                  <span className="adm-mono adm-tax-code">{category.code}</span>
+                </div>
+                <div className="adm-subtle">
+                  父目录：{categories.find((item) => item.id === category.parentId)?.name ?? "顶级"} · 排序 {category.sortOrder} · {category.questionCount ?? 0} 道题
+                </div>
+              </div>
+              <div className="adm-tax-actions">
+                <button className="secondary adm-btn-small" disabled={busy} onClick={() => startEditCategory(category)}>编辑</button>
+                <button className="danger adm-btn-small" disabled={busy} onClick={() => void deleteCategory(category)}>删除</button>
+              </div>
+            </>
+          )}
+        </div>
+        {renderCategoryRows(category.id, depth + 1)}
+      </div>
+    ));
+
   return (
-    <Panel title="目录与标签管理（管理员）" extra={<span className="adm-subtle">目录用于单元/模块归类，标签用于知识点等多维标注</span>}>
+    <section className="adm-bank-manage">
+      <div className="adm-bank-manage-head">
+        <div>
+          <h2>目录与标签管理</h2>
+          <p>管理员可维护课程目录树和知识点标签；目录用于单元/模块归类，题目可同时拥有多个标签。</p>
+        </div>
+      </div>
       {error && <Alert>{error}</Alert>}
       {notice && <Alert kind="success">{notice}</Alert>}
-      <div className="adm-form-block">
-        <div style={{ fontWeight: 600, marginBottom: 8 }}>课程目录</div>
-        <table>
-          <thead>
-            <tr><th>名称</th><th>Code</th><th>父目录</th><th>排序</th><th>题目数</th><th>操作</th></tr>
-          </thead>
-          <tbody>
-            {categories.length === 0 && (
-              <tr><td colSpan={6}>暂无目录</td></tr>
+      <div className="adm-bank-manage-grid">
+        <div className="adm-bank-manage-card">
+          <div className="adm-bank-manage-card-head">
+            <div className="adm-bank-sidehead">
+              <Icon name="folder" size={15} />
+              <span>课程目录</span>
+            </div>
+            <span className="adm-subtle">{categories.length} 个目录</span>
+          </div>
+          <div className="adm-tax-tree">
+            {categories.length === 0 ? (
+              <Empty text="暂无目录" />
+            ) : (
+              renderCategoryRows(null, 0)
             )}
-            {categoryByParent(null).map((category) => (
-              <CategoryRows
-                key={category.id}
-                category={category}
-                categories={categories}
-                onEdit={editCategory}
-                onDelete={deleteCategory}
-                busy={busy}
-                depth={0}
+          </div>
+          <div className="adm-tax-add">
+            <div className="adm-tax-add-title">新增目录</div>
+            <div className="adm-tax-add-grid">
+              <input placeholder="目录名称" value={newCategoryName} onChange={(event) => setNewCategoryName(event.target.value)} />
+              <input placeholder="Code（可选）" value={newCategoryCode} onChange={(event) => setNewCategoryCode(event.target.value)} />
+              <select value={newCategoryParent} onChange={(event) => setNewCategoryParent(event.target.value)}>
+                <option value="">顶级目录</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>{category.name}</option>
+                ))}
+              </select>
+              <input
+                type="number"
+                value={newCategoryOrder}
+                onChange={(event) => setNewCategoryOrder(event.target.value)}
+                aria-label="排序"
+                placeholder="排序"
               />
-            ))}
-          </tbody>
-        </table>
-        <div className="adm-toolbar" style={{ marginTop: 10 }}>
-          <input placeholder="目录名称" value={newCategoryName} onChange={(event) => setNewCategoryName(event.target.value)} />
-          <input placeholder="Code（可选）" value={newCategoryCode} onChange={(event) => setNewCategoryCode(event.target.value)} />
-          <select value={newCategoryParent} onChange={(event) => setNewCategoryParent(event.target.value)}>
-            <option value="">顶级目录</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>{category.name}</option>
-            ))}
-          </select>
-          <input type="number" value={newCategoryOrder} style={{ width: 90 }} onChange={(event) => setNewCategoryOrder(event.target.value)} aria-label="排序" />
-          <button disabled={busy} onClick={() => void createCategory()}>新增目录</button>
+              <button disabled={busy} onClick={() => void createCategory()}>
+                <Icon name="plus" size={13} />
+                添加
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
-      <div className="adm-form-block" style={{ marginTop: 16 }}>
-        <div style={{ fontWeight: 600, marginBottom: 8 }}>标签</div>
-        <table>
-          <thead><tr><th>名称</th><th>Code</th><th>题目数</th><th>操作</th></tr></thead>
-          <tbody>
-            {tags.length === 0 && (
-              <tr><td colSpan={4}>暂无标签</td></tr>
-            )}
-            {tags.map((tag) => (
-              <tr key={tag.id}>
-                <td>{tag.name}</td>
-                <td className="adm-mono">{tag.code}</td>
-                <td>{tag.questionCount ?? 0}</td>
-                <td>
-                  <button className="secondary adm-btn-small" disabled={busy} onClick={() => void renameTag(tag)}>重命名</button>{" "}
-                  <button className="danger adm-btn-small" disabled={busy} onClick={() => void deleteTag(tag)}>删除</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="adm-toolbar" style={{ marginTop: 10 }}>
-          <input placeholder="标签名称" value={newTagName} onChange={(event) => setNewTagName(event.target.value)} />
-          <input placeholder="Code（可选）" value={newTagCode} onChange={(event) => setNewTagCode(event.target.value)} />
-          <button disabled={busy} onClick={() => void createTag()}>新增标签</button>
-        </div>
-      </div>
-    </Panel>
-  );
-}
 
-function CategoryRows({
-  category,
-  categories,
-  onEdit,
-  onDelete,
-  busy,
-  depth,
-}: {
-  category: QuestionCategory;
-  categories: QuestionCategory[];
-  onEdit: (category: QuestionCategory) => void;
-  onDelete: (category: QuestionCategory) => void;
-  busy: boolean;
-  depth: number;
-}) {
-  const parent = categories.find((item) => item.id === category.parentId);
-  const children = categories
-    .filter((item) => item.parentId === category.id)
-    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
-  return (
-    <>
-      <tr>
-        <td style={{ paddingLeft: 8 + depth * 18 }}>{category.name}</td>
-        <td className="adm-mono">{category.code}</td>
-        <td>{parent?.name ?? "—"}</td>
-        <td>{category.sortOrder}</td>
-        <td>{category.questionCount ?? 0}</td>
-        <td>
-          <button className="secondary adm-btn-small" disabled={busy} onClick={() => onEdit(category)}>编辑</button>{" "}
-          <button className="danger adm-btn-small" disabled={busy} onClick={() => onDelete(category)}>删除</button>
-        </td>
-      </tr>
-      {children.map((child) => (
-        <CategoryRows
-          key={child.id}
-          category={child}
-          categories={categories}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          busy={busy}
-          depth={depth + 1}
-        />
-      ))}
-    </>
+        <div className="adm-bank-manage-card">
+          <div className="adm-bank-manage-card-head">
+            <div className="adm-bank-sidehead">
+              <Icon name="package" size={15} />
+              <span>知识点标签</span>
+            </div>
+            <span className="adm-subtle">{tags.length} 个标签</span>
+          </div>
+          <div className="adm-tax-tags">
+            {tags.length === 0 ? (
+              <Empty text="暂无标签" />
+            ) : (
+              tags.map((tag) => (
+                <div key={tag.id} className="adm-tax-tagrow">
+                  {editingTag === tag.id ? (
+                    <div className="adm-tax-edit">
+                      <input value={tagDraft} onChange={(event) => setTagDraft(event.target.value)} placeholder="标签名称" />
+                      <button className="adm-btn-small" disabled={busy} onClick={() => void saveTag(tag)}>保存</button>
+                      <button className="secondary adm-btn-small" disabled={busy} onClick={() => setEditingTag(null)}>取消</button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="adm-tax-tagmain">
+                        <span className="adm-bank-minitag">#{tag.name}</span>
+                        <span className="adm-mono adm-tax-code">{tag.code}</span>
+                        <span className="adm-subtle">{tag.questionCount ?? 0} 道题</span>
+                      </div>
+                      <div className="adm-tax-actions">
+                        <button
+                          className="secondary adm-btn-small"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingTag(tag.id);
+                            setTagDraft(tag.name);
+                          }}
+                        >
+                          重命名
+                        </button>
+                        <button className="danger adm-btn-small" disabled={busy} onClick={() => void deleteTag(tag)}>删除</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+          <div className="adm-tax-add">
+            <div className="adm-tax-add-title">新增标签</div>
+            <div className="adm-tax-add-grid adm-tax-add-grid-tag">
+              <input placeholder="标签名称" value={newTagName} onChange={(event) => setNewTagName(event.target.value)} />
+              <input placeholder="Code（可选）" value={newTagCode} onChange={(event) => setNewTagCode(event.target.value)} />
+              <button disabled={busy} onClick={() => void createTag()}>
+                <Icon name="plus" size={13} />
+                添加
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 

@@ -63,3 +63,6 @@ desktop.ini
 tmp/
 *.tmp
 *.bak
+
+# --- 本地临时垫片与工具（不入库）---
+.tmp-shim/

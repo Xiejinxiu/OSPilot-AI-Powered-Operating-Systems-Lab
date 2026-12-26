@@ -21,6 +21,8 @@ from .models import (
     Question,
     QuestionCase,
     QuestionCategory,
+    QuestionTag,
+    QuestionTagLink,
     QuestionVersion,
 )
 
@@ -53,6 +55,7 @@ TOP_LEVEL_FIELDS = {
     "samples",
     "validations",
     "reference",
+    "tags",
 }
 BUILD_FIELDS = {"cmd", "binary", "timeout_s", "student_may_change_makefile", "hidden_overlay"}
 ARTIFACT_FIELDS = {"include", "max_mb"}
@@ -119,6 +122,12 @@ def validate_manifest_schema(manifest: dict, allowed_env_profiles: set[str] | No
     for key in ("category_name", "rubric_version"):
         if key in manifest and not isinstance(manifest[key], str):
             _schema_error(f"{key} must be a string")
+    if "tags" in manifest:
+        tags = manifest.get("tags")
+        if not isinstance(tags, list) or not all(isinstance(tag, str) and tag.strip() for tag in tags):
+            _schema_error("tags must be a string array")
+        if len(tags) > 32:
+            _schema_error("tags must contain at most 32 entries")
     _require_positive_int(manifest.get("max_score"), "max_score")
 
     build = manifest.get("build")
@@ -240,6 +249,15 @@ def _package_hash(root: Path) -> str:
                 digest.update(chunk)
         digest.update(b"\0")
     return digest.hexdigest()
+
+
+def normalize_tag(value: str) -> tuple[str, str]:
+    name = " ".join(str(value).strip().split())[:128]
+    code = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-_")
+    if not code:
+        code = "tag-" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:12]
+    code = code[:64]
+    return code, name or code
 
 
 def _prepare_package(package_root: Path, allowed_env_profiles: set[str] | None = None) -> dict:
@@ -391,11 +409,20 @@ def _prepare_package(package_root: Path, allowed_env_profiles: set[str] | None =
             status_code=400,
             detail=f"validation points sum {total_points} does not equal max_score {max_score}",
         )
+    tag_entries: list[tuple[str, str]] = []
+    seen_tag_codes: set[str] = set()
+    for raw_tag in manifest.get("tags", []) or []:
+        code, name = normalize_tag(raw_tag)
+        if code not in seen_tag_codes:
+            seen_tag_codes.add(code)
+            tag_entries.append((code, name))
     return {
         "question_id": question_id,
         "version": version,
         "title": title,
         "max_score": max_score,
+        "tags": tag_entries,
+        "tags_specified": "tags" in manifest,
         "category_code": category_code,
         "category_name": category_name,
         "env_profile": str(manifest.get("env_profile", "cpp-toolchain")),
@@ -495,6 +522,25 @@ def _restore_replaced(replaced_dirs: list[tuple[Path, Path]]) -> None:
             shutil.move(str(backup), str(dst))
 
 
+def _set_question_tags(db: Session, question: Question, tags: list[tuple[str, str]]) -> None:
+    db.query(QuestionTagLink).filter(QuestionTagLink.question_id == question.id).delete(synchronize_session=False)
+    for code, name in tags:
+        tag = db.query(QuestionTag).filter(QuestionTag.code == code).first()
+        if tag is None:
+            tag = QuestionTag(code=code, name=name)
+            db.add(tag)
+            db.flush()
+        elif tag.name != name:
+            tag.name = name
+        existing = (
+            db.query(QuestionTagLink)
+            .filter(QuestionTagLink.question_id == question.id, QuestionTagLink.tag_id == tag.id)
+            .first()
+        )
+        if existing is None:
+            db.add(QuestionTagLink(question_id=question.id, tag_id=tag.id))
+
+
 def import_question_batch(
     db: Session, actor_id: uuid.UUID, content: bytes, publish: bool = True, replace_draft: bool = False
 ) -> list[dict]:
@@ -564,6 +610,8 @@ def import_question_batch(
                             question.status = "published"
                         elif question.status != "published":
                             question.status = "draft"
+                        if item.get("tags_specified"):
+                            _set_question_tags(db, question, item.get("tags", []))
                     existing.title = item["title"]
                     existing.content_hash = item["package_hash"]
                     existing.max_score = item["max_score"]
@@ -706,6 +754,8 @@ def import_question_batch(
                     question.status = "published"
                 elif question.status != "published":
                     question.status = "draft"
+            if item.get("tags_specified"):
+                _set_question_tags(db, question, item.get("tags", []))
             question_version = QuestionVersion(
                 question_id=question.id,
                 version=item["version"],

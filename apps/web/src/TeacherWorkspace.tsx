@@ -29,8 +29,25 @@ export type BankQuestion = {
   slug: string;
   title: string;
   status: string;
-  category: { code: string; name: string } | null;
+  category: { id?: string; code: string; name: string; parentId?: string | null } | null;
+  tags?: { id: string; code: string; name: string }[];
   versions: BankVersion[];
+};
+
+export type QuestionCategory = {
+  id: string;
+  code: string;
+  name: string;
+  parentId: string | null;
+  sortOrder: number;
+  questionCount?: number;
+};
+
+export type QuestionTag = {
+  id: string;
+  code: string;
+  name: string;
+  questionCount?: number;
 };
 
 type BankCase = {
@@ -59,7 +76,13 @@ type BankVersionDetail = {
   rubric: Record<string, unknown>;
   rubricVersion: string;
   contentHash: string;
-  goldenResult: { status?: string; score?: number | null; maxScore?: number; errorKind?: string | null } | null;
+  goldenResult: {
+    status?: string;
+    score?: number | null;
+    maxScore?: number;
+    errorKind?: string | null;
+    tests?: { test_id?: string; testId?: string; status?: string; points?: number; max_points?: number; message?: string }[];
+  } | null;
   goldenAt: string | null;
   publishedAt: string | null;
   readme: string | null;
@@ -376,6 +399,23 @@ export function AssignmentCard({
       return "草稿修改已保存（未生成重判批次）";
     });
 
+  const rerunQuestion = (question: TeacherQuestion) =>
+    runAction("rerun", async () => {
+      if (!window.confirm(`确认重跑「${question.title}」全部已接受提交？会为每条提交创建新的判分 run，成功后才替换当前成绩。`)) {
+        return null;
+      }
+      const result = await apiJson<{ regradeBatchId: string; totalSubmissions: number }>(
+        `/teacher/assignments/${assignment.id}/questions/${question.assignmentQuestionId}/regrades`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "manual question rerun" }),
+        },
+      );
+      setBatchId(result.regradeBatchId);
+      return `已创建本题重判批次（共 ${result.totalSubmissions} 条提交）`;
+    });
+
   const archiveQuestion = (question: TeacherQuestion) =>
     runAction("archive", async () => {
       if (!window.confirm(`确认从实验中移除「${question.title}」？历史提交和运行记录会保留。`)) {
@@ -487,6 +527,14 @@ export function AssignmentCard({
                 <button disabled={busy} onClick={() => void updateQuestion(question)}>
                   {assignment.status === "published" ? "保存并重判" : "保存草稿修改"}
                 </button>
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  title="对本题当前版本的全部已接受提交重新判分"
+                  onClick={() => void rerunQuestion(question)}
+                >
+                  重跑本题
+                </button>
               </div>
             </div>
           </div>
@@ -523,6 +571,98 @@ export function AssignmentCard({
   );
 }
 
+export function QuestionMetaEditor({
+  question,
+  categories,
+  tags,
+  onRefresh,
+}: {
+  question: BankQuestion;
+  categories: QuestionCategory[];
+  tags: QuestionTag[];
+  onRefresh: () => Promise<void>;
+}) {
+  const [categoryId, setCategoryId] = useState(question.category?.id ?? "");
+  const [selectedTags, setSelectedTags] = useState<string[]>((question.tags ?? []).map((tag) => tag.code));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    setCategoryId(question.category?.id ?? "");
+    setSelectedTags((question.tags ?? []).map((tag) => tag.code));
+  }, [question]);
+
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(`/teacher/questions/${question.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ categoryId: categoryId || null, tags: selectedTags }),
+      });
+      await onRefresh();
+      setNotice("分类与标签已保存");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ marginTop: 6 }}>
+      <button type="button" className="secondary" style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => setOpen((value) => !value)}>
+        {open ? "收起分类/标签" : "分类/标签"}
+      </button>
+      {open && (
+        <div className="row" style={{ marginTop: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <label>
+            <div className="muted">目录</div>
+            <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+              <option value="">未分类</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>{category.name}</option>
+              ))}
+            </select>
+          </label>
+          <div>
+            <div className="muted">标签</div>
+            <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+              {tags.length === 0 && <span className="muted">暂无标签（由管理员在题目列表页维护）</span>}
+              {tags.map((tag) => {
+                const checked = selectedTags.includes(tag.code);
+                return (
+                  <label key={tag.id} className="row" style={{ gap: 4 }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(event) =>
+                        setSelectedTags((previous) =>
+                          event.target.checked
+                            ? [...previous, tag.code]
+                            : previous.filter((code) => code !== tag.code),
+                        )
+                      }
+                    />
+                    {tag.name}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <button disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存分类/标签"}</button>
+          {error && <span className="error">{error}</span>}
+          {notice && <span className="success">{notice}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function QuestionBankPanel({
   questions,
   onRefresh,
@@ -541,6 +681,8 @@ export function QuestionBankPanel({
   const [versionBusy, setVersionBusy] = useState("");
   const [caseDetail, setCaseDetail] = useState<(BankVersionDetail & { questionId: string }) | null>(null);
   const [envProfiles, setEnvProfiles] = useState<EnvProfile[]>([]);
+  const [categories, setCategories] = useState<QuestionCategory[]>([]);
+  const [allTags, setAllTags] = useState<QuestionTag[]>([]);
   const [rubricText, setRubricText] = useState("{}");
   const [draftSaving, setDraftSaving] = useState(false);
   const [caseForm, setCaseForm] = useState<CaseForm | null>(null);
@@ -551,6 +693,12 @@ export function QuestionBankPanel({
   useEffect(() => {
     void apiJson<EnvProfile[]>("/env-profiles")
       .then(setEnvProfiles)
+      .catch(() => undefined);
+    void apiJson<QuestionCategory[]>("/question-categories")
+      .then(setCategories)
+      .catch(() => undefined);
+    void apiJson<QuestionTag[]>("/question-tags")
+      .then(setAllTags)
       .catch(() => undefined);
   }, []);
 
@@ -601,8 +749,19 @@ export function QuestionBankPanel({
     setError("");
     setNotice("");
     try {
-      await apiJson(`/teacher/questions/${questionId}/versions/${version}/${action}`, { method: "POST" });
-      setNotice(`v${version} 已${action === "publish" ? "发布" : "归档"}`);
+      const response = await apiJson<{
+        appliedAssignments?: { assignmentId: string; regradeBatchId: string | null; totalSubmissions?: number }[];
+      }>(`/teacher/questions/${questionId}/versions/${version}/${action}`, { method: "POST" });
+      const applied = response?.appliedAssignments ?? [];
+      if (action === "publish") {
+        setNotice(
+          applied.length > 0
+            ? `v${version} 已发布，并已应用到 ${applied.length} 个已发布实验，自动重判批次已创建（共 ${applied.reduce((sum, item) => sum + (item.totalSubmissions ?? 0), 0)} 条提交）`
+            : `v${version} 已发布`,
+        );
+      } else {
+        setNotice(`v${version} 已归档`);
+      }
       await onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -614,9 +773,36 @@ export function QuestionBankPanel({
   const loadCases = async (questionId: string, version: number) => {
     setVersionBusy(`${questionId}:${version}`);
     setError("");
+    setNotice("");
     try {
       const detail = await apiJson<BankVersionDetail>(`/teacher/questions/${questionId}/versions/${version}`);
       applyDetail(detail, questionId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionBusy("");
+    }
+  };
+
+  const editVersion = async (questionId: string, version: number, status: string) => {
+    if (status !== "published") {
+      await loadCases(questionId, version);
+      return;
+    }
+    setVersionBusy(`${questionId}:${version}`);
+    setError("");
+    setNotice("");
+    try {
+      const detail = await apiJson<BankVersionDetail>(`/teacher/questions/${questionId}/versions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceVersion: version }),
+      });
+      applyDetail(detail, questionId);
+      setNotice(
+        `已基于 v${version} 创建草稿 v${detail.version}；修改题面或用例后请重新校验、运行 golden-run 再发布（发布后会自动应用到已发布实验并重判全部提交）`,
+      );
+      await onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -908,8 +1094,6 @@ export function QuestionBankPanel({
           已发布版本只读；要修改题面或用例，请先点题目上的“新建草稿版本”。草稿必须先通过校验，并运行
           golden-run 取得参考解满分后才能发布。
         </p>
-        {error && <div className="error">{error}</div>}
-        {notice && <div className="success" style={{ marginTop: 10 }}>{notice}</div>}
         <div className="row" style={{ marginTop: 12 }}>
           <input
             type="file"
@@ -931,10 +1115,24 @@ export function QuestionBankPanel({
         </div>
       </div>
   );
-  if (importOnly) return importCard;
+  const banners = (
+    <>
+      {error && <div className="error" style={{ marginTop: 10 }}>{error}</div>}
+      {notice && <div className="success" style={{ marginTop: 10 }}>{notice}</div>}
+    </>
+  );
+  if (importOnly) {
+    return (
+      <>
+        {banners}
+        {importCard}
+      </>
+    );
+  }
 
   return (
     <>
+      {banners}
       {!hideImport && importCard}
 
       {questions.length === 0 && <div className="card muted">题库为空。</div>}
@@ -945,7 +1143,14 @@ export function QuestionBankPanel({
               <h3 style={{ margin: "0 0 6px" }}>{question.title}</h3>
               <div className="muted">
                 {question.slug} · {question.category?.name ?? "未分类"} · {question.status}
+                {(question.tags ?? []).length > 0 ? ` · ${(question.tags ?? []).map((tag) => tag.name).join("、")}` : ""}
               </div>
+              <QuestionMetaEditor
+                question={question}
+                categories={categories}
+                tags={allTags}
+                onRefresh={onRefresh}
+              />
             </div>
             <div className="row">
               <span className="chip">{question.versions.length} 个版本</span>
@@ -996,13 +1201,19 @@ export function QuestionBankPanel({
                         className="secondary"
                         disabled={versionBusy === `${question.id}:${version.version}`}
                         title={
-                          version.status === "draft"
-                            ? "编辑草稿版本的用例"
-                            : "已发布/归档版本只读；如需修改请先新建草稿版本"
+                          version.status === "published"
+                            ? "编辑已发布题目：自动基于该版本创建新草稿，发布后自动应用到已发布实验并重判"
+                            : version.status === "draft"
+                              ? "编辑草稿版本的用例"
+                              : "已归档版本只读"
                         }
-                        onClick={() => void loadCases(question.id, version.version)}
+                        onClick={() => void editVersion(question.id, version.version, version.status)}
                       >
-                        {version.status === "draft" ? "编辑/用例" : "查看用例"}
+                        {versionBusy === `${question.id}:${version.version}`
+                          ? "处理中…"
+                          : version.status === "archived"
+                            ? "查看用例"
+                            : "编辑"}
                       </button>
                       {version.status === "draft" && (
                         <>
@@ -1020,7 +1231,7 @@ export function QuestionBankPanel({
                             onClick={() => void runGolden()}
                             hidden={caseDetail?.questionId !== question.id || caseDetail.version !== version.version}
                           >
-                            golden-run
+                            {versionBusy === `${question.id}:${version.version}:golden` ? "golden-run 运行中…" : "golden-run"}
                           </button>
                         </>
                       )}
@@ -1127,16 +1338,36 @@ export function QuestionBankPanel({
                       disabled={versionBusy.endsWith(":golden")}
                       onClick={() => void runGolden()}
                     >
-                      golden-run
+                      {versionBusy.endsWith(":golden") ? "golden-run 运行中…" : "golden-run"}
                     </button>
                     <span className="muted">
                       golden：{caseDetail.goldenResult?.status ?? "未运行"}
                       {caseDetail.goldenResult?.score != null ? `（${caseDetail.goldenResult.score}/${caseDetail.goldenResult.maxScore ?? caseDetail.maxScore}）` : ""}
+                      {caseDetail.goldenResult?.errorKind ? ` · ${caseDetail.goldenResult.errorKind}` : ""}
                     </span>
                   </div>
                   <div className="muted" style={{ marginTop: 6 }}>
                     golden-run 使用题目包 private/reference 参考解生成快照并判分；修改版本或任何用例都会清空 golden 结果。
                   </div>
+                  {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
+                  {notice && <div className="success" style={{ marginTop: 8 }}>{notice}</div>}
+                  {caseDetail.goldenResult?.errorKind && (
+                    <div className="error" style={{ marginTop: 8 }}>
+                      golden-run 错误：{caseDetail.goldenResult.errorKind}
+                      {caseDetail.goldenResult.tests && caseDetail.goldenResult.tests.some((item) => item.status && item.status !== "pass") && (
+                        <ul style={{ margin: "6px 0 0 18px" }}>
+                          {caseDetail.goldenResult.tests
+                            .filter((item) => item.status && item.status !== "pass")
+                            .slice(0, 8)
+                            .map((item, index) => (
+                              <li key={`${item.test_id ?? item.testId ?? index}`}>
+                                {(item.test_id ?? item.testId ?? "case")}: {item.status} {item.message ?? ""}
+                              </li>
+                            ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
               <table>

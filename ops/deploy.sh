@@ -36,4 +36,3 @@ if docker exec ospilot-postgres psql -U "${POSTGRES_USER:-ospilot}" -d "${POSTGR
 fi
 docker compose --env-file .env -f ops/docker-compose.yml up -d
 docker compose --env-file .env -f ops/docker-compose.yml exec -T api python -m app.bootstrap
-docker compose --env-file .env -f ops/docker-compose.yml exec -T api python -m app.seed_questions

@@ -79,6 +79,8 @@ from .models import (
     Question,
     QuestionCase,
     QuestionCategory,
+    QuestionTag,
+    QuestionTagLink,
     QuestionVersion,
     RefreshToken,
     RegradeBatch,
@@ -365,6 +367,42 @@ class QuestionRubricRequest(BaseModel):
     rubric: dict[str, Any]
     rubric_version: Optional[str] = Field(default=None, alias="rubricVersion", max_length=32)
     model_config = ConfigDict(populate_by_name=True)
+
+
+class QuestionMetadataUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=256)
+    category_id: Optional[uuid.UUID] = Field(default=None, alias="categoryId")
+    tags: Optional[list[str]] = None
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuestionCategoryCreateRequest(BaseModel):
+    code: Optional[str] = Field(default=None, pattern="^[a-z0-9][a-z0-9_-]{0,63}$")
+    name: str = Field(min_length=1, max_length=128)
+    parent_id: Optional[uuid.UUID] = Field(default=None, alias="parentId")
+    sort_order: int = Field(default=0, alias="sortOrder")
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuestionCategoryUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    parent_id: Optional[uuid.UUID] = Field(default=None, alias="parentId")
+    sort_order: Optional[int] = Field(default=None, alias="sortOrder")
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuestionTagCreateRequest(BaseModel):
+    code: Optional[str] = Field(default=None, pattern="^[a-z0-9][a-z0-9_-]{0,63}$")
+    name: str = Field(min_length=1, max_length=128)
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuestionTagUpdateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+
+
+class QuestionRegradeRequest(BaseModel):
+    reason: str = Field(default="manual question regrade", max_length=4000)
 
 
 class AdminUserCreateRequest(BaseModel):
@@ -1572,21 +1610,233 @@ async def import_roster(
     return {"created": created, "existing": existing, "enrolled": enrolled}
 
 
+def _category_dict(category: QuestionCategory, question_count: int = 0) -> dict:
+    return {
+        "id": str(category.id),
+        "code": category.code,
+        "name": category.name,
+        "parentId": str(category.parent_id) if category.parent_id else None,
+        "sortOrder": category.sort_order,
+        "questionCount": question_count,
+    }
+
+
+def _question_tag_map(db: Session, question_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict]]:
+    if not question_ids:
+        return {}
+    rows = (
+        db.query(QuestionTagLink.question_id, QuestionTag)
+        .join(QuestionTag, QuestionTag.id == QuestionTagLink.tag_id)
+        .filter(QuestionTagLink.question_id.in_(question_ids))
+        .order_by(QuestionTag.name.asc())
+        .all()
+    )
+    result: dict[uuid.UUID, list[dict]] = {qid: [] for qid in question_ids}
+    for question_id, tag in rows:
+        result[question_id].append({"id": str(tag.id), "code": tag.code, "name": tag.name})
+    return result
+
+
+def _category_descendant_ids(db: Session, root_id: uuid.UUID) -> set[uuid.UUID]:
+    children: dict[uuid.UUID | None, list[uuid.UUID]] = {}
+    for category in db.query(QuestionCategory).all():
+        children.setdefault(category.parent_id, []).append(category.id)
+    result: set[uuid.UUID] = set()
+    stack = [root_id]
+    while stack:
+        current = stack.pop()
+        if current in result:
+            continue
+        result.add(current)
+        stack.extend(children.get(current, []))
+    return result
+
+
 @app.get("/api/v1/question-categories")
 def question_categories(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
-    return [{"id": str(c.id), "code": c.code, "name": c.name} for c in db.query(QuestionCategory).order_by(QuestionCategory.code).all()]
+    counts = dict(
+        db.query(Question.category_id, func.count(Question.id)).group_by(Question.category_id).all()
+    )
+    rows = (
+        db.query(QuestionCategory)
+        .order_by(QuestionCategory.sort_order.asc(), QuestionCategory.code.asc())
+        .all()
+    )
+    return [_category_dict(category, int(counts.get(category.id, 0))) for category in rows]
+
+
+@app.post("/api/v1/admin/question-categories", status_code=201)
+def create_question_category(
+    payload: QuestionCategoryCreateRequest,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if payload.parent_id is not None and db.get(QuestionCategory, payload.parent_id) is None:
+        raise HTTPException(status_code=404, detail="parent category not found")
+    code = (payload.code or "").strip() or f"cat-{uuid.uuid4().hex[:10]}"
+    if db.query(QuestionCategory).filter(QuestionCategory.code == code).first() is not None:
+        raise HTTPException(status_code=409, detail="category code already exists")
+    category = QuestionCategory(
+        code=code,
+        name=payload.name.strip(),
+        parent_id=payload.parent_id,
+        sort_order=payload.sort_order,
+    )
+    db.add(category)
+    db.flush()
+    audit(db, user.id, "question_category.create", "question_category", str(category.id), after={"code": code, "name": category.name, "parentId": str(category.parent_id) if category.parent_id else None})
+    db.commit()
+    return _category_dict(category)
+
+
+@app.patch("/api/v1/admin/question-categories/{category_id}")
+def update_question_category(
+    category_id: uuid.UUID,
+    payload: QuestionCategoryUpdateRequest,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    category = db.get(QuestionCategory, category_id)
+    if category is None:
+        raise HTTPException(status_code=404, detail="category not found")
+    provided = payload.model_fields_set
+    if "parent_id" in provided and payload.parent_id is not None:
+        if payload.parent_id == category.id:
+            raise HTTPException(status_code=400, detail="category cannot be its own parent")
+        parent = db.get(QuestionCategory, payload.parent_id)
+        if parent is None:
+            raise HTTPException(status_code=404, detail="parent category not found")
+        if payload.parent_id in _category_descendant_ids(db, category.id):
+            raise HTTPException(status_code=400, detail="category hierarchy would form a cycle")
+    before = {"name": category.name, "parentId": str(category.parent_id) if category.parent_id else None, "sortOrder": category.sort_order}
+    if payload.name is not None:
+        category.name = payload.name.strip()
+    if "parent_id" in provided:
+        category.parent_id = payload.parent_id
+    if payload.sort_order is not None:
+        category.sort_order = payload.sort_order
+    audit(db, user.id, "question_category.update", "question_category", str(category.id), before=before, after={"name": category.name, "parentId": str(category.parent_id) if category.parent_id else None, "sortOrder": category.sort_order})
+    db.commit()
+    return _category_dict(category)
+
+
+@app.delete("/api/v1/admin/question-categories/{category_id}")
+def delete_question_category(
+    category_id: uuid.UUID,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    category = db.get(QuestionCategory, category_id)
+    if category is None:
+        raise HTTPException(status_code=404, detail="category not found")
+    if db.query(QuestionCategory).filter(QuestionCategory.parent_id == category.id).first() is not None:
+        raise HTTPException(status_code=409, detail="category has child categories")
+    if db.query(Question).filter(Question.category_id == category.id).first() is not None:
+        raise HTTPException(status_code=409, detail="category is in use by questions")
+    audit(db, user.id, "question_category.delete", "question_category", str(category.id), after={"code": category.code, "name": category.name})
+    db.delete(category)
+    db.commit()
+    return {"ok": True, "id": str(category_id)}
+
+
+@app.get("/api/v1/question-tags")
+def list_question_tags(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
+    counts = dict(
+        db.query(QuestionTagLink.tag_id, func.count(QuestionTagLink.question_id))
+        .group_by(QuestionTagLink.tag_id)
+        .all()
+    )
+    tags = db.query(QuestionTag).order_by(QuestionTag.name.asc()).all()
+    return [
+        {"id": str(tag.id), "code": tag.code, "name": tag.name, "questionCount": int(counts.get(tag.id, 0))}
+        for tag in tags
+    ]
+
+
+@app.post("/api/v1/admin/question-tags", status_code=201)
+def create_question_tag(
+    payload: QuestionTagCreateRequest,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    from .question_import import normalize_tag
+
+    normalized_code, normalized_name = normalize_tag(payload.name)
+    code = (payload.code or "").strip() or normalized_code
+    if db.query(QuestionTag).filter(QuestionTag.code == code).first() is not None:
+        raise HTTPException(status_code=409, detail="tag code already exists")
+    tag = QuestionTag(code=code, name=payload.name.strip() or normalized_name)
+    db.add(tag)
+    db.flush()
+    audit(db, user.id, "question_tag.create", "question_tag", str(tag.id), after={"code": tag.code, "name": tag.name})
+    db.commit()
+    return {"id": str(tag.id), "code": tag.code, "name": tag.name, "questionCount": 0}
+
+
+@app.patch("/api/v1/admin/question-tags/{tag_id}")
+def update_question_tag(
+    tag_id: uuid.UUID,
+    payload: QuestionTagUpdateRequest,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    tag = db.get(QuestionTag, tag_id)
+    if tag is None:
+        raise HTTPException(status_code=404, detail="tag not found")
+    before = {"name": tag.name}
+    tag.name = payload.name.strip()
+    audit(db, user.id, "question_tag.update", "question_tag", str(tag.id), before=before, after={"name": tag.name})
+    db.commit()
+    return {"id": str(tag.id), "code": tag.code, "name": tag.name}
+
+
+@app.delete("/api/v1/admin/question-tags/{tag_id}")
+def delete_question_tag(
+    tag_id: uuid.UUID,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    tag = db.get(QuestionTag, tag_id)
+    if tag is None:
+        raise HTTPException(status_code=404, detail="tag not found")
+    audit(db, user.id, "question_tag.delete", "question_tag", str(tag.id), after={"code": tag.code, "name": tag.name})
+    db.query(QuestionTagLink).filter(QuestionTagLink.tag_id == tag.id).delete(synchronize_session=False)
+    db.delete(tag)
+    db.commit()
+    return {"ok": True, "id": str(tag_id)}
 
 
 @app.get("/api/v1/questions")
 def list_questions(
     category: str | None = None,
+    tag: list[str] | None = None,
+    q: str | None = None,
+    include_descendants: bool = False,
     user: User = Depends(require_roles("teacher", "admin")),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     query = db.query(Question)
     if category:
-        query = query.join(QuestionCategory).filter(QuestionCategory.code == category)
+        category_row = db.query(QuestionCategory).filter(QuestionCategory.code == category).first()
+        if category_row is None:
+            return []
+        if include_descendants:
+            query = query.filter(Question.category_id.in_(_category_descendant_ids(db, category_row.id)))
+        else:
+            query = query.filter(Question.category_id == category_row.id)
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        query = query.filter(or_(Question.title.ilike(pattern), Question.slug.ilike(pattern)))
+    tag_codes = [item.strip() for item in (tag or []) if item and item.strip()]
+    if tag_codes:
+        for tag_code in tag_codes:
+            tag_row = db.query(QuestionTag).filter((QuestionTag.code == tag_code) | (QuestionTag.name == tag_code)).first()
+            if tag_row is None:
+                return []
+            tagged_ids = db.query(QuestionTagLink.question_id).filter(QuestionTagLink.tag_id == tag_row.id)
+            query = query.filter(Question.id.in_(tagged_ids))
     rows = query.order_by(Question.slug.asc()).all()
+    tag_map = _question_tag_map(db, [row.id for row in rows])
     out = []
     for question in rows:
         qcategory = db.get(QuestionCategory, question.category_id)
@@ -1602,7 +1852,8 @@ def list_questions(
                 "slug": question.slug,
                 "title": question.title,
                 "status": question.status,
-                "category": {"code": qcategory.code, "name": qcategory.name} if qcategory else None,
+                "category": {"code": qcategory.code, "name": qcategory.name, "id": str(qcategory.id), "parentId": str(qcategory.parent_id) if qcategory.parent_id else None} if qcategory else None,
+                "tags": tag_map.get(question.id, []),
                 "versions": [
                     {
                         "id": str(v.id),
@@ -1629,6 +1880,53 @@ def list_questions(
             }
         )
     return out
+
+
+@app.patch("/api/v1/teacher/questions/{question_id}")
+def update_question_metadata(
+    question_id: uuid.UUID,
+    payload: QuestionMetadataUpdateRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question = db.get(Question, question_id)
+    if question is None:
+        raise HTTPException(status_code=404, detail="question not found")
+    provided = payload.model_fields_set
+    before = {"title": question.title, "categoryId": str(question.category_id)}
+    if payload.title is not None:
+        question.title = payload.title.strip()
+    if "category_id" in provided and payload.category_id is not None:
+        category = db.get(QuestionCategory, payload.category_id)
+        if category is None:
+            raise HTTPException(status_code=404, detail="category not found")
+        question.category_id = category.id
+    if "tags" in provided and payload.tags is not None:
+        tag_ids: list[uuid.UUID] = []
+        for raw in payload.tags:
+            key = str(raw).strip()
+            if not key:
+                continue
+            tag = db.query(QuestionTag).filter((QuestionTag.code == key) | (QuestionTag.name == key)).first()
+            if tag is None:
+                raise HTTPException(status_code=400, detail=f"unknown tag: {key}")
+            if tag.id not in tag_ids:
+                tag_ids.append(tag.id)
+        db.query(QuestionTagLink).filter(QuestionTagLink.question_id == question.id).delete(synchronize_session=False)
+        db.flush()
+        for tag_id in tag_ids:
+            db.add(QuestionTagLink(question_id=question.id, tag_id=tag_id))
+    audit(
+        db,
+        user.id,
+        "question.metadata.update",
+        "question",
+        str(question.id),
+        before=before,
+        after={"title": question.title, "categoryId": str(question.category_id), "tags": payload.tags if "tags" in provided else None},
+    )
+    db.commit()
+    return {"id": str(question.id), "slug": question.slug, "title": question.title, "categoryId": str(question.category_id)}
 
 
 @app.get("/api/v1/questions/{question_id}/versions/{version}")
@@ -1824,14 +2122,41 @@ def publish_question_version(
             status_code=409,
             detail="golden run must pass with full max_score before publishing",
         )
+    now = now_utc()
     qv.status = "published"
-    qv.published_at = now_utc()
+    qv.published_at = now
     if qv.title:
         question.title = qv.title
     refresh_question_status(db, question)
-    audit(db, user.id, "question.publish", "question_version", str(qv.id), after={"question": question.slug, "version": qv.version})
+    applied = apply_question_version_to_published_assignments(db, user, question, qv, now)
+    audit(
+        db,
+        user.id,
+        "question.publish",
+        "question_version",
+        str(qv.id),
+        after={
+            "question": question.slug,
+            "version": qv.version,
+            "appliedAssignments": [
+                {
+                    "assignmentId": str(item["assignmentId"]),
+                    "assignmentQuestionId": str(item["assignmentQuestionId"]),
+                    "regradeBatchId": str(item["regradeBatchId"]) if item["regradeBatchId"] else None,
+                }
+                for item in applied
+            ],
+        },
+    )
     db.commit()
-    return {"questionId": str(question.id), "questionVersionId": str(qv.id), "version": qv.version, "status": qv.status}
+    return {
+        "questionId": str(question.id),
+        "questionVersionId": str(qv.id),
+        "version": qv.version,
+        "status": qv.status,
+        "appliedAssignments": applied,
+        "regradeBatchIds": [item["regradeBatchId"] for item in applied if item["regradeBatchId"]],
+    }
 
 
 @app.post("/api/v1/questions/{question_id}/versions/{version}/archive")
@@ -2782,18 +3107,20 @@ def enqueue_auto_regrade(
     question_version: QuestionVersion,
     trigger: str,
     now: datetime,
+    dedupe: bool = True,
 ) -> RegradeBatch:
-    existing = (
-        db.query(RegradeBatch)
-        .filter(
-            RegradeBatch.assignment_question_id == aq.id,
-            RegradeBatch.to_assignment_question_version_id == to_aqv.id,
-            RegradeBatch.trigger == trigger,
+    if dedupe:
+        existing = (
+            db.query(RegradeBatch)
+            .filter(
+                RegradeBatch.assignment_question_id == aq.id,
+                RegradeBatch.to_assignment_question_version_id == to_aqv.id,
+                RegradeBatch.trigger == trigger,
+            )
+            .first()
         )
-        .first()
-    )
-    if existing:
-        return existing
+        if existing:
+            return existing
     submissions = (
         db.query(Submission)
         .filter(Submission.assignment_question_id == aq.id)
@@ -2849,6 +3176,80 @@ def enqueue_auto_regrade(
             )
         )
     return batch
+
+
+def apply_question_version_to_published_assignments(
+    db: Session,
+    user: User,
+    question: Question,
+    new_qv: QuestionVersion,
+    now: datetime,
+) -> list[dict]:
+    """Apply a newly published question version to published assignments using it.
+
+    Each affected assignment question gets a new assignment_question_version
+    (preserving the max_score override), active sessions are invalidated and an
+    automatic regrade batch is enqueued for every accepted submission.
+    """
+    rows = (
+        db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion)
+        .join(Assignment, Assignment.id == AssignmentQuestion.assignment_id)
+        .join(
+            AssignmentQuestionVersion,
+            AssignmentQuestionVersion.id == AssignmentQuestion.current_version_id,
+        )
+        .join(QuestionVersion, QuestionVersion.id == AssignmentQuestionVersion.question_version_id)
+        .filter(
+            Assignment.status == "published",
+            AssignmentQuestion.status == "active",
+            QuestionVersion.question_id == question.id,
+            AssignmentQuestionVersion.question_version_id != new_qv.id,
+        )
+        .order_by(AssignmentQuestion.created_at.asc())
+        .all()
+    )
+    applied: list[dict] = []
+    for aq, assignment, current in rows:
+        current_qv = db.get(QuestionVersion, current.question_version_id)
+        if current_qv is None or current_qv.version >= new_qv.version:
+            continue
+        max_version = (
+            db.query(func.max(AssignmentQuestionVersion.version))
+            .filter(AssignmentQuestionVersion.assignment_question_id == aq.id)
+            .scalar()
+            or 0
+        )
+        new_aqv = AssignmentQuestionVersion(
+            assignment_question_id=aq.id,
+            version=int(max_version) + 1,
+            question_version_id=new_qv.id,
+            max_score=current.max_score,
+            rubric_version=new_qv.rubric_version,
+            status="published",
+            created_by=user.id,
+            published_at=now,
+        )
+        db.add(new_aqv)
+        db.flush()
+        aq.current_version_id = new_aqv.id
+        invalidated = invalidate_question_sessions(db, aq.id, now)
+        batch = enqueue_auto_regrade(
+            db, user, aq, current, new_aqv, new_qv, "question_change", now
+        )
+        applied.append(
+            {
+                "assignmentId": assignment.id,
+                "assignmentQuestionId": aq.id,
+                "assignmentQuestionVersionId": new_aqv.id,
+                "fromQuestionVersionId": current_qv.id,
+                "questionVersionId": new_qv.id,
+                "invalidatedSessions": invalidated,
+                "regradeBatchId": batch.id,
+                "regradeStatus": batch.status,
+                "totalSubmissions": batch.total_submissions,
+            }
+        )
+    return applied
 
 
 def clamp_final_total(auto_total: int, adjustment_total: int, course_max: int) -> int:
@@ -4563,6 +4964,63 @@ def manual_regrade(
     )
     db.commit()
     return {"submissionId": str(submission.id), "runId": str(run.id), "status": "queued", "kind": "regrade"}
+
+
+@app.post("/api/v1/teacher/assignments/{assignment_id}/questions/{aq_id}/regrades", status_code=202)
+def regrade_assignment_question(
+    assignment_id: uuid.UUID,
+    aq_id: uuid.UUID,
+    payload: QuestionRegradeRequest | None = None,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    aq = (
+        db.query(AssignmentQuestion)
+        .filter(AssignmentQuestion.id == aq_id, AssignmentQuestion.assignment_id == assignment.id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if not aq:
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    if aq.status != "active":
+        raise HTTPException(status_code=409, detail="assignment question is archived")
+    current = current_aqv(db, aq)
+    if not current:
+        raise HTTPException(status_code=409, detail="assignment question has no active version")
+    current_qv = db.get(QuestionVersion, current.question_version_id)
+    if not current_qv:
+        raise HTTPException(status_code=409, detail="question version unavailable")
+    reason = (payload.reason.strip() if payload and payload.reason else "") or "manual question regrade"
+    now = now_utc()
+    batch = enqueue_auto_regrade(
+        db, user, aq, current, current, current_qv, "manual_rerun", now, dedupe=False
+    )
+    audit(
+        db,
+        user.id,
+        "assignment_question.regrade",
+        "assignment_question",
+        str(aq.id),
+        assignment.course_id,
+        after={
+            "assignmentId": str(assignment.id),
+            "assignmentQuestionVersionId": str(current.id),
+            "questionVersionId": str(current_qv.id),
+            "regradeBatchId": str(batch.id),
+            "totalSubmissions": batch.total_submissions,
+            "reason": reason[:500],
+        },
+    )
+    db.commit()
+    return {
+        "assignmentQuestionId": str(aq.id),
+        "regradeBatchId": str(batch.id),
+        "status": batch.status,
+        "totalSubmissions": batch.total_submissions,
+    }
 
 
 @app.get("/api/v1/teacher/courses/{course_id}/gradebook")

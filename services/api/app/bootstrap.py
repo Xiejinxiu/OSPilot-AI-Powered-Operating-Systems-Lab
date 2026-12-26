@@ -1,38 +1,14 @@
-import hashlib
 import os
 import secrets
-import shutil
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
-import yaml
 
 from .bootstrap_credentials import write_initial_credentials
 from .config import get_settings
 from .db import SessionLocal
-from .env_profiles import latest_active_profile, profile_snapshot
-from .question_import import _package_hash
-from .models import (
-    Assignment,
-    AssignmentQuestion,
-    AssignmentQuestionVersion,
-    Course,
-    Enrollment,
-    Question,
-    QuestionCase,
-    QuestionCategory,
-    QuestionVersion,
-    Role,
-    User,
-    UserRole,
-)
+from .models import Course, Enrollment, Role, User, UserRole
 from .security import hash_password
 
 settings = get_settings()
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def ensure_role(db, code: str, name: str) -> Role:
@@ -80,7 +56,6 @@ def main() -> None:
         student_password = os.environ.get("BOOTSTRAP_STUDENT_PASSWORD") or secrets.token_urlsafe(10)
         course_code = os.environ.get("BOOTSTRAP_COURSE_CODE", "OS101")
         course_title = os.environ.get("BOOTSTRAP_COURSE_TITLE", "操作系统实验")
-        assignment_title = os.environ.get("BOOTSTRAP_ASSIGNMENT_TITLE", "实验1：CPU 调度")
         student_count = int(os.environ.get("BOOTSTRAP_STUDENT_COUNT", "5"))
 
         roles = {
@@ -113,147 +88,6 @@ def main() -> None:
             if created:
                 credentials.append({"username": username, "password": student_password, "role": "student"})
 
-        category_code = "cpu_scheduling"
-        category = db.query(QuestionCategory).filter(QuestionCategory.code == category_code).first()
-        if category is None:
-            category = QuestionCategory(code=category_code, name="CPU 调度")
-            db.add(category)
-            db.flush()
-
-        package_src = Path(settings.question_root) / "os-sched"
-        yaml_path = package_src / "question.yaml"
-        raw_yaml = yaml_path.read_bytes()
-        manifest = yaml.safe_load(raw_yaml)
-        question = db.query(Question).filter(Question.slug == manifest["id"]).first()
-        if question is None:
-            question = Question(
-                slug=manifest["id"],
-                title=manifest["title"],
-                category_id=category.id,
-                status="published",
-            )
-            db.add(question)
-            db.flush()
-        else:
-            question.title = manifest["title"]
-            question.category_id = category.id
-            question.status = "published"
-
-        qv = (
-            db.query(QuestionVersion)
-            .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == int(manifest["version"]))
-            .first()
-        )
-        if qv is None:
-            env_code = manifest.get("env_profile", "cpp-toolchain")
-            env_profile = latest_active_profile(db, env_code)
-            qv = QuestionVersion(
-                question_id=question.id,
-                version=int(manifest["version"]),
-                title=manifest.get("title"),
-                content_hash=_package_hash(package_src),
-                max_score=int(manifest["max_score"]),
-                rubric={
-                    "partial_credit": bool(manifest.get("partial_credit", True)),
-                    "env_profile": env_code,
-                },
-                rubric_version=manifest.get("rubric_version", "r1"),
-                env_profile=env_code,
-                env_profile_snapshot=profile_snapshot(env_profile) if env_profile is not None else None,
-                gdb_required=bool(manifest.get("gdb_required", False)),
-                status="published",
-                package_path="",
-                published_at=utcnow(),
-            )
-            db.add(qv)
-            db.flush()
-            for ordinal, item in enumerate(manifest.get("samples", [])):
-                db.add(
-                    QuestionCase(
-                        question_version_id=qv.id,
-                        test_id=item["id"],
-                        kind="sample",
-                        points=0,
-                        layer=str(item.get("layer", "L0")),
-                        validator=str(item.get("validator", "stdout")),
-                        config=item.get("config", {}),
-                        input_key=item.get("input"),
-                        expected_key=item.get("expected"),
-                        ordinal=ordinal,
-                        timeout_ms=int(item.get("timeout_ms", 5000)),
-                        dependencies=item.get("dependencies", []),
-                    )
-                )
-            for ordinal, item in enumerate(manifest.get("validations", [])):
-                db.add(
-                    QuestionCase(
-                        question_version_id=qv.id,
-                        test_id=item["id"],
-                        kind="validation",
-                        points=int(item["points"]),
-                        layer=str(item.get("layer", "L0")),
-                        validator=str(item.get("validator", "stdout")),
-                        config=item.get("config", {}),
-                        input_key=item.get("input"),
-                        expected_key=item.get("expected"),
-                        ordinal=ordinal,
-                        timeout_ms=int(item.get("timeout_ms", 5000)),
-                        dependencies=item.get("dependencies", []),
-                    )
-                )
-
-        lab_dst = Path(settings.labs_root) / str(qv.id)
-        lab_dst.parent.mkdir(parents=True, exist_ok=True)
-        if package_src.exists():
-            shutil.copytree(package_src, lab_dst, dirs_exist_ok=True)
-        qv.package_path = str(lab_dst)
-
-        assignment = db.query(Assignment).filter(
-            Assignment.course_id == course.id, Assignment.title == assignment_title
-        ).first()
-        if assignment is None:
-            assignment = Assignment(
-                course_id=course.id,
-                title=assignment_title,
-                status="published",
-                opens_at=utcnow() - timedelta(hours=1),
-                due_at=utcnow() + timedelta(days=30),
-                created_by=teacher.id,
-            )
-            db.add(assignment)
-            db.flush()
-        else:
-            if assignment.due_at and assignment.due_at < utcnow():
-                assignment.due_at = utcnow() + timedelta(days=30)
-                assignment.schedule_version += 1
-            assignment.status = "published"
-
-        aq = db.query(AssignmentQuestion).filter(
-            AssignmentQuestion.assignment_id == assignment.id, AssignmentQuestion.ordinal == 0
-        ).first()
-        if aq is None:
-            aq = AssignmentQuestion(assignment_id=assignment.id, ordinal=0, status="active")
-            db.add(aq)
-            db.flush()
-        aqv = (
-            db.query(AssignmentQuestionVersion)
-            .filter(AssignmentQuestionVersion.assignment_question_id == aq.id, AssignmentQuestionVersion.version == 1)
-            .first()
-        )
-        if aqv is None:
-            aqv = AssignmentQuestionVersion(
-                assignment_question_id=aq.id,
-                version=1,
-                question_version_id=qv.id,
-                max_score=int(manifest["max_score"]),
-                rubric_version="r1",
-                status="published",
-                created_by=teacher.id,
-                published_at=utcnow(),
-            )
-            db.add(aqv)
-            db.flush()
-        aq.current_version_id = aqv.id
         db.commit()
         credentials_file = None
         if credentials:
@@ -270,11 +104,6 @@ def main() -> None:
             {
                 "status": "ok",
                 "course": course_code,
-                "assignment": assignment_title,
-                "question": manifest["id"],
-                "questionVersionId": str(qv.id),
-                "assignmentQuestionId": str(aq.id),
-                "assignmentQuestionVersionId": str(aqv.id),
                 "newCredentialCount": len(credentials),
                 "credentialsFile": credentials_file,
             }

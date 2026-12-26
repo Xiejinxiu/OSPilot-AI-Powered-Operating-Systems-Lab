@@ -28,7 +28,6 @@ services:
     env_file:
       - ../.env
     environment:
-      QUESTION_ROOT: /questions
       DATA_ROOT: /data/oslab
       LABS_ROOT: /data/oslab/labs
     depends_on:
@@ -36,7 +35,6 @@ services:
         condition: service_healthy
     volumes:
       - /data/oslab:/data/oslab
-      - ../questions:/questions:ro
     ports:
       - "127.0.0.1:8000:8000"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

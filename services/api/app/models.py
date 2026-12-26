@@ -112,6 +112,27 @@ class QuestionCategory(Base):
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     code = Column(String(64), nullable=False, unique=True)
     name = Column(String(128), nullable=False)
+    parent_id = Column(
+        PGUUID(as_uuid=True),
+        ForeignKey("question_categories.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+
+
+class QuestionTag(Base):
+    __tablename__ = "question_tags"
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code = Column(String(64), nullable=False, unique=True)
+    name = Column(String(128), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+class QuestionTagLink(Base):
+    __tablename__ = "question_tag_links"
+    question_id = Column(PGUUID(as_uuid=True), ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True)
+    tag_id = Column(PGUUID(as_uuid=True), ForeignKey("question_tags.id", ondelete="CASCADE"), primary_key=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
 class Question(Base):
@@ -216,7 +237,7 @@ class AssignmentQuestionVersion(Base):
 class RegradeBatch(Base):
     __tablename__ = "regrade_batches"
     __table_args__ = (
-        UniqueConstraint("assignment_question_id", "to_assignment_question_version_id", "trigger", name="uq_regrade_batch"),
+        Index("ix_regrade_batches_aq_target", "assignment_question_id", "to_assignment_question_version_id"),
     )
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     assignment_question_id = Column(PGUUID(as_uuid=True), ForeignKey("assignment_questions.id"), nullable=False)

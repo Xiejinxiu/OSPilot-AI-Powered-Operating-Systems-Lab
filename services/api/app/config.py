@@ -24,7 +24,6 @@ class Settings(BaseSettings):
     node_health_ttl_seconds: int = 10
     node_health_timeout_seconds: float = 2.0
     data_root: str = "/data/oslab"
-    question_root: str = "/questions"
     labs_root: str = "/data/oslab/labs"
 
     refresh_cookie_name: str = "oslab_refresh"

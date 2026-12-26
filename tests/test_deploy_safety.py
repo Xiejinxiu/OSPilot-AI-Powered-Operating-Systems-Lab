@@ -72,7 +72,7 @@ def _run():
 
 def test_student_run_view_hides_validation_case_details():
     """Students get the aggregate result, never the hidden case rows."""
-    from app.main import build_run_view
+    from app.modules.grading.service import build_run_view
 
     results = [
         _result("fcfs_basic", "fail", 0, 20, "output mismatch"),
@@ -94,7 +94,7 @@ def test_student_run_view_hides_validation_case_details():
 
 def test_student_run_view_still_exposes_the_compiler_error():
     """The compiler error is explicitly student-visible in the design."""
-    from app.main import build_run_view
+    from app.modules.grading.service import build_run_view
 
     results = [_result("build", "fail", 0, 10, "main.c:3:5: error: 'x' undeclared", detail={"kind": "build"}, layer="L1")]
     view = build_run_view(_FakeDB(results), _run(), teacher_view=False)
@@ -105,7 +105,7 @@ def test_student_run_view_still_exposes_the_compiler_error():
 
 def test_teacher_run_view_keeps_validation_case_details():
     """Teachers keep the full per-case breakdown for diagnosis."""
-    from app.main import build_run_view
+    from app.modules.grading.service import build_run_view
 
     results = [
         _result("fcfs_basic", "fail", 0, 20, "output mismatch"),

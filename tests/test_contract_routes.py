@@ -8,7 +8,7 @@ from app.main import app  # noqa: E402
 
 
 def test_contract_route_aliases_are_registered():
-    paths = {route.path for route in app.routes}
+    paths = set(app.openapi()["paths"])
     assert "/api/v1/teacher/assignments/{assignment_id}/due" in paths
     assert "/api/v1/teacher/submissions/{submission_id}/source" in paths
     assert "/api/v1/users/{user_id}/reset-password" in paths

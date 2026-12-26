@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 
 def test_final_total_is_clamped_to_course_bounds():
-    from app.main import clamp_final_total
+    from app.modules.grading.service import clamp_final_total
 
     assert clamp_final_total(100, -20, 100) == 80
     assert clamp_final_total(100, 50, 100) == 100
@@ -21,7 +21,7 @@ def test_latest_regrade_runs_by_submission_uses_newest_run():
     from datetime import datetime, timedelta, timezone
     from uuid import uuid4
 
-    from app.main import latest_runs_by_submission
+    from app.modules.grading.service import latest_runs_by_submission
     from app.models import GradeRun
 
     submission_id = uuid4()
@@ -52,7 +52,8 @@ def test_latest_regrade_runs_by_submission_uses_newest_run():
 
 
 def test_appeal_and_adjustment_request_validation():
-    from app.main import AppealCreateRequest, AppealResolveRequest, GradeAdjustmentCreateRequest
+    from app.modules.appeals.schemas import AppealCreateRequest, AppealResolveRequest
+    from app.modules.grading.schemas import GradeAdjustmentCreateRequest
 
     appeal = AppealCreateRequest.model_validate({"reason": "复核", "target": "regrade"})
     assert appeal.target == "regrade"

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-import app.main as main  # noqa: E402
+import app.modules.assignments.router as assignments_router  # noqa: E402
 from app.models import Assignment, User  # noqa: E402
 
 
@@ -41,11 +41,11 @@ def test_teacher_can_read_student_progress(monkeypatch):
     assignment = SimpleNamespace(id=uuid.uuid4(), course_id=uuid.uuid4())
     teacher = SimpleNamespace(id=uuid.uuid4())
     student = SimpleNamespace(id=uuid.uuid4())
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"teacher"})
-    monkeypatch.setattr(main, "can_view_course_data", lambda db, user, course_id: True)
-    monkeypatch.setattr(main, "course_roles", lambda db, user_id, course_id: {"student"})
+    monkeypatch.setattr(assignments_router, "current_role_set", lambda db, user_id: {"teacher"})
+    monkeypatch.setattr(assignments_router, "can_view_course_data", lambda db, user, course_id: True)
+    monkeypatch.setattr(assignments_router, "course_roles", lambda db, user_id, course_id: {"student"})
     db = FakeDB(assignment, {teacher.id: teacher, student.id: student})
-    result = main.assignment_progress(
+    result = assignments_router.assignment_progress(
         assignment.id,
         studentId=student.id,
         user=teacher,
@@ -58,9 +58,9 @@ def test_teacher_can_read_student_progress(monkeypatch):
 def test_student_cannot_read_before_open(monkeypatch):
     assignment = SimpleNamespace(id=uuid.uuid4(), course_id=uuid.uuid4())
     student = SimpleNamespace(id=uuid.uuid4())
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"student"})
-    monkeypatch.setattr(main, "assignment_visible_to_student", lambda db, user, a: False)
+    monkeypatch.setattr(assignments_router, "current_role_set", lambda db, user_id: {"student"})
+    monkeypatch.setattr(assignments_router, "assignment_visible_to_student", lambda db, user, a: False)
     db = FakeDB(assignment, {student.id: student})
     with pytest.raises(HTTPException) as exc:
-        main.assignment_progress(assignment.id, user=student, db=db)
+        assignments_router.assignment_progress(assignment.id, user=student, db=db)
     assert exc.value.status_code == 404

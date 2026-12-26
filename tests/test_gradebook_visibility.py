@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 import app.exports as exports  # noqa: E402
-import app.main as main  # noqa: E402
+import app.modules.grading.service as grading_service  # noqa: E402
 
 
 class RecordingQuery:
@@ -37,13 +37,13 @@ class RecordingDB:
 
 def test_student_gradebook_query_has_opened_assignment_filter():
     db = RecordingDB()
-    main.course_grade_questions(db, uuid.uuid4(), student_visible=True)
+    grading_service.course_grade_questions(db, uuid.uuid4(), student_visible=True)
     assert db.query_obj.filter_calls == 2
 
 
 def test_teacher_gradebook_query_keeps_future_assignments():
     db = RecordingDB()
-    main.course_grade_questions(db, uuid.uuid4())
+    grading_service.course_grade_questions(db, uuid.uuid4())
     assert db.query_obj.filter_calls == 1
 
 

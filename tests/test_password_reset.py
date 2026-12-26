@@ -9,7 +9,7 @@ from fastapi import HTTPException
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-import app.main as main  # noqa: E402
+import app.modules.auth.router as auth_router  # noqa: E402
 from app.models import Enrollment, User  # noqa: E402
 
 
@@ -65,19 +65,19 @@ class FakeDB:
 
 def reset_patches(monkeypatch):
     calls = {"refresh": [], "sessions": [], "audit": []}
-    monkeypatch.setattr(main, "hash_password", lambda password: "hashed-temp")
+    monkeypatch.setattr(auth_router, "hash_password", lambda password: "hashed-temp")
     monkeypatch.setattr(
-        main,
+        auth_router,
         "revoke_all_refresh_tokens",
         lambda db, user_id: calls["refresh"].append(user_id),
     )
     monkeypatch.setattr(
-        main,
+        auth_router,
         "revoke_all_auth_sessions",
         lambda db, user_id: calls["sessions"].append(user_id),
     )
     monkeypatch.setattr(
-        main,
+        auth_router,
         "audit",
         lambda db, actor_id, action, resource_type, resource_id, **kwargs: calls["audit"].append(
             (actor_id, action, resource_type, resource_id)
@@ -103,9 +103,9 @@ def test_admin_can_reset_any_password(monkeypatch):
     calls = reset_patches(monkeypatch)
     target = make_target()
     actor = SimpleNamespace(id=uuid.uuid4())
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"admin"})
+    monkeypatch.setattr(auth_router, "current_role_set", lambda db, user_id: {"admin"})
     db = FakeDB(target)
-    result = main.reset_user_password(target.id, actor=actor, db=db)
+    result = auth_router.reset_user_password(target.id, actor=actor, db=db)
     assert result["ok"] is True
     assert result["mustChangePassword"] is True
     assert len(result["temporaryPassword"]) >= 8
@@ -124,10 +124,10 @@ def test_teacher_cannot_reset_an_admin(monkeypatch):
     reset_patches(monkeypatch)
     target = make_target()
     actor = SimpleNamespace(id=uuid.uuid4())
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"teacher"})
-    monkeypatch.setattr(main, "user_roles", lambda db, user_id: ["admin"])
+    monkeypatch.setattr(auth_router, "current_role_set", lambda db, user_id: {"teacher"})
+    monkeypatch.setattr(auth_router, "user_roles", lambda db, user_id: ["admin"])
     with pytest.raises(HTTPException) as exc:
-        main.reset_user_password(target.id, actor=actor, db=FakeDB(target))
+        auth_router.reset_user_password(target.id, actor=actor, db=FakeDB(target))
     assert exc.value.status_code == 403
     assert target.password_hash == "old"
 
@@ -136,10 +136,10 @@ def test_teacher_can_reset_student_in_own_course(monkeypatch):
     reset_patches(monkeypatch)
     target = make_target()
     actor = SimpleNamespace(id=uuid.uuid4())
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"teacher"})
-    monkeypatch.setattr(main, "user_roles", lambda db, user_id: ["student"])
+    monkeypatch.setattr(auth_router, "current_role_set", lambda db, user_id: {"teacher"})
+    monkeypatch.setattr(auth_router, "user_roles", lambda db, user_id: ["student"])
     db = FakeDB(target, shared=SimpleNamespace(id=uuid.uuid4()))
-    result = main.reset_user_password(target.id, actor=actor, db=db)
+    result = auth_router.reset_user_password(target.id, actor=actor, db=db)
     assert result["mustChangePassword"] is True
     assert target.password_hash == "hashed-temp"
     assert target.session_epoch == 2

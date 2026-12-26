@@ -1,0 +1,261 @@
+"""Lab-session lifecycle: launch/resume, ticket issuing, teardown."""
+
+import secrets
+import uuid
+from datetime import datetime, timedelta
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from ...config import get_settings
+from ...env_profiles import resolve_profile_snapshot, selected_image
+from ...infrastructure.agent_client import create_sandbox, delete_sandbox, stop_sandbox
+from ...models import (
+    Assignment,
+    AssignmentQuestion,
+    AssignmentQuestionVersion,
+    LabSession,
+    NodeFence,
+    QuestionVersion,
+    SandboxInstance,
+    User,
+    Workspace,
+)
+from ...security import hash_token
+from ...services.node_scheduler import release_workspace_node, reserve_workspace_node
+from ...shared.audit import audit
+from ...shared.time import iso, now_utc
+from ...state_rules import effective_gdb_requested
+from ..assignments.rules import check_assignment_open
+from .constants import ACTIVE_SESSION_STATES
+from .rules import clear_terminal_ticket
+
+settings = get_settings()
+
+
+def issue_terminal_ticket(db: Session, session: LabSession) -> str:
+    user = db.get(User, session.user_id)
+    epoch = int(user.session_epoch or 0) if user is not None else 0
+    token = f"{epoch}.{secrets.token_urlsafe(32)}"
+    session.terminal_ticket_hash = hash_token(token)
+    session.terminal_ticket_expires_at = now_utc() + timedelta(seconds=60)
+    session.terminal_ticket_consumed_at = None
+    session.updated_at = now_utc()
+    return token
+
+
+def terminal_url(session_id: uuid.UUID, ticket: str) -> str:
+    return f"/api/v1/terminal/enter?sessionId={session_id}&ticket={ticket}"
+
+
+def session_view(session: LabSession, ticket: str | None = None) -> dict:
+    data = {
+        "id": str(session.id),
+        "assignmentQuestionId": str(session.assignment_question_id),
+        "assignmentQuestionVersionId": str(session.assignment_question_version_id),
+        "generation": session.generation,
+        "mode": session.mode,
+        "gdbEnabled": session.gdb_enabled,
+        "status": session.status,
+        "nodeId": session.node_id,
+        "createdAt": iso(session.created_at),
+        "updatedAt": iso(session.updated_at),
+    }
+    if ticket:
+        data["terminalUrl"] = terminal_url(session.id, ticket)
+    return data
+
+
+def terminate_user_sessions(db: Session, user_id: uuid.UUID) -> int:
+    """Stop live containers so existing terminal/IDE websockets cannot survive logout."""
+    try:
+        sessions = (
+            db.query(LabSession)
+            .filter(LabSession.user_id == user_id, LabSession.status.in_(ACTIVE_SESSION_STATES))
+            .all()
+        )
+    except AttributeError:
+        return 0
+    now = now_utc()
+    stopped = 0
+    for session in sessions:
+        try:
+            stop_sandbox(str(session.id), node_id=session.node_id or "A")
+            stopped += 1
+        except Exception:
+            pass
+        session.status = "terminated"
+        session.updated_at = now
+        clear_terminal_ticket(session)
+    try:
+        instances = db.query(SandboxInstance).filter(SandboxInstance.session_id.in_([s.id for s in sessions])).all()
+    except AttributeError:
+        instances = []
+    for instance in instances:
+        instance.status = "stopped"
+        instance.updated_at = now
+    return stopped
+
+
+def launch_or_resume_session(
+    db: Session,
+    user: User,
+    aq: AssignmentQuestion,
+    aqv: AssignmentQuestionVersion,
+    a: Assignment,
+    mode: str,
+    gdb: bool,
+) -> dict:
+    if mode not in ("terminal", "ide"):
+        raise HTTPException(status_code=400, detail="invalid mode")
+    question_version = db.get(QuestionVersion, aqv.question_version_id)
+    profile = resolve_profile_snapshot(
+        db,
+        question_version.env_profile if question_version else "",
+        question_version.env_profile_snapshot if question_version else None,
+    )
+    terminal_image = selected_image(profile, "terminalImage", "")
+    ide_image = selected_image(profile, "ideImage", "")
+    gdb = effective_gdb_requested(gdb, bool(question_version and question_version.gdb_required))
+    # Serialize session creation per user; the partial unique index in the
+    # database is the final guard against two active sessions for one
+    # user/assignment-question combination.
+    db.query(User).filter(User.id == user.id).with_for_update().first()
+    session = (
+        db.query(LabSession)
+        .filter(
+            LabSession.user_id == user.id,
+            LabSession.assignment_question_id == aq.id,
+            LabSession.status.in_(ACTIVE_SESSION_STATES),
+        )
+        .order_by(LabSession.created_at.desc())
+        .first()
+    )
+    if session and session.status == "creating":
+        raise HTTPException(status_code=409, detail="session is creating")
+    check_assignment_open(a, allow_closed=bool(session))
+    was_stopped = bool(session and session.status == "stopped")
+    workspace = db.query(Workspace).filter(
+        Workspace.user_id == user.id, Workspace.assignment_question_id == aq.id
+    ).first()
+    reserved_node = None
+    if session is not None:
+        node_id = session.node_id or "A"
+    elif workspace is not None:
+        node_id = workspace.node_id or "A"
+    else:
+        node_id = reserve_workspace_node(db, mode)
+        reserved_node = node_id
+    try:
+        fence = db.get(NodeFence, node_id)
+        if fence is not None and fence.fenced:
+            raise HTTPException(status_code=503, detail="node fenced")
+        if workspace is None:
+            workspace = Workspace(
+                user_id=user.id,
+                course_id=a.course_id,
+                node_id=node_id,
+                assignment_question_id=aq.id,
+                quota_bytes=settings.session_default_quota_bytes,
+            )
+            db.add(workspace)
+            db.flush()
+        elif not workspace.node_id:
+            workspace.node_id = node_id
+            db.flush()
+        if session and session.status in ("ready", "idle") and session.mode == mode and session.gdb_enabled == gdb:
+            ticket = issue_terminal_ticket(db, session)
+            db.commit()
+            return session_view(session, ticket)
+        if session:
+            delete_sandbox(str(session.id), node_id=session.node_id or "A")
+            session.generation += 1
+            session.mode = mode
+            session.gdb_enabled = gdb
+            session.assignment_question_version_id = aqv.id
+            session.question_version_id = aqv.question_version_id
+            session.status = "creating"
+            session.updated_at = now_utc()
+            db.flush()
+        else:
+            session = LabSession(
+                user_id=user.id,
+                course_id=a.course_id,
+                assignment_id=a.id,
+                assignment_question_id=aq.id,
+                assignment_question_version_id=aqv.id,
+                question_version_id=aqv.question_version_id,
+                workspace_id=workspace.id,
+                generation=1,
+                params_seed=secrets.token_urlsafe(16),
+                mode=mode,
+                gdb_enabled=gdb,
+                status="creating",
+                node_id=node_id,
+            )
+            db.add(session)
+            db.flush()
+        try:
+            created = create_sandbox(
+                {
+                    "session_id": str(session.id),
+                    "user_id": str(user.id),
+                    "assignment_question_id": str(aq.id),
+                    "question_version_id": str(aqv.question_version_id),
+                    "mode": mode,
+                    "gdb": gdb,
+                    "terminal_image": terminal_image,
+                    "ide_image": ide_image,
+                },
+                node_id=session.node_id or "A",
+            )
+        except HTTPException:
+            session.status = "failed"
+            db.commit()
+            raise
+        db.add(
+            SandboxInstance(
+                session_id=session.id,
+                generation=session.generation,
+                node_id=session.node_id or "A",
+                container_id=str(created.get("container_id", "")),
+                host_port=created.get("host_port"),
+                profile_digest=str(created.get("profile_digest", "")),
+                mode=mode,
+                gdb_enabled=gdb,
+                status=str(created.get("status", "running")),
+                health={"agent": "ok"},
+            )
+        )
+        session.status = "ready"
+        session.updated_at = now_utc()
+        ticket = issue_terminal_ticket(db, session)
+        action = "session.resume" if was_stopped else "session.create"
+        audit(db, user.id, action, "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb, "generation": session.generation})
+        db.commit()
+        return session_view(session, ticket)
+    finally:
+        if reserved_node is not None:
+            release_workspace_node(reserved_node, mode)
+
+
+def invalidate_question_sessions(db: Session, aq_id: uuid.UUID, now: datetime) -> int:
+    sessions = (
+        db.query(LabSession)
+        .filter(
+            LabSession.assignment_question_id == aq_id,
+            LabSession.status.in_(["creating", "ready", "idle"]),
+        )
+        .with_for_update()
+        .all()
+    )
+    for session in sessions:
+        if session.status in ("ready", "idle"):
+            try:
+                stop_sandbox(str(session.id), node_id=session.node_id or "A")
+            except Exception:
+                pass
+        session.status = "stopped"
+        session.updated_at = now
+        clear_terminal_ticket(session)
+    return len(sessions)

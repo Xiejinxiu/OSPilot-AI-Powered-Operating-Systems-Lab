@@ -821,59 +821,70 @@ def main() -> None:
                 parsed = parse_output(stdout)
                 ok = check_format(parsed)
                 message = "" if ok else "format check failed"
-            elif str(case.get("validator", "stdout")) == "semantic" and config.get("suite") == "banker_semantic":
+            elif str(case.get("validator", "stdout")) == "semantic":
+                if config.get("suite") != "banker_semantic":
+                    fail_platform("unsupported_semantic_suite")
                 input_file = case.get("input")
                 if not input_file:
                     fail_platform("semantic_input_missing")
                 input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
                 ok, message = check_banker_semantic(binary, input_text, config, timeout, BUILD)
-            elif str(case.get("validator", "stdout")) == "invariant" and config.get("suite") == "page_invariants":
-                ok = True
-                message = ""
-                for probe in config.get("probes", []):
-                    input_file = probe.get("input")
-                    if not input_file:
-                        ok = False
-                        message = "invariant input missing"
-                        break
-                    input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
-                    argv = case_argv(binary, probe)
-                    rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
-                    if timed_out or rc != 0:
-                        ok = False
-                        message = "page invariant probe failed"
-                        break
-                    try:
-                        frames_count, n, _pages = parse_page_input(input_text)
-                        parsed = parse_page_output(stdout)
-                        ok, message = check_page_invariants(parsed, n, frames_count)
-                    except (ValueError, KeyError, IndexError) as exc:
-                        ok = False
-                        message = f"page invariant parse failed: {exc}"
-                    if not ok:
-                        break
-            elif str(case.get("validator", "stdout")) == "invariant" or config.get("suite") == "sched_invariants":
-                ok = True
-                message = ""
-                for probe in config.get("probes", []):
-                    policy = str(probe.get("policy", "FCFS"))
-                    input_file = probe.get("input")
-                    if not input_file:
-                        ok = False
-                        message = "invariant input missing"
-                        break
-                    input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
-                    argv = case_argv(binary, probe)
-                    rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
-                    if timed_out or rc != 0:
-                        ok = False
-                        message = f"invariant probe failed ({policy})"
-                        break
-                    parsed = parse_output(stdout)
-                    ok, message = check_invariants(parsed)
-                    if not ok:
-                        message = f"{policy}: {message}"
-                        break
+            elif str(case.get("validator", "stdout")) == "invariant":
+                suite = str(config.get("suite") or "")
+                if suite not in {"page_invariants", "sched_invariants"}:
+                    fail_platform("unsupported_invariant_suite")
+                probes = config.get("probes", []) or []
+                if not probes:
+                    # An invariant case without probes would otherwise pass
+                    # silently and award its points without checking anything.
+                    fail_platform("invariant_probe_missing")
+                if suite == "page_invariants":
+                    ok = True
+                    message = ""
+                    for probe in probes:
+                        input_file = probe.get("input")
+                        if not input_file:
+                            ok = False
+                            message = "invariant input missing"
+                            break
+                        input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
+                        argv = case_argv(binary, probe)
+                        rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
+                        if timed_out or rc != 0:
+                            ok = False
+                            message = "page invariant probe failed"
+                            break
+                        try:
+                            frames_count, n, _pages = parse_page_input(input_text)
+                            parsed = parse_page_output(stdout)
+                            ok, message = check_page_invariants(parsed, n, frames_count)
+                        except (ValueError, KeyError, IndexError) as exc:
+                            ok = False
+                            message = f"page invariant parse failed: {exc}"
+                        if not ok:
+                            break
+                else:
+                    ok = True
+                    message = ""
+                    for probe in probes:
+                        policy = str(probe.get("policy", "FCFS"))
+                        input_file = probe.get("input")
+                        if not input_file:
+                            ok = False
+                            message = "invariant input missing"
+                            break
+                        input_text = safe_path(PRIVATE, input_file).read_text(encoding="utf-8")
+                        argv = case_argv(binary, probe)
+                        rc, stdout, stderr, timed_out = run_command(argv, input_text, timeout, BUILD)
+                        if timed_out or rc != 0:
+                            ok = False
+                            message = f"invariant probe failed ({policy})"
+                            break
+                        parsed = parse_output(stdout)
+                        ok, message = check_invariants(parsed)
+                        if not ok:
+                            message = f"{policy}: {message}"
+                            break
             else:
                 input_file = case.get("input")
                 expected_file = case.get("expected")

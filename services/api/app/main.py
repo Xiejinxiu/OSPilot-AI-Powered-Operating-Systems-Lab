@@ -46,6 +46,7 @@ from .agent_client import (
 )
 from .config import get_settings, validate_runtime_secrets
 from .db import SessionLocal
+from .deploy_rules import golden_matches_content, publish_gate_satisfied
 from .env_profiles import (
     active_profile_map,
     latest_active_profile,
@@ -580,6 +581,26 @@ def current_aqv(db: Session, aq: AssignmentQuestion) -> Optional[AssignmentQuest
     return db.get(AssignmentQuestionVersion, aq.current_version_id)
 
 
+def build_rubric_snapshot(
+    question_version: Optional[QuestionVersion],
+    aqv: AssignmentQuestionVersion,
+    max_score: int,
+) -> dict:
+    """Freeze the scoring contract of a run in one consistent shape.
+
+    Every producer (first submission, manual regrade, auto regrade, batch
+    retry) writes the same keys, so the stored evidence can be read without
+    knowing which path created the run.
+    """
+    return {
+        "schemaVersion": 1,
+        "questionVersionId": str(question_version.id) if question_version else "",
+        "rubricVersion": aqv.rubric_version,
+        "rubric": (question_version.rubric if question_version else {}) or {},
+        "maxScore": int(max_score),
+    }
+
+
 def issue_terminal_ticket(db: Session, session: LabSession) -> str:
     user = db.get(User, session.user_id)
     epoch = int(user.session_epoch or 0) if user is not None else 0
@@ -653,6 +674,12 @@ def build_run_view(db: Session, run: GradeRun, teacher_view: bool) -> dict:
         "createdAt": iso(run.queued_at),
         "finishedAt": iso(run.finished_at),
     }
+    if not teacher_view:
+        # Students see the aggregate result and the compiler error only.
+        # Per-case ids, layers and messages describe the hidden validation set
+        # and must not leave the teacher/admin side, exactly like the SSE
+        # 'test' events which are already withheld from students.
+        return data
     data["tests"] = [
         {
             "testId": t.test_id,
@@ -662,7 +689,7 @@ def build_run_view(db: Session, run: GradeRun, teacher_view: bool) -> dict:
             "points": t.points,
             "maxPoints": t.max_points,
             "message": t.message,
-            **({"detail": t.detail} if teacher_view else {}),
+            "detail": t.detail,
         }
         for t in results
     ]
@@ -1819,10 +1846,15 @@ def publish_question_version(
     # profile) and require a successful golden run for the current content.
     question_versions.validate_version(db, qv)
     golden = qv.golden_result or {}
-    if golden.get("status") != "done" or int(golden.get("score") or 0) != qv.max_score:
+    if not publish_gate_satisfied(golden.get("status"), golden.get("score"), qv.max_score):
         raise HTTPException(
             status_code=409,
             detail="golden run must pass with full max_score before publishing",
+        )
+    if not golden_matches_content(golden, qv.content_hash):
+        raise HTTPException(
+            status_code=409,
+            detail="golden run was made on different content; run golden-run again before publishing",
         )
     qv.status = "published"
     qv.published_at = now_utc()
@@ -2264,6 +2296,9 @@ def golden_run_question_version(
         "errorKind": result.get("error_kind"),
         "tests": result.get("tests") or [],
         "imageDigest": agent_result.get("image_digest", ""),
+        # Bind the golden result to the exact content it graded, so a later
+        # publish cannot certify different files with an older golden run.
+        "contentHash": qv.content_hash,
         "generatedAt": now_utc().isoformat(),
     }
     qv.golden_result = golden
@@ -2550,6 +2585,7 @@ def set_node_fence(db: Session, node_id: str, fenced: bool, reason: str, user: U
     row.updated_at = now_utc()
     terminated = 0
     stopped = 0
+    cancelled = 0
     if fenced:
         now = now_utc()
         sessions = (
@@ -2577,16 +2613,42 @@ def set_node_fence(db: Session, node_id: str, fenced: bool, reason: str, user: U
         for instance in instances:
             instance.status = "stopped"
             instance.updated_at = now
+        # Grade runs that were queued for this node can never be claimed: the
+        # worker only picks up runs whose node_id matches its own node, and a
+        # fenced node stops claiming.  Leave them queued and the student waits
+        # forever, so cancel them explicitly and let the teacher retry.
+        orphaned = (
+            db.query(GradeRun)
+            .filter(GradeRun.node_id == node_id, GradeRun.status == "queued")
+            .all()
+        )
+        for run in orphaned:
+            run.status = "cancelled"
+            run.error_code = "node_fenced"
+            run.finished_at = now
+            run.lease_expires_at = None
+            cancelled += 1
     audit(
         db,
         user.id,
         "node.fence" if fenced else "node.unfence",
         "node",
         node_id,
-        after={"fenced": fenced, "reason": row.reason, "terminatedSessions": terminated, "stoppedContainers": stopped},
+        after={
+            "fenced": fenced,
+            "reason": row.reason,
+            "terminatedSessions": terminated,
+            "stoppedContainers": stopped,
+            "cancelledRuns": cancelled,
+        },
     )
     db.commit()
-    return {"nodeId": node_id, "fenced": fenced, "terminatedSessions": terminated}
+    return {
+        "nodeId": node_id,
+        "fenced": fenced,
+        "terminatedSessions": terminated,
+        "cancelledRuns": cancelled,
+    }
 
 
 @app.post("/api/v1/teacher/nodes/{node_id}/fence")
@@ -2824,12 +2886,7 @@ def enqueue_auto_regrade(
         if current is not None and current.question_version_id == question_version.id:
             rubric_snapshot = current.rubric_snapshot or {}
         else:
-            rubric_snapshot = {
-                "questionVersionId": str(question_version.id),
-                "rubricVersion": question_version.rubric_version,
-                "rubric": question_version.rubric or {},
-                "maxScore": to_aqv.max_score,
-            }
+            rubric_snapshot = build_rubric_snapshot(question_version, to_aqv, to_aqv.max_score)
         db.add(
             GradeRun(
                 submission_id=submission.id,
@@ -3071,12 +3128,7 @@ def enqueue_manual_regrade(db: Session, submission: Submission, actor_id: uuid.U
         assignment_question_version_id=aqv.id,
         question_version_id=aqv.question_version_id,
         rubric_version=aqv.rubric_version,
-        rubric_snapshot={
-            "questionVersionId": str(question_version.id),
-            "rubricVersion": aqv.rubric_version,
-            "rubric": question_version.rubric or {},
-            "maxScore": aqv.max_score,
-        },
+        rubric_snapshot=build_rubric_snapshot(question_version, aqv, aqv.max_score),
         params_seed=(current.params_seed if current else "seed") or "seed",
         image_digest=(current.image_digest if current else "") or "",
         result_schema=(current.result_schema if current else "2.0") or "2.0",
@@ -3617,7 +3669,7 @@ def submit(
             assignment_question_version_id=aqv.id,
             question_version_id=aqv.question_version_id,
             rubric_version=aqv.rubric_version,
-            rubric_snapshot={"questionRubric": qv.rubric if qv else {}, "maxScore": aqv.max_score},
+            rubric_snapshot=build_rubric_snapshot(qv, aqv, aqv.max_score),
             params_seed=session.params_seed,
             max_score=aqv.max_score,
         )
@@ -3813,9 +3865,10 @@ async def submission_events(
             finally:
                 s.close()
             for ev in events:
-                if ev.type == "test" and not teacher_view:
-                    # Validation/test details are teacher-only.  Advance the
-                    # cursor so a student does not re-query the same row.
+                if ev.type in {"test", "toolchain_changed"} and not teacher_view:
+                    # Validation/test details and toolchain digests are
+                    # teacher-only.  Advance the cursor so a student does not
+                    # re-query the same row.
                     last_seq = ev.seq
                     continue
                 payload = ev.teacher_payload if teacher_view and ev.teacher_payload else ev.student_payload
@@ -5009,12 +5062,7 @@ def retry_regrade_batch(
         if previous is not None and previous.rubric_snapshot:
             rubric_snapshot = previous.rubric_snapshot
         else:
-            rubric_snapshot = {
-                "questionVersionId": str(question_version.id),
-                "rubricVersion": to_aqv.rubric_version,
-                "rubric": question_version.rubric or {},
-                "maxScore": to_aqv.max_score,
-            }
+            rubric_snapshot = build_rubric_snapshot(question_version, to_aqv, to_aqv.max_score)
         run = GradeRun(
             submission_id=submission.id,
             node_id=submission.node_id,

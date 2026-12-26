@@ -10,6 +10,7 @@ import yaml
 from .bootstrap_credentials import write_initial_credentials
 from .config import get_settings
 from .db import SessionLocal
+from .deploy_rules import bootstrap_should_create_demo_data
 from .env_profiles import latest_active_profile, profile_snapshot
 from .question_import import _package_hash
 from .models import (
@@ -83,6 +84,23 @@ def main() -> None:
         assignment_title = os.environ.get("BOOTSTRAP_ASSIGNMENT_TITLE", "实验1：CPU 调度")
         student_count = int(os.environ.get("BOOTSTRAP_STUDENT_COUNT", "5"))
 
+        course = db.query(Course).filter(Course.code == course_code).first()
+        existing_assignment = (
+            db.query(Assignment).filter(
+                Assignment.course_id == course.id, Assignment.title == assignment_title
+            ).first()
+            if course is not None
+            else None
+        )
+        # bootstrap runs on every deployment.  Once the demo assignment exists
+        # the platform holds teaching data, and a deployment must not rewrite
+        # accounts, questions, assignments or schedules.  Without this guard a
+        # routine deploy re-opened a closed assignment and republished the seed
+        # question.
+        if not bootstrap_should_create_demo_data(existing_assignment is not None):
+            print({"status": "skipped", "reason": "platform already initialized"})
+            return
+
         roles = {
             "student": ensure_role(db, "student", "学生"),
             "teacher": ensure_role(db, "teacher", "教师"),
@@ -93,7 +111,6 @@ def main() -> None:
         teacher, teacher_created = ensure_user(db, teacher_username, "教师", teacher_password)
         ensure_role_for_user(db, teacher, roles["teacher"])
 
-        course = db.query(Course).filter(Course.code == course_code).first()
         if course is None:
             course = Course(code=course_code, title=course_title)
             db.add(course)
@@ -222,11 +239,6 @@ def main() -> None:
             )
             db.add(assignment)
             db.flush()
-        else:
-            if assignment.due_at and assignment.due_at < utcnow():
-                assignment.due_at = utcnow() + timedelta(days=30)
-                assignment.schedule_version += 1
-            assignment.status = "published"
 
         aq = db.query(AssignmentQuestion).filter(
             AssignmentQuestion.assignment_id == assignment.id, AssignmentQuestion.ordinal == 0
@@ -253,7 +265,12 @@ def main() -> None:
             )
             db.add(aqv)
             db.flush()
-        aq.current_version_id = aqv.id
+        # Only point the assignment question at version 1 when nothing is
+        # selected yet.  Overwriting it would silently revert a teacher's
+        # newer version choice (and the auto-regrade batch that depends on it)
+        # on every deployment.
+        if aq.current_version_id is None:
+            aq.current_version_id = aqv.id
         db.commit()
         credentials_file = None
         if credentials:

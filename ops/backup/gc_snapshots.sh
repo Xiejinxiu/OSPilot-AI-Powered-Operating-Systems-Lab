@@ -17,6 +17,15 @@ WHERE ws.created_at < now() - interval '24 hours'
 COMMIT;
 SQL
 
+# Remove expired HTTP idempotency records.  They carry a 24h expiry but were
+# never deleted, so the table grew without bound on every write request.
+docker exec -i ospilot-postgres psql -U ospilot -d ospilot -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+BEGIN;
+DELETE FROM idempotency_records
+WHERE expires_at IS NOT NULL AND expires_at < now();
+COMMIT;
+SQL
+
 # Remove blobs that are no longer referenced by any workspace snapshot.
 SHAS="$(docker exec -i ospilot-postgres psql -U ospilot -d ospilot -v ON_ERROR_STOP=1 -At <<'SQL'
 WITH deleted AS (

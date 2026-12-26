@@ -3,6 +3,10 @@
 The bootstrap owns accounts/course/assignment; this command makes the formal
 question packages reproducible on a fresh deployment. Existing identical
 versions are treated as idempotent by the import service.
+
+Seeding never publishes a version.  Publishing requires ``validate`` plus a
+full-score ``golden-run`` for the exact content, which is an explicit operator
+action in the console.
 """
 import io
 import os
@@ -13,6 +17,7 @@ from fastapi import HTTPException
 
 from .config import get_settings
 from .db import SessionLocal
+from .deploy_rules import seed_should_publish
 from .models import Role, User, UserRole
 from .question_import import import_question_batch
 
@@ -51,7 +56,9 @@ def main() -> None:
                         continue
                     archive.write(file, Path(package.name) / relative)
             try:
-                imported = import_question_batch(db, actor.id, buffer.getvalue())
+                imported = import_question_batch(
+                    db, actor.id, buffer.getvalue(), publish=seed_should_publish()
+                )
                 results.extend(imported)
             except HTTPException as exc:
                 results.append({"package": package.name, "error": str(exc.detail)})

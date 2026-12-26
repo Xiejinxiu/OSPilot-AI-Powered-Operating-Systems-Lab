@@ -118,16 +118,6 @@ type RunResult = {
   run: ProcessResult | null;
 };
 
-type TestResult = {
-  testId: string;
-  kind: string;
-  layer: string;
-  status: string;
-  points: number;
-  maxPoints: number;
-  message: string | null;
-};
-
 type SubmissionRun = {
   runId: string;
   status: string;
@@ -140,7 +130,6 @@ type SubmissionRun = {
   kind: string;
   createdAt: string | null;
   finishedAt: string | null;
-  tests?: TestResult[];
 };
 
 type Submission = {
@@ -182,49 +171,9 @@ type Reply = {
   ref?: string;
 };
 
-const TEST_LABELS: Record<string, string> = {
-  build: "编译通过",
-  format: "输出格式",
-  fcfs_basic: "FCFS 基础用例",
-  sjf_basic: "SJF 基础用例",
-  srtf_basic: "SRTF 基础用例",
-  rr_basic: "RR 基础用例",
-  prio_basic: "优先级调度基础用例",
-  invariants: "边界与不变量",
-  basic: "基础用例",
-  buf1: "缓冲区容量为 1",
-  multi: "多生产者/消费者",
-  many: "大量任务",
-  trace_basic: "分配/释放基础 trace",
-  trace_realloc: "重分配 trace",
-  trace_oom: "地址空间耗尽",
-  trace_zero: "零长度分配",
-  random17: "随机用例 1",
-  random29: "随机用例 2",
-  random43: "随机用例 3",
-  safe_classic: "经典安全状态",
-  safe_multi: "多资源安全状态",
-  unsafe_basic: "不安全状态",
-  single_process: "单进程",
-  zero_resources: "零资源",
-  request_grant: "请求可授予",
-  request_deny_unsafe: "请求导致不安全",
-  request_zero: "零请求",
-  request_need_exceeded: "超过 Need",
-  request_available_exceeded: "超过 Available",
-  request_invalid_pid: "非法 PID",
-  request_invalid_vector_short: "向量长度不足",
-  request_invalid_vector_negative: "负数向量",
-  fifo_basic: "FIFO 基础用例",
-  lru_basic: "LRU 基础用例",
-  opt_belady: "OPT / Belady",
-  clock_basic: "CLOCK 基础用例",
-  all_hit: "全部命中",
-  all_fault: "全部缺页",
-  frames_gt_n: "帧数大于页面数",
-  opt_tie: "OPT 平局处理",
-  clock_wrap: "CLOCK 指针回绕",
-};
+// The hidden validation cases are teacher/admin-only.  This student bundle must
+// not carry a label dictionary naming them: shipping it would describe the
+// hidden test set to every student who opens devtools.
 
 const CODE_KEYWORDS = new Set([
   "int",
@@ -600,26 +549,6 @@ function processLog(process: ProcessResult, includeEmptySuccess = false): string
   return lines.join("\n");
 }
 
-function friendlyTestName(testId: string): string {
-  return TEST_LABELS[testId] ?? testId.replace(/_/g, " ");
-}
-
-function layerRank(layer: string): number {
-  const text = String(layer || "L9").replace(/^[^0-9]*/, "");
-  const value = Number.parseInt(text, 10);
-  return Number.isFinite(value) ? value : 9;
-}
-
-function sortedTests(tests: TestResult[] | undefined): TestResult[] {
-  return [...(tests ?? [])].sort((left, right) => {
-    if (left.testId === "build" && right.testId !== "build") return -1;
-    if (right.testId === "build" && left.testId !== "build") return 1;
-    const layer = layerRank(left.layer) - layerRank(right.layer);
-    if (layer !== 0) return layer;
-    return left.testId.localeCompare(right.testId);
-  });
-}
-
 function assistantReply(question: string, context: {
   fileName: string;
   lineCount: number;
@@ -632,7 +561,10 @@ function assistantReply(question: string, context: {
 }): Reply {
   const lower = question.toLowerCase();
   const runSummary = context.runSummary || (context.runLogLines ? "最近一次运行已有输出" : "还没有运行记录");
-  const failing = context.submission?.run?.tests?.filter((test) => test.status !== "pass") ?? [];
+  // Only the aggregate counters are available to students; the hidden case
+  // rows stay with the teacher.
+  const runCounts = context.submission?.run;
+  const failing = runCounts ? Math.max(0, runCounts.validationsTotal - runCounts.validationsPassed) : 0;
 
   if (/完整|全部代码|直接给|帮我写|答案/.test(lower)) {
     return {
@@ -658,9 +590,11 @@ function assistantReply(question: string, context: {
     }
     if (context.submission?.run) {
       parts.push(`最近一次提交得分 **${context.submission.run.score ?? 0}/${context.submission.run.maxScore}**。`);
-      if (failing.length) {
+      if (failing > 0) {
+        // Only the aggregate is available to students; the hidden case names
+        // stay with the teacher.
         parts.push(
-          `未通过的评测项包括：${failing.slice(0, 4).map((test) => friendlyTestName(test.testId)).join("、")}。先处理最靠前的一项。`,
+          `还有 ${failing} 项评测未通过。逐项名称属于隐藏测试，请对照题目要求检查输出格式、边界条件和性能。`,
         );
       }
     }
@@ -1271,15 +1205,20 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                   return previous === null ? score : Math.max(previous, score);
                 });
                 if (finished.run) {
-                  const failing = sortedTests(finished.run.tests).filter((test) => test.status !== "pass");
+                  // Students receive the aggregate result only; the per-case
+                  // rows belong to the teacher.  Judge the outcome from the
+                  // counters so the message never claims a false "all passed".
+                  const passed = finished.run.validationsPassed ?? 0;
+                  const total = finished.run.validationsTotal ?? 0;
+                  const remaining = Math.max(0, total - passed);
                   setMessages((previous) => [
                     ...previous,
                     {
                       role: "ai",
                       text:
                         `评测完成：**${finished.run?.score ?? 0}/${finished.run?.maxScore ?? 0}**。` +
-                        (failing.length
-                          ? `\n\n可以优先看这一项：**${friendlyTestName(failing[0].testId)}**。`
+                        (remaining > 0
+                          ? `\n\n通过了 ${passed}/${total} 项评测，还有 ${remaining} 项未通过。逐项名称属于隐藏测试，请对照题目要求检查输出格式、边界条件和性能。`
                           : "\n\n全部评测项通过，可以继续检查边界与性能。"),
                       ref: "演示回复 · 依据：最近一次评测结果",
                     },
@@ -1881,7 +1820,6 @@ function ResultsPane({
   if (!run) {
     return <div className="wb-resultsempty">提交 #{submission.attemptNo} 已生成，正在等待判分…</div>;
   }
-  const tests = sortedTests(run.tests);
   const percent = run.maxScore > 0 ? Math.max(0, Math.min(100, ((run.score ?? 0) / run.maxScore) * 100)) : 0;
   const scoreColor = percent >= 60 ? "#3fb950" : "#f85149";
   const running = ["queued", "preparing", "running"].includes(run.status) || submitBusy;
@@ -1902,28 +1840,12 @@ function ResultsPane({
       {run.compileError && (
         <pre className="wb-compileerror">{run.compileError}</pre>
       )}
-      {tests.length > 0 ? (
-        <div className="wb-testlist">
-          {tests.map((test) => {
-            const passed = test.status === "pass";
-            return (
-              <div className="wb-trow" key={test.testId}>
-                <div className={`wb-mark ${passed ? "p" : "f"}`}>{passed ? "✓" : test.status === "blocked" ? "–" : "✕"}</div>
-                <div className="wb-tname">
-                  {friendlyTestName(test.testId)}
-                  {test.message && <div className="wb-twhy">{test.message}</div>}
-                </div>
-                <div className="wb-tw">{passed ? test.points : 0} / {test.maxPoints}</div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="wb-resultsempty">
-          通过 {run.validationsPassed}/{run.validationsTotal} 项评测
-          {running ? "，正在等待详细结果…" : "。"}
-        </div>
-      )}
+      {/* Students see the aggregate only; the hidden per-case rows stay with
+          the teacher and admin. */}
+      <div className="wb-resultsempty">
+        通过 {run.validationsPassed}/{run.validationsTotal} 项评测
+        {running ? "，正在等待详细结果…" : "。"}
+      </div>
     </div>
   );
 }

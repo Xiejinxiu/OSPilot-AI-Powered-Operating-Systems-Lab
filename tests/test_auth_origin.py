@@ -19,7 +19,7 @@ import app.modules.sessions.router as sessions_router  # noqa: E402
 import app.modules.sessions.service as sessions_service  # noqa: E402
 import app.security as security  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import LabSession, User  # noqa: E402
+from app.models import AuthSession, LabSession, User  # noqa: E402
 
 
 def test_cookie_login_rejects_missing_origin():
@@ -123,7 +123,51 @@ def test_terminal_cookie_is_accepted_with_current_epoch():
     assert response.headers["x-agent-upstream"] == sessions_router.settings.agent_upstream_a
 
 
-def test_logout_with_bearer_bumps_session_epoch(monkeypatch):
+class _SessionQuery:
+    def __init__(self, db):
+        self.db = db
+
+    def filter(self, *args, **kwargs):
+        return self
+
+    def update(self, values, synchronize_session=False):
+        self.db.updates.append(values)
+        return 1
+
+
+class _LogoutDB(_FakeDB):
+    def __init__(self, user=None):
+        super().__init__(user=user)
+        self.queries = []
+        self.updates = []
+
+    def query(self, model):
+        self.queries.append(model)
+        return _SessionQuery(self)
+
+
+def _logout_request(path: str, token: str) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "headers": [
+                (b"origin", b"http://testserver"),
+                (b"authorization", f"Bearer {token}".encode()),
+            ],
+            "server": ("testserver", 80),
+            "client": ("127.0.0.1", 1),
+            "http_version": "1.1",
+            "root_path": "",
+        }
+    )
+
+
+def test_logout_with_bearer_only_revokes_current_session(monkeypatch):
     revoked_refresh = []
     revoked_sessions = []
     monkeypatch.setattr(
@@ -138,32 +182,47 @@ def test_logout_with_bearer_bumps_session_epoch(monkeypatch):
         session_epoch=3,
         updated_at=datetime.now(timezone.utc),
     )
-    token = security.create_access_token(str(user.id), ["student"])
-    request = Request(
-        {
-            "type": "http",
-            "method": "POST",
-            "scheme": "http",
-            "path": "/api/v1/auth/logout",
-            "raw_path": b"/api/v1/auth/logout",
-            "query_string": b"",
-            "headers": [
-                (b"origin", b"http://testserver"),
-                (b"authorization", f"Bearer {token}".encode()),
-            ],
-            "server": ("testserver", 80),
-            "client": ("127.0.0.1", 1),
-            "http_version": "1.1",
-            "root_path": "",
-        }
+    token = security.create_access_token(str(user.id), ["student"], jti="current-jti")
+    db = _LogoutDB(user=user)
+    response = auth_router.logout(_logout_request("/api/v1/auth/logout", token), Response(), db)
+    assert response == {"ok": True}
+    # Current-session logout must not touch other tabs/devices or the epoch.
+    assert user.session_epoch == 3
+    assert db.commits == 1
+    assert revoked_refresh == []
+    assert revoked_sessions == []
+    assert db.queries == [AuthSession]
+    assert len(db.updates) == 1
+
+
+def test_logout_all_with_bearer_revokes_account_sessions_and_bumps_epoch(monkeypatch):
+    revoked_refresh = []
+    revoked_sessions = []
+    terminated = []
+    monkeypatch.setattr(
+        auth_router, "revoke_all_refresh_tokens", lambda db, user_id: revoked_refresh.append(user_id)
     )
+    monkeypatch.setattr(
+        auth_router, "revoke_all_auth_sessions", lambda db, user_id: revoked_sessions.append(user_id)
+    )
+    monkeypatch.setattr(
+        auth_router, "terminate_user_sessions", lambda db, user_id: terminated.append(user_id) or 0
+    )
+    user = SimpleNamespace(
+        id=uuid.uuid4(),
+        is_active=True,
+        session_epoch=3,
+        updated_at=datetime.now(timezone.utc),
+    )
+    token = security.create_access_token(str(user.id), ["student"], jti="current-jti")
     db = _FakeDB(user=user)
-    response = auth_router.logout(request, Response(), db)
+    response = auth_router.logout_all(_logout_request("/api/v1/auth/logout-all", token), Response(), db)
     assert response == {"ok": True}
     assert user.session_epoch == 4
     assert db.commits == 1
     assert revoked_refresh == [user.id]
     assert revoked_sessions == [user.id]
+    assert terminated == [user.id]
 
 
 def test_terminal_ticket_is_bound_to_user_epoch():

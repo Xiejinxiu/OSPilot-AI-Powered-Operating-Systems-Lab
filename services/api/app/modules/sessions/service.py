@@ -9,7 +9,12 @@ from sqlalchemy.orm import Session
 
 from ...config import get_settings
 from ...env_profiles import resolve_profile_snapshot, selected_image
-from ...infrastructure.agent_client import create_sandbox, delete_sandbox, stop_sandbox
+from ...infrastructure.agent_client import (
+    create_sandbox,
+    delete_sandbox,
+    disconnect_sandbox,
+    stop_sandbox,
+)
 from ...models import (
     Assignment,
     AssignmentQuestion,
@@ -33,10 +38,12 @@ from .rules import clear_terminal_ticket
 settings = get_settings()
 
 
-def issue_terminal_ticket(db: Session, session: LabSession) -> str:
+def issue_terminal_ticket(db: Session, session: LabSession, auth_jti: str) -> str:
+    if not auth_jti:
+        raise ValueError("auth_jti is required")
     user = db.get(User, session.user_id)
     epoch = int(user.session_epoch or 0) if user is not None else 0
-    token = f"{epoch}.{secrets.token_urlsafe(32)}"
+    token = f"{epoch}.{auth_jti}.{secrets.token_urlsafe(32)}"
     session.terminal_ticket_hash = hash_token(token)
     session.terminal_ticket_expires_at = now_utc() + timedelta(seconds=60)
     session.terminal_ticket_consumed_at = None
@@ -78,23 +85,75 @@ def terminate_user_sessions(db: Session, user_id: uuid.UUID) -> int:
         return 0
     now = now_utc()
     stopped = 0
+    stopped_ids = set()
     for session in sessions:
+        stop_ok = False
         try:
             stop_sandbox(str(session.id), node_id=session.node_id or "A")
             stopped += 1
+            stop_ok = True
+        except Exception:
+            # Authentication is still revoked by the caller.  Leave the DB
+            # status untouched so the reaper can retry instead of claiming the
+            # container was terminated when it may still be running.
+            pass
+        try:
+            # Even if stopping the container failed, close the proxy sockets
+            # that belong to this session instead of only relying on Docker.
+            disconnect_sandbox(str(session.id), node_id=session.node_id or "A")
         except Exception:
             pass
-        session.status = "terminated"
-        session.updated_at = now
+        if stop_ok:
+            session.status = "terminated"
+            session.updated_at = now
+            stopped_ids.add(session.id)
         clear_terminal_ticket(session)
     try:
         instances = db.query(SandboxInstance).filter(SandboxInstance.session_id.in_([s.id for s in sessions])).all()
     except AttributeError:
         instances = []
     for instance in instances:
-        instance.status = "stopped"
-        instance.updated_at = now
+        if instance.session_id in stopped_ids:
+            instance.status = "stopped"
+            instance.updated_at = now
     return stopped
+
+
+def disconnect_auth_session_websockets(
+    db: Session, user_id: uuid.UUID, auth_jtis: list[str]
+) -> int:
+    """Close active terminal/IDE proxy sockets for specific AuthSessions.
+
+    Closing a browser login session should not stop the shared lab container,
+    but it must terminate sockets that were opened by that AuthSession.
+    Agent calls are best-effort; after the AuthSession is revoked, Nginx's
+    terminal auth also rejects new handshakes for this jti.
+    """
+    jtis = {str(jti) for jti in auth_jtis if jti}
+    if not jtis:
+        return 0
+    try:
+        sessions = (
+            db.query(LabSession)
+            .filter(
+                LabSession.user_id == user_id,
+                LabSession.status.in_(ACTIVE_SESSION_STATES),
+            )
+            .all()
+        )
+    except Exception:
+        return 0
+    closed = 0
+    for session in sessions:
+        node_id = session.node_id or "A"
+        for jti in jtis:
+            try:
+                result = disconnect_sandbox(str(session.id), node_id=node_id, auth_jti=jti)
+                if isinstance(result, dict):
+                    closed += int(result.get("closed", 0) or 0)
+            except Exception:
+                pass
+    return closed
 
 
 def launch_or_resume_session(
@@ -105,6 +164,8 @@ def launch_or_resume_session(
     a: Assignment,
     mode: str,
     gdb: bool,
+    *,
+    auth_jti: str,
 ) -> dict:
     if mode not in ("terminal", "ide"):
         raise HTTPException(status_code=400, detail="invalid mode")
@@ -164,7 +225,7 @@ def launch_or_resume_session(
             workspace.node_id = node_id
             db.flush()
         if session and session.status in ("ready", "idle") and session.mode == mode and session.gdb_enabled == gdb:
-            ticket = issue_terminal_ticket(db, session)
+            ticket = issue_terminal_ticket(db, session, auth_jti)
             db.commit()
             return session_view(session, ticket)
         if session:
@@ -229,7 +290,7 @@ def launch_or_resume_session(
         )
         session.status = "ready"
         session.updated_at = now_utc()
-        ticket = issue_terminal_ticket(db, session)
+        ticket = issue_terminal_ticket(db, session, auth_jti)
         action = "session.resume" if was_stopped else "session.create"
         audit(db, user.id, action, "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb, "generation": session.generation})
         db.commit()

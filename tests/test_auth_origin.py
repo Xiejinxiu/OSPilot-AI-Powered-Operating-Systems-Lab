@@ -1,6 +1,6 @@
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -123,24 +123,49 @@ def _session_and_user(epoch):
 
 def test_terminal_cookie_is_rejected_after_session_epoch_changes():
     session, user = _session_and_user(epoch=2)
-    token = security.create_terminal_cookie(
-        str(session.id), str(user.id), session.generation, session_epoch=1
+    auth_session = SimpleNamespace(
+        jti="terminal-jti",
+        user_id=user.id,
+        revoked_at=None,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
     )
-    response = sessions_router.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
+    token = security.create_terminal_cookie(
+        str(session.id),
+        str(user.id),
+        session.generation,
+        session_epoch=1,
+        auth_jti="terminal-jti",
+    )
+    response = sessions_router.terminal_auth(
+        _terminal_request(token, session.id), _FakeDB(session, user, auth_session=auth_session)
+    )
     assert response.status_code == 401
 
 
 def test_terminal_cookie_is_accepted_with_current_epoch():
     session, user = _session_and_user(epoch=2)
-    token = security.create_terminal_cookie(
-        str(session.id), str(user.id), session.generation, session_epoch=2
+    auth_session = SimpleNamespace(
+        jti="terminal-jti",
+        user_id=user.id,
+        revoked_at=None,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
     )
-    response = sessions_router.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
+    token = security.create_terminal_cookie(
+        str(session.id),
+        str(user.id),
+        session.generation,
+        session_epoch=2,
+        auth_jti="terminal-jti",
+    )
+    response = sessions_router.terminal_auth(
+        _terminal_request(token, session.id), _FakeDB(session, user, auth_session=auth_session)
+    )
     assert response.status_code == 204
     # A 204 must not carry a body; JSONResponse(content=None) used to emit "null"
     # and trigger an ASGI Content-Length error in the real server.
     assert response.body == b""
     assert response.headers["x-agent-upstream"] == sessions_router.settings.agent_upstream_a
+    assert response.headers["x-auth-session-jti"] == "terminal-jti"
 
 
 class _SessionQuery:
@@ -242,7 +267,8 @@ def test_logout_with_bearer_only_revokes_current_refresh_chain(monkeypatch):
     assert revoked_sessions == []
     assert revoked_chains == [refresh_id]
     assert refresh_token.revoked_at is not None
-    assert db.queries == [AuthSession, RefreshToken]
+    assert AuthSession in db.queries
+    assert RefreshToken in db.queries
     assert db.updates == []
     assert len(db.added) == 1
 
@@ -293,17 +319,18 @@ def test_terminal_ticket_is_bound_to_user_epoch():
         updated_at=None,
     )
     db = _FakeDB(user=user)
-    ticket = sessions_service.issue_terminal_ticket(db, session)
-    assert ticket.startswith("7.")
+    ticket = sessions_service.issue_terminal_ticket(db, session, "auth-jti-1")
+    assert ticket.startswith("7.auth-jti-1.")
     assert session.terminal_ticket_hash == security.hash_token(ticket)
 
 
 def test_enter_terminal_rejects_ticket_from_previous_epoch():
     user = SimpleNamespace(id=uuid.uuid4(), session_epoch=1, is_active=True)
+    old_ticket = "0.old-jti.ticket"
     session = SimpleNamespace(
         id=uuid.uuid4(),
         user_id=user.id,
-        terminal_ticket_hash=security.hash_token("0.old-ticket"),
+        terminal_ticket_hash=security.hash_token(old_ticket),
         terminal_ticket_expires_at=None,
         terminal_ticket_consumed_at=None,
         status="ready",
@@ -313,5 +340,5 @@ def test_enter_terminal_rejects_ticket_from_previous_epoch():
     )
     db = _FakeDB(session=session, user=user)
     with pytest.raises(HTTPException) as exc:
-        sessions_router.enter_terminal(session.id, "0.old-ticket", db)
+        sessions_router.enter_terminal(session.id, old_ticket, db)
     assert exc.value.status_code == 401

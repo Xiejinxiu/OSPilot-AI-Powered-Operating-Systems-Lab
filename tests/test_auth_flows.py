@@ -37,7 +37,14 @@ from app import models  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.main import app  # noqa: E402
-from app.security import DUMMY_PASSWORD_HASH, decode_jwt, get_db, hash_password, hash_token  # noqa: E402
+from app.security import (  # noqa: E402
+    DUMMY_PASSWORD_HASH,
+    create_terminal_cookie,
+    decode_jwt,
+    get_db,
+    hash_password,
+    hash_token,
+)
 import app.modules.auth.router as auth_router  # noqa: E402
 import app.modules.sessions.service as sessions_service  # noqa: E402
 
@@ -393,20 +400,6 @@ def test_logout_is_current_session_and_logout_all_is_account_wide(auth_env, monk
     refresh_b = refresh_cookie(auth_env)
     assert refresh_a and refresh_b and refresh_a != refresh_b
 
-    # Frontend logout sends both the cookie and Bearer token.  Only that
-    # browser session is revoked; the second login stays usable and the
-    # account-wide terminal epoch is untouched.
-    set_refresh_cookie(auth_env, refresh_a)
-    current_logout = auth_env.client.post(
-        "/api/v1/auth/logout",
-        headers={"Origin": ORIGIN, "Authorization": f"Bearer {access_a}"},
-    )
-    assert current_logout.status_code == 200
-    assert get_me(auth_env, access_a).status_code == 401
-    assert get_me(auth_env, access_b).status_code == 200
-    with auth_env.Session() as db:
-        assert db.get(models.User, user_id).session_epoch == 0
-
     session_id = uuid.uuid4()
     with auth_env.Session() as db:
         db.add(
@@ -439,11 +432,42 @@ def test_logout_is_current_session_and_logout_all_is_account_wide(auth_env, monk
         db.commit()
 
     stopped = []
+    disconnected = []
     monkeypatch.setattr(
         sessions_service,
         "stop_sandbox",
         lambda sandbox_id, node_id="A": stopped.append((sandbox_id, node_id)),
     )
+    monkeypatch.setattr(
+        sessions_service,
+        "disconnect_sandbox",
+        lambda sandbox_id, node_id="A", auth_jti=None: disconnected.append(
+            (sandbox_id, node_id, auth_jti)
+        )
+        or {"closed": 1},
+    )
+    jti_a = decode_jwt(access_a)["jti"]
+    jti_b = decode_jwt(access_b)["jti"]
+
+    # Frontend logout sends both the cookie and Bearer token.  Only that
+    # browser AuthSession is revoked and only its proxied sockets are closed;
+    # the second login, the shared container and the terminal epoch stay alive.
+    set_refresh_cookie(auth_env, refresh_a)
+    current_logout = auth_env.client.post(
+        "/api/v1/auth/logout",
+        headers={"Origin": ORIGIN, "Authorization": f"Bearer {access_a}"},
+    )
+    assert current_logout.status_code == 200
+    assert get_me(auth_env, access_a).status_code == 401
+    assert get_me(auth_env, access_b).status_code == 200
+    assert stopped == []
+    assert (str(session_id), "A", jti_a) in disconnected
+    assert all(call[2] != jti_b for call in disconnected)
+    with auth_env.Session() as db:
+        assert db.get(models.User, user_id).session_epoch == 0
+        assert db.get(models.LabSession, session_id).status == "ready"
+
+    disconnected.clear()
     # Logout-all revokes every refresh/access session, stops containers and
     # bumps the terminal epoch, even though the other session is the caller.
     set_refresh_cookie(auth_env, refresh_b)
@@ -454,6 +478,7 @@ def test_logout_is_current_session_and_logout_all_is_account_wide(auth_env, monk
     assert logout_all.status_code == 200
     assert get_me(auth_env, access_b).status_code == 401
     assert stopped == [(str(session_id), "A")]
+    assert disconnected == [(str(session_id), "A", None)]
     with auth_env.Session() as db:
         assert db.get(models.User, user_id).session_epoch == 1
         assert (
@@ -479,6 +504,86 @@ def test_logout_is_current_session_and_logout_all_is_account_wide(auth_env, monk
         assert instance.status == "stopped"
         actions = {row.action for row in db.query(models.AuditLog).all()}
         assert {"auth.logout", "auth.logout_all"}.issubset(actions)
+
+
+def test_terminal_authorization_is_bound_to_current_auth_session(auth_env, monkeypatch):
+    user_id = make_user(auth_env, "student1")
+    access_a = login(auth_env, "student1").json()["accessToken"]
+    access_b = login(auth_env, "student1").json()["accessToken"]
+    jti_a = decode_jwt(access_a)["jti"]
+    jti_b = decode_jwt(access_b)["jti"]
+    assert jti_a != jti_b
+    session_id = uuid.uuid4()
+    with auth_env.Session() as db:
+        db.add(
+            models.LabSession(
+                id=session_id,
+                user_id=user_id,
+                course_id=uuid.uuid4(),
+                assignment_id=uuid.uuid4(),
+                assignment_question_id=uuid.uuid4(),
+                assignment_question_version_id=uuid.uuid4(),
+                question_version_id=uuid.uuid4(),
+                workspace_id=uuid.uuid4(),
+                generation=1,
+                params_seed="seed",
+                mode="terminal",
+                gdb_enabled=False,
+                status="ready",
+                node_id="A",
+            )
+        )
+        db.commit()
+    cookie_a = create_terminal_cookie(
+        str(session_id), str(user_id), 1, 0, auth_jti=jti_a
+    )
+    cookie_b = create_terminal_cookie(
+        str(session_id), str(user_id), 1, 0, auth_jti=jti_b
+    )
+
+    def terminal_auth(cookie):
+        return auth_env.client.get(
+            "/api/v1/internal/terminal-auth",
+            headers={
+                "Cookie": f"{SETTINGS.terminal_cookie_name}={cookie}",
+                "X-Original-URI": f"/terminal/{session_id}/",
+            },
+        )
+
+    assert terminal_auth(cookie_a).status_code == 204
+    assert terminal_auth(cookie_b).status_code == 204
+
+    with auth_env.Session() as db:
+        lab = db.get(models.LabSession, session_id)
+        ticket_a = sessions_service.issue_terminal_ticket(db, lab, jti_a)
+        db.commit()
+
+    disconnected = []
+    monkeypatch.setattr(
+        sessions_service,
+        "disconnect_sandbox",
+        lambda sandbox_id, node_id="A", auth_jti=None: disconnected.append(
+            (sandbox_id, node_id, auth_jti)
+        )
+        or {"closed": 1},
+    )
+    auth_env.client.cookies.clear()
+    logout_a = auth_env.client.post(
+        "/api/v1/auth/logout",
+        headers={"Origin": ORIGIN, "Authorization": f"Bearer {access_a}"},
+    )
+    assert logout_a.status_code == 200
+    # The same lab container stays ready, but AuthSession A's terminal cookie
+    # and ticket no longer work.  AuthSession B (another device) still does.
+    assert terminal_auth(cookie_a).status_code == 401
+    assert terminal_auth(cookie_b).status_code == 204
+    assert get_me(auth_env, access_b).status_code == 200
+    assert (str(session_id), "A", jti_a) in disconnected
+    enter = auth_env.client.get(
+        f"/api/v1/terminal/enter?sessionId={session_id}&ticket={ticket_a}",
+        follow_redirects=False,
+    )
+    assert enter.status_code == 401
 
 
 def test_forced_password_change_then_change_password_flow(auth_env):
@@ -673,10 +778,19 @@ def test_refresh_reuse_terminates_sandbox_sessions(auth_env, monkeypatch):
         db.commit()
 
     stopped = []
+    disconnected = []
     monkeypatch.setattr(
         sessions_service,
         "stop_sandbox",
         lambda sandbox_id, node_id="A": stopped.append((sandbox_id, node_id)),
+    )
+    monkeypatch.setattr(
+        sessions_service,
+        "disconnect_sandbox",
+        lambda sandbox_id, node_id="A", auth_jti=None: disconnected.append(
+            (sandbox_id, node_id, auth_jti)
+        )
+        or {"closed": 0},
     )
     age_refresh_token(auth_env, first_refresh, SETTINGS.refresh_reuse_grace_seconds + 5)
     set_refresh_cookie(auth_env, first_refresh)
@@ -684,6 +798,7 @@ def test_refresh_reuse_terminates_sandbox_sessions(auth_env, monkeypatch):
     assert reused.status_code == 401
 
     assert stopped == [(str(session_id), "A")]
+    assert disconnected == [(str(session_id), "A", None)]
     with auth_env.Session() as db:
         assert db.get(models.LabSession, session_id).status == "terminated"
         instance = (
@@ -705,6 +820,74 @@ def test_unknown_username_uses_dummy_argon2_verification(auth_env, monkeypatch):
     response = login(auth_env, "does-not-exist")
     assert response.status_code == 401
     assert calls == [DUMMY_PASSWORD_HASH]
+
+
+def test_termination_failure_does_not_claim_sandbox_stopped(auth_env, monkeypatch):
+    user_id = make_user(auth_env, "student1")
+    login_response = login(auth_env, "student1")
+    access = login_response.json()["accessToken"]
+    session_id = uuid.uuid4()
+    with auth_env.Session() as db:
+        db.add(
+            models.LabSession(
+                id=session_id,
+                user_id=user_id,
+                course_id=uuid.uuid4(),
+                assignment_id=uuid.uuid4(),
+                assignment_question_id=uuid.uuid4(),
+                assignment_question_version_id=uuid.uuid4(),
+                question_version_id=uuid.uuid4(),
+                workspace_id=uuid.uuid4(),
+                generation=1,
+                params_seed="seed",
+                mode="terminal",
+                gdb_enabled=False,
+                status="ready",
+                node_id="A",
+            )
+        )
+        db.add(
+            models.SandboxInstance(
+                session_id=session_id,
+                generation=1,
+                node_id="A",
+                container_id="container-1",
+                status="running",
+            )
+        )
+        db.commit()
+
+    disconnected = []
+
+    def fail_stop(sandbox_id, node_id="A"):
+        raise RuntimeError("docker unavailable")
+
+    monkeypatch.setattr(sessions_service, "stop_sandbox", fail_stop)
+    monkeypatch.setattr(
+        sessions_service,
+        "disconnect_sandbox",
+        lambda sandbox_id, node_id="A", auth_jti=None: disconnected.append(
+            (sandbox_id, node_id, auth_jti)
+        )
+        or {"closed": 1},
+    )
+    response = auth_env.client.post(
+        "/api/v1/auth/logout-all",
+        headers={"Origin": ORIGIN, "Authorization": f"Bearer {access}"},
+    )
+    assert response.status_code == 200
+    # Sockets are still closed explicitly; the DB does not lie about the
+    # container being terminated, so the worker reaper can retry it later.
+    assert disconnected == [(str(session_id), "A", None)]
+    with auth_env.Session() as db:
+        assert db.get(models.LabSession, session_id).status == "ready"
+        instance = (
+            db.query(models.SandboxInstance)
+            .filter(models.SandboxInstance.session_id == session_id)
+            .one()
+        )
+        assert instance.status == "running"
+        assert db.get(models.User, user_id).session_epoch == 1
 
 
 def test_login_lockout_clears_after_admin_reset(auth_env):

@@ -33,15 +33,15 @@
 - 退出所有设备：有效 Cookie 或有效 Bearer 均可；不接受失效凭据触发全账号撤销。
 - Cookie 和 Bearer 同时存在但属于不同用户时，两个登出接口都返回 401 `credential mismatch`，不执行跨用户撤销（本轮新增）。
 - 审计事件已补充：`auth.login`、`auth.logout`、`auth.logout_all`、`user.password_changed`、`auth.refresh_concurrent`、`auth.refresh_reused`。
-- 仍未解决：当前会话登出与终端/容器之间的绑定关系，见 AUD-07、AUD-08。
+- 当前会话登出已绑定并撤销该 AuthSession 的终端授权；共享容器保留给其他设备。仍有 Agent 不可达时的 WebSocket 断开重试问题，见 AUD-08 残留。
 
 ## 4. Terminal Session 与 Docker 生命周期
 
-- Terminal Cookie 在 `/terminal/enter` 设置，包含 user、session、generation、epoch 和过期时间，不含 AuthSession `jti`。
-- `/internal/terminal-auth` 校验 Cookie、会话归属、mode、generation、epoch；不查询 AuthSession。
-- WebSocket 只在握手时经过 Nginx `auth_request`；已建立的连接不会周期性重新鉴权。
-- `terminate_user_sessions` 在认证撤销事务提交前调用 agent 停止容器；停止失败的异常被捕获后继续执行，容器与会话状态可能不一致，且没有持久化重试。
-- 详细问题见 AUD-07、AUD-08、AUD-09。
+- Terminal Cookie 在 `/terminal/enter` 设置，包含 user、session、generation、epoch、AuthSession `jti` 和过期时间。
+- `/internal/terminal-auth` 校验 Cookie、会话归属、mode、generation、epoch，并检查关联 AuthSession 仍未吊销、未过期。
+- WebSocket 在握手时经过 Nginx `auth_request`，并通过 `X-Auth-Session-Jti` 在 Agent 注册；控制面撤销时调用 Agent disconnect 端点主动关闭。Agent 不可达时仍是 best-effort。
+- `terminate_user_sessions` 在认证撤销事务提交前调用 agent 停止容器；停止失败时不再把会话标记为 terminated，但仍没有持久化重试/Outbox。
+- 详细问题见 AUD-08 残留、AUD-09 残留。
 
 ## 5. 问题清单与处置
 
@@ -55,39 +55,29 @@
 | AUD-04 | P1 | 已确认 | `auth/router.py::logout/logout_all` | 同时带 Cookie 与 Bearer 时未校验归属，可能跨用户撤销 | 已比较双方用户，不一致返回 401 `credential mismatch` |
 | AUD-05 | P1 | 已确认 | `auth/router.py::login`、`security.py` | 登录失败计数无行锁；未知用户名跳过 Argon2id，存在时序差异 | 用户查询加 `with_for_update`；未知用户名校验 dummy Argon2id 哈希；PostgreSQL 并发仍需实机验证 |
 | AUD-06 | P2 | 已确认 | `auth/router.py` | 缺少登录成功、登出、重放、改密等审计 | 已补充 `auth.login`、`auth.logout`、`auth.logout_all`、`user.password_changed`、`auth.refresh_concurrent`、`auth.refresh_reused` |
+| AUD-07 | P1 | 已确认并修复（应用层） | `security.py`、`sessions/router.py`、`auth/router.py` | 当前会话登出后 Terminal Cookie/ticket 未绑定 AuthSession，当前设备终端可继续使用 | 终端 ticket/Cookie 绑定 `auth_jti`；`enter_terminal`/`terminal_auth` 校验 AuthSession；当前会话登出只失效该 jti 的终端授权并主动断开其 WebSocket，共享容器保留 |
+| AUD-08 | P1 | 已确认，部分修复 | `agent/app.py`、`agent/ws_registry.py`、Nginx、`sessions/service.py` | 已建立的 WebSocket 不会因会话撤销主动断开 | Nginx 透传 `X-Auth-Session-Jti`；Agent 注册活动 WS 并提供 disconnect 端点；当前登出按 jti 断开，logout-all/改密/重置按会话全量断开。Agent 不可达时仍缺持久化重试 |
+| AUD-09 | P1/P2 | 已确认，部分修复 | `sessions/service.py::terminate_user_sessions` | 停止容器失败被吞掉且仍标记 terminated | 停止失败不再标记 terminated/stopped，保留给 reaper 重试；仍尝试断开 WS；完整 Outbox/持久化重试未实现 |
 
-### 5.2 未修复的高优先级问题
+### 5.2 尚未完全解决的高优先级问题
 
-#### AUD-07 当前会话登出后，终端授权和容器仍然存活
-
-- 级别：P1（产品安全语义）
-- 确认状态：已确认
-- 代码位置：`auth/router.py::logout`、`security.py::create_terminal_cookie`、`sessions/router.py::terminal_auth`
-- 触发场景：用户登录并启动终端，点击“退出登录”；当前 refresh/access 会话被撤销，但 Terminal Cookie 没有绑定 AuthSession，`session_epoch` 不变，容器未停止。
-- 实际影响：当前浏览器仍可能访问原先的终端；如果要求“退出登录即结束当前设备终端”，当前行为不满足。
-- 修复建议：先明确“当前设备登出是否必须结束当前设备终端”的产品语义；若需要，应把 Terminal Cookie/ticket 关联到创建它的 AuthSession，并在终端鉴权时检查该 AuthSession 仍有效；同时保留“退出所有设备”停止共享容器的语义。不能用全用户 `session_epoch + 1` 简单实现当前设备登出，否则会影响其他设备。
-- 回归测试要求：当前会话登出后本设备终端 401、其他设备终端仍可用；logout-all 后所有设备终端失效。
-
-#### AUD-08 已建立的 WebSocket 不会因会话撤销主动断开
+#### AUD-08 残留：Agent 不可达时无法保证已建立 WebSocket 关闭
 
 - 级别：P1
-- 确认状态：已确认（停止容器成功时的连接中断行为仍受 Docker/Agent 影响）
-- 代码位置：`ops/nginx/conf.d/default.conf` 的 `auth_request`；`services/agent/app.py::terminal_ws`；`sessions/service.py::terminate_user_sessions`
-- 触发场景：WebSocket 已完成握手后，管理员执行 logout-all 或当前会话被撤销；Nginx 不会对已升级的连接重新做 `auth_request`。如果容器的 `stop_sandbox` 失败或尚未完成，连接可继续存在。
-- 实际影响：认证已撤销但终端资源仍可被使用；`stop_sandbox` 的失败被吞掉，无法保证最终关闭。
-- 修复建议：增加独立的终端撤销事件/主动关闭能力；Agent 或代理层定期检查会话状态；停止容器失败必须重试并记录；logout-all 的成功响应不应假定所有容器已经停止。
-- 回归测试要求：建立真实 WebSocket 后执行 logout-all，连接必须在确定时间内关闭；注入 Docker 失败时仍能重试或至少留下可观测任务。
+- 确认状态：已确认
+- 代码位置：`sessions/service.py::terminate_user_sessions`、`disconnect_auth_session_websockets`；`agent/app.py::disconnect_sandbox`
+- 当前已做：Nginx 透传 `X-Auth-Session-Jti`，Agent 注册活动 WebSocket 并支持按 `auth_jti` 或整个沙箱断开；当前登出/退出所有设备/改密/重置/重放都会调用断开。
+- 残留：断开 API 是 best-effort，Agent 暂时不可达、连接正处在异常状态或 API 调用失败时，没有持久化任务和重试；已建立的连接在新鉴权不再重跑的情况下仍可能存活。
+- 修复建议：把终端断开纳入与容器终止相同的持久化任务/Worker 重试；增加真实 WebSocket 端到端测试和失败注入。
 
-#### AUD-09 认证撤销与容器停止的事务一致性
+#### AUD-09 残留：认证撤销与容器停止仍非原子，没有持久化重试
 
 - 级别：P1/P2（架构可靠性）
 - 确认状态：已确认
 - 代码位置：`services/api/app/modules/sessions/service.py::terminate_user_sessions`，以及调用它的 `auth/router.py`、`administration/router.py` 等
-- 触发场景：
-  1. 数据库事务撤销了全部 token，提交前调用 Docker `stop_sandbox`；如果提交失败，Docker 已停机但数据库仍有效；
-  2. `stop_sandbox` 抛异常被 `except Exception: pass` 吞掉，数据库仍提交成功并标记 terminated。
-- 实际影响：认证状态与容器状态可能不一致；停止失败没有重试，可能留下孤立容器/终端。
-- 修复建议：不要在认证事务中把 Docker 成功当作前提；把“待停止会话”作为持久化任务（Outbox 小表或现有任务表）+ 幂等 Worker 重试；失败写审计/告警；认证撤销与容器终止分离。
+- 触发场景：数据库事务撤销了全部 token，提交前调用 Docker `stop_sandbox`；如果提交失败，Docker 已停机但数据库仍有效。停止失败时目前不再错误地把会话标成 terminated，但仍没有持久化停止任务。
+- 当前已做：停止失败不会标记 terminated / stopped，保留给 worker reaper；仍然尝试断开 WebSocket。
+- 残留与修复建议：容器停止仍在数据库事务中执行，没有 Outbox、幂等 Worker 重试或失败告警；应把“待停止会话”持久化，由 Worker 重试，认证撤销与容器终止解耦。
 - 回归测试要求：正确模拟 Docker 抛错、数据库提交失败，断言各自的最终状态与重试行为。
 
 #### AUD-10 缺少 IP/全局登录限流，账号锁定可被滥用
@@ -117,8 +107,8 @@
 当前本地结果：
 
 ```text
-M01 定向测试：42 passed
-当前工作区全量 pytest：102 passed, 2 skipped
+M01 定向测试：46 passed
+当前工作区全量 pytest：106 passed, 2 skipped
 ```
 
 全量结果包含同一工作区中并行的 M02 未提交改动；M01 定向测试仅运行认证/幂等相关文件。
@@ -131,24 +121,28 @@ M01 定向测试：42 passed
   - 会话级登出与 `/auth/logout-all` 全账号撤销、停止容器、epoch；
   - Bearer-only 登出吊销 refresh 链；
   - Cookie/Bearer 跨用户不匹配被拒绝；
+  - 终端 Cookie/ticket 绑定 AuthSession；当前会话登出后本设备终端 401、其他设备仍可用；
+  - 当前会话登出只断开该 AuthSession 的代理 WebSocket，不停止共享容器；
+  - 停止容器失败时仍调用 WebSocket 断开，且不伪造 terminated 状态；
   - 审计事件存在性。
 - `tests/test_auth_origin.py`：登录/登出 Origin、终端 epoch、会话级登出与 logout-all 单元测试。
 - `tests/test_refresh_lock.py`：Refresh 重放分支行锁与终止调用。
 - `tests/test_http_idempotency.py`：敏感接口与口令字段不进入通用幂等缓存。
 - `tests/test_problem_json.py`：登录错误响应与 429 处理。
+- `tests/test_agent_ws_registry.py`：按 `auth_jti` 或整个沙箱关闭 Agent 活动 WebSocket。
 
 未覆盖/需在真实环境补测：
 
 - PostgreSQL 下 10/50 个并发请求刷新同一个 Token（SQLite 不能验证行锁）；
 - Refresh 与 Logout、重置密码、停用账号的并发竞态；
 - Docker 停止失败、数据库提交失败的状态矩阵；
-- 真实 WebSocket 在 logout-all 后是否及时断开；
+- 真实 WebSocket 在 logout-all / Agent 不可达时是否及时断开；
 - 浏览器双标签页、Web Locks/BroadcastChannel 实际行为；
 - Nginx 代理环境下的 Origin/Host/Cookie/HTTPS 配置。
 
 ## 7. 优先级排序
 
-1. **AUD-07 / AUD-08 / AUD-09**：终端撤销、WebSocket 主动断开、认证与容器一致性；
+1. **AUD-08 残留 / AUD-09 残留**：WebSocket 与容器终止的持久化任务/重试、Outbox；
 2. **AUD-10**：登录 IP/全局限流与并发失败计数（真实 PostgreSQL 验证）；
 3. **AUD-11 / AUD-13**：JWT claims/密钥策略、生产 HTTPS 与 Secure Cookie 门禁；
 4. **AUD-12 / AUD-14**：认证数据清理、密码策略；
@@ -156,7 +150,7 @@ M01 定向测试：42 passed
 
 ## 8. 推荐的最小改造计划
 
-### 第一批（已在本轮完成）
+### 已在本轮完成
 
 - 收紧 Refresh 宽限到直接后继；
 - 复用已有 access 会话，禁止宽限重放增长 AuthSession；
@@ -164,14 +158,16 @@ M01 定向测试：42 passed
 - Cookie/Bearer 用户一致性校验；
 - 登录失败计数行锁 + dummy Argon2；
 - 补认证审计事件；
+- 终端 ticket/Cookie 绑定 AuthSession，当前会话登出只撤销本设备终端授权；
+- Agent WebSocket 注册表 + 主动断开端点；当前登出、退出所有设备、改密、重置密码均尝试断开；
+- 容器停止失败不再伪标 terminated/stopped，保留给 reaper；
 - 增加回归测试。
 
-### 第二批（下一步建议）
+### 下一步（尚未完成）
 
-1. 明确并实现 AuthSession ↔ Terminal Session 的绑定模型；
-2. logout-all 主动关闭已建立 WebSocket；
-3. 设计并实现容器终止的持久化任务/重试（是否完整 Outbox 由本轮审计结果决定）；
-4. 补 PostgreSQL 并发测试与 Docker/DB 失败注入测试。
+1. 持久化容器/终端终止任务（Outbox 或现有任务表）+ 幂等 Worker 重试；
+2. 对 Agent 断开失败写审计、告警并提供补偿；
+3. 补 PostgreSQL 并发测试、真实 WebSocket 测试和 Docker/DB 失败注入测试。
 
 ### 第三批
 

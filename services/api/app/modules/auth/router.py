@@ -32,7 +32,7 @@ from ...security import (
 from ...shared.audit import audit
 from ...shared.time import as_utc, now_utc
 from ..courses.service import courses_for_user
-from ..sessions.service import terminate_user_sessions
+from ..sessions.service import disconnect_auth_session_websockets, terminate_user_sessions
 from .schemas import ChangePasswordRequest, LoginRequest
 from .service import (
     bump_session_epoch,
@@ -247,6 +247,18 @@ def _active_bearer_identity(
     return payload, user_id, session
 
 
+def _auth_jtis_for_refresh(db: Session, refresh_token_id: uuid.UUID) -> list[str]:
+    try:
+        rows = (
+            db.query(AuthSession.jti)
+            .filter(AuthSession.refresh_token_id == refresh_token_id)
+            .all()
+        )
+    except Exception:
+        return []
+    return [str(row[0]) for row in rows]
+
+
 def _reject_mismatched_credentials(
     cookie_user_id: uuid.UUID | None, bearer_user_id: uuid.UUID | None
 ) -> None:
@@ -281,13 +293,16 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
 
     changed = False
     audit_user_id = None
+    auth_jtis: set[str] = set()
     if token is not None:
+        auth_jtis.update(_auth_jtis_for_refresh(db, token.id))
         if token.revoked_at is None:
             token.revoked_at = now_utc()
         revoke_auth_sessions_for_refresh(db, token.id)
         changed = True
         audit_user_id = token.user_id
     if bearer_session is not None:
+        auth_jtis.add(str(bearer_session.jti))
         if token is None and bearer_session.refresh_token_id is not None:
             # Bearer-only logout must not leave a usable refresh token behind.
             refresh = (
@@ -300,6 +315,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
                 .first()
             )
             if refresh is not None:
+                auth_jtis.update(_auth_jtis_for_refresh(db, refresh.id))
                 if refresh.revoked_at is None:
                     refresh.revoked_at = now_utc()
                 revoke_auth_sessions_for_refresh(db, refresh.id)
@@ -327,6 +343,10 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
         )
     if changed or audit_user_id is not None:
         db.commit()
+    if audit_user_id is not None and auth_jtis:
+        # Only sockets opened by the revoked AuthSession(s) are closed.  The
+        # shared lab container itself remains available to other devices.
+        disconnect_auth_session_websockets(db, audit_user_id, sorted(auth_jtis))
     response.delete_cookie(settings.refresh_cookie_name, path="/api/v1/auth")
     return {"ok": True}
 

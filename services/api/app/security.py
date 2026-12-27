@@ -105,13 +105,23 @@ def create_access_token(
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def create_terminal_cookie(session_id: str, user_id: str, generation: int, session_epoch: int = 0) -> str:
+def create_terminal_cookie(
+    session_id: str,
+    user_id: str,
+    generation: int,
+    session_epoch: int = 0,
+    *,
+    auth_jti: str,
+) -> str:
+    if not auth_jti:
+        raise ValueError("auth_jti is required")
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "sid": session_id,
         "gen": generation,
         "epoch": int(session_epoch),
+        "ajti": auth_jti,
         "type": "terminal",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=8)).timestamp()),
@@ -178,6 +188,9 @@ def get_current_user(
     )
     if session is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="access session revoked")
+    # Session routes bind terminal tickets/cookies to the browser AuthSession.
+    request.state.access_jti = str(jti)
+    request.state.auth_session_id = getattr(session, "id", None)
     if user.must_change_password and request.url.path not in {
         "/api/v1/me",
         "/api/v1/auth/change-password",

@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from fastapi import BackgroundTasks, HTTPException  # noqa: E402
 
-from app import main  # noqa: E402
+import app.modules.questions.router as questions_router  # noqa: E402
 
 
 def _package(base: Path, slug: str) -> Path:
@@ -34,11 +34,11 @@ class _DB:
 def _export(monkeypatch, labs_root: Path, package: Path, slug: str):
     question = SimpleNamespace(id=uuid.uuid4(), slug=slug)
     version = SimpleNamespace(id=uuid.uuid4(), package_path=str(package), version=2)
-    monkeypatch.setattr(main, "_require_question_version", lambda db, qid, v: (question, version))
-    monkeypatch.setattr(main.settings, "labs_root", str(labs_root))
+    monkeypatch.setattr(questions_router, "_require_question_version", lambda db, qid, v: (question, version))
+    monkeypatch.setattr(questions_router.settings, "labs_root", str(labs_root))
     calls: list[str] = []
-    monkeypatch.setattr(main, "audit", lambda *args, **kwargs: calls.append(args[2]))
-    response = main.export_question_version_package(
+    monkeypatch.setattr(questions_router, "audit", lambda *args, **kwargs: calls.append(args[2]))
+    response = questions_router.export_question_version_package(
         question_id=question.id,
         version=2,
         background_tasks=BackgroundTasks(),

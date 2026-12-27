@@ -14,7 +14,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-import app.main as main  # noqa: E402
+import app.modules.auth.router as auth_router  # noqa: E402
+import app.modules.sessions.router as sessions_router  # noqa: E402
+import app.modules.sessions.service as sessions_service  # noqa: E402
 import app.security as security  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import LabSession, User  # noqa: E402
@@ -71,7 +73,7 @@ def _terminal_request(token: str, session_id):
             "raw_path": b"/api/v1/internal/terminal-auth",
             "query_string": b"",
             "headers": [
-                (b"cookie", f"{main.settings.terminal_cookie_name}={token}".encode()),
+                (b"cookie", f"{sessions_router.settings.terminal_cookie_name}={token}".encode()),
                 (b"x-original-uri", f"/terminal/{session_id}/".encode()),
             ],
             "server": ("testserver", 80),
@@ -104,7 +106,7 @@ def test_terminal_cookie_is_rejected_after_session_epoch_changes():
     token = security.create_terminal_cookie(
         str(session.id), str(user.id), session.generation, session_epoch=1
     )
-    response = main.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
+    response = sessions_router.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
     assert response.status_code == 401
 
 
@@ -113,22 +115,22 @@ def test_terminal_cookie_is_accepted_with_current_epoch():
     token = security.create_terminal_cookie(
         str(session.id), str(user.id), session.generation, session_epoch=2
     )
-    response = main.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
+    response = sessions_router.terminal_auth(_terminal_request(token, session.id), _FakeDB(session, user))
     assert response.status_code == 204
     # A 204 must not carry a body; JSONResponse(content=None) used to emit "null"
     # and trigger an ASGI Content-Length error in the real server.
     assert response.body == b""
-    assert response.headers["x-agent-upstream"] == main.settings.agent_upstream_a
+    assert response.headers["x-agent-upstream"] == sessions_router.settings.agent_upstream_a
 
 
 def test_logout_with_bearer_bumps_session_epoch(monkeypatch):
     revoked_refresh = []
     revoked_sessions = []
     monkeypatch.setattr(
-        main, "revoke_all_refresh_tokens", lambda db, user_id: revoked_refresh.append(user_id)
+        auth_router, "revoke_all_refresh_tokens", lambda db, user_id: revoked_refresh.append(user_id)
     )
     monkeypatch.setattr(
-        main, "revoke_all_auth_sessions", lambda db, user_id: revoked_sessions.append(user_id)
+        auth_router, "revoke_all_auth_sessions", lambda db, user_id: revoked_sessions.append(user_id)
     )
     user = SimpleNamespace(
         id=uuid.uuid4(),
@@ -156,7 +158,7 @@ def test_logout_with_bearer_bumps_session_epoch(monkeypatch):
         }
     )
     db = _FakeDB(user=user)
-    response = main.logout(request, Response(), db)
+    response = auth_router.logout(request, Response(), db)
     assert response == {"ok": True}
     assert user.session_epoch == 4
     assert db.commits == 1
@@ -174,7 +176,7 @@ def test_terminal_ticket_is_bound_to_user_epoch():
         updated_at=None,
     )
     db = _FakeDB(user=user)
-    ticket = main.issue_terminal_ticket(db, session)
+    ticket = sessions_service.issue_terminal_ticket(db, session)
     assert ticket.startswith("7.")
     assert session.terminal_ticket_hash == security.hash_token(ticket)
 
@@ -194,5 +196,5 @@ def test_enter_terminal_rejects_ticket_from_previous_epoch():
     )
     db = _FakeDB(session=session, user=user)
     with pytest.raises(HTTPException) as exc:
-        main.enter_terminal(session.id, "0.old-ticket", db)
+        sessions_router.enter_terminal(session.id, "0.old-ticket", db)
     assert exc.value.status_code == 401

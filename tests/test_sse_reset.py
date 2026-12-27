@@ -7,7 +7,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-import app.main as main  # noqa: E402
+import app.modules.grading.router as grading_router  # noqa: E402
 
 
 class Query:
@@ -59,12 +59,12 @@ def test_old_last_event_id_emits_reset_for_new_run(monkeypatch):
         course_id=uuid.uuid4(),
     )
     run = SimpleNamespace(id=uuid.uuid4(), status="done", score=100, max_score=100, error_code=None)
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"student"})
-    monkeypatch.setattr(main, "get_latest_run", lambda db, s: run)
-    monkeypatch.setattr(main, "SessionLocal", lambda: EventSession(run))
+    monkeypatch.setattr(grading_router, "current_role_set", lambda db, user_id: {"student"})
+    monkeypatch.setattr(grading_router, "get_latest_run", lambda db, s: run)
+    monkeypatch.setattr(grading_router, "SessionLocal", lambda: EventSession(run))
 
     async def collect():
-        response = await main.submission_events(
+        response = await grading_router.submission_events(
             submission.id,
             Request(),
             last_event_id="old-run-id:9",
@@ -87,12 +87,12 @@ def test_terminal_run_without_events_gets_synthetic_final_event(monkeypatch):
     user = SimpleNamespace(id=uuid.uuid4())
     submission = SimpleNamespace(id=uuid.uuid4(), user_id=user.id, course_id=uuid.uuid4())
     run = SimpleNamespace(id=uuid.uuid4(), status="done", score=87, max_score=100, error_code=None)
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"student"})
-    monkeypatch.setattr(main, "get_latest_run", lambda db, s: run)
-    monkeypatch.setattr(main, "SessionLocal", lambda: EventSession(run))
+    monkeypatch.setattr(grading_router, "current_role_set", lambda db, user_id: {"student"})
+    monkeypatch.setattr(grading_router, "get_latest_run", lambda db, s: run)
+    monkeypatch.setattr(grading_router, "SessionLocal", lambda: EventSession(run))
 
     async def collect():
-        response = await main.submission_events(
+        response = await grading_router.submission_events(
             submission.id,
             Request(),
             last_event_id=None,
@@ -111,12 +111,12 @@ def test_expired_cursor_emits_reset_before_synthetic_done(monkeypatch):
     user = SimpleNamespace(id=uuid.uuid4())
     submission = SimpleNamespace(id=uuid.uuid4(), user_id=user.id, course_id=uuid.uuid4())
     run = SimpleNamespace(id=uuid.uuid4(), status="done", score=87, max_score=100, error_code=None)
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"student"})
-    monkeypatch.setattr(main, "get_latest_run", lambda db, s: run)
-    monkeypatch.setattr(main, "SessionLocal", lambda: EventSession(run))
+    monkeypatch.setattr(grading_router, "current_role_set", lambda db, user_id: {"student"})
+    monkeypatch.setattr(grading_router, "get_latest_run", lambda db, s: run)
+    monkeypatch.setattr(grading_router, "SessionLocal", lambda: EventSession(run))
 
     async def collect():
-        response = await main.submission_events(
+        response = await grading_router.submission_events(
             submission.id,
             Request(),
             last_event_id=f"{run.id}:5",
@@ -148,14 +148,14 @@ def test_stream_awaits_disconnect_check(monkeypatch):
     )
     run = SimpleNamespace(id=uuid.uuid4(), status="running", score=None, max_score=100, error_code=None)
     request = ClosingRequest()
-    monkeypatch.setattr(main, "current_role_set", lambda db, user_id: {"student"})
-    monkeypatch.setattr(main, "get_latest_run", lambda db, s: run)
-    monkeypatch.setattr(main, "SessionLocal", lambda: EventSession(run))
+    monkeypatch.setattr(grading_router, "current_role_set", lambda db, user_id: {"student"})
+    monkeypatch.setattr(grading_router, "get_latest_run", lambda db, s: run)
+    monkeypatch.setattr(grading_router, "SessionLocal", lambda: EventSession(run))
     real_sleep = asyncio.sleep
-    monkeypatch.setattr(main.asyncio, "sleep", lambda *args: real_sleep(0))
+    monkeypatch.setattr(grading_router.asyncio, "sleep", lambda *args: real_sleep(0))
 
     async def collect():
-        response = await main.submission_events(
+        response = await grading_router.submission_events(
             submission.id,
             request,
             last_event_id=None,

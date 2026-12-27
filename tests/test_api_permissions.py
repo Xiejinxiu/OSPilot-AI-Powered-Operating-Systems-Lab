@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-import app.main as main  # noqa: E402
+import app.modules.administration.router as administration_router  # noqa: E402
+import app.modules.submissions.router as submissions_router  # noqa: E402
 import app.security as security  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -32,7 +33,7 @@ def client_with_roles(monkeypatch):
     monkeypatch.setattr(security, "user_roles", lambda db, user_id: ["teacher"])
     app.dependency_overrides[security.get_current_user] = fake_current_user
     app.dependency_overrides[security.get_db] = fake_db
-    monkeypatch.setattr(main, "set_node_fence", fake_set_node_fence)
+    monkeypatch.setattr(administration_router, "set_node_fence", fake_set_node_fence)
 
     yield TestClient(app)
     app.dependency_overrides.clear()
@@ -98,15 +99,15 @@ def test_teacher_submission_list_audits_validation_view(monkeypatch):
     db = _FakeDB([(submission, student)])
     calls = []
     actor_id = uuid.uuid4()
-    monkeypatch.setattr(main, "get_latest_run", lambda db, s: None)
+    monkeypatch.setattr(submissions_router, "get_latest_run", lambda db, s: None)
     monkeypatch.setattr(
-        main,
+        submissions_router,
         "audit",
         lambda db, actor_id, action, resource_type, resource_id, course_id=None, **kwargs: calls.append(
             (actor_id, action, resource_type, resource_id, course_id)
         ),
     )
-    rows = main.teacher_submissions(
+    rows = submissions_router.teacher_submissions(
         assignmentId=None,
         assignment_question_id=None,
         user=SimpleNamespace(id=actor_id),

@@ -13,7 +13,8 @@ from starlette.responses import Response
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-import app.main as main  # noqa: E402
+import app.modules.auth.router as auth_router  # noqa: E402
+import app.modules.auth.schemas as auth_schemas  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -95,8 +96,8 @@ def test_locked_login_returns_retry_after():
         }
     )
     with pytest.raises(HTTPException) as exc:
-        main.login(
-            main.LoginRequest(username="teacher", password="x"),
+        auth_router.login(
+            auth_schemas.LoginRequest(username="teacher", password="x"),
             request,
             Response(),
             _LoginDB(user),

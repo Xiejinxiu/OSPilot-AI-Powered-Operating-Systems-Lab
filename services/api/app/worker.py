@@ -8,7 +8,7 @@ from typing import Optional
 from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session
 
-from .agent_client import delete_sandbox, grade_run, health_sandbox, stop_sandbox
+from .infrastructure.agent_client import delete_sandbox, grade_run, health_sandbox, stop_sandbox
 from .config import get_settings, validate_runtime_secrets
 from .db import SessionLocal
 from .env_profiles import resolve_profile_snapshot, selected_image

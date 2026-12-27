@@ -12,7 +12,7 @@ from starlette.responses import Response
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-import app.main as main  # noqa: E402
+import app.modules.auth.router as auth_router  # noqa: E402
 from app.models import RefreshToken  # noqa: E402
 
 
@@ -58,9 +58,9 @@ def test_refresh_rotation_locks_the_refresh_row(monkeypatch):
         expires_at=datetime.now(timezone.utc),
     )
     db = FakeDB(token)
-    monkeypatch.setattr(main, "revoke_all_refresh_tokens", lambda db, user_id: None)
-    monkeypatch.setattr(main, "revoke_all_auth_sessions", lambda db, user_id: None)
-    monkeypatch.setattr(main, "bump_session_epoch", lambda user: None)
+    monkeypatch.setattr(auth_router, "revoke_all_refresh_tokens", lambda db, user_id: None)
+    monkeypatch.setattr(auth_router, "revoke_all_auth_sessions", lambda db, user_id: None)
+    monkeypatch.setattr(auth_router, "bump_session_epoch", lambda user: None)
     request = Request(
         {
             "type": "http",
@@ -71,7 +71,7 @@ def test_refresh_rotation_locks_the_refresh_row(monkeypatch):
             "query_string": b"",
             "headers": [
                 (b"origin", b"http://testserver"),
-                (b"cookie", f"{main.settings.refresh_cookie_name}=reused-token".encode()),
+                (b"cookie", f"{auth_router.settings.refresh_cookie_name}=reused-token".encode()),
             ],
             "server": ("testserver", 80),
             "client": ("127.0.0.1", 1),
@@ -80,7 +80,7 @@ def test_refresh_rotation_locks_the_refresh_row(monkeypatch):
         }
     )
     with pytest.raises(HTTPException) as exc:
-        main.refresh(request, Response(), db)
+        auth_router.refresh(request, Response(), db)
     assert exc.value.status_code == 401
     assert db.query_obj.locked
     assert db.commits == 1

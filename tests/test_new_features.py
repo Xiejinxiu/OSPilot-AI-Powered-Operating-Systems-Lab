@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-import app.main as main  # noqa: E402
+import app.modules.questions.service as questions_service  # noqa: E402
 import app.security as security  # noqa: E402
 from app.main import app  # noqa: E402
 from app.question_import import _refresh_question_status as refresh_import_question_status  # noqa: E402
@@ -133,7 +133,7 @@ def test_refresh_question_status_flushes_pending_version_changes():
             return _StatusQuery()
 
     question = SimpleNamespace(id=uuid.uuid4(), status="draft")
-    main.refresh_question_status(_FlushAwareDB(), question)
+    questions_service.refresh_question_status(_FlushAwareDB(), question)
     assert calls == ["flush", "query"]
     assert question.status == "published"
 

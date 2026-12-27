@@ -370,6 +370,7 @@ function App() {
   useEffect(() => {
     (async () => {
       try {
+        // authFetch handles a missing/expired access token by refreshing once.
         const response = await authFetch("/me");
         if (response.ok) {
           const body = await response.json();
@@ -539,12 +540,22 @@ function App() {
   };
 
   const logout = async () => {
-    await fetch(`${API}/auth/logout`, { method: "POST", credentials: "include" });
+    try {
+      // Send the Bearer token as well as the refresh cookie so logout can
+      // revoke the current session even when the cookie is missing or expired.
+      await authFetch("/auth/logout", { method: "POST" });
+    } catch {
+      // Local state must still be cleared when the network is unavailable.
+    }
     resetAfterLogout();
   };
 
   const logoutAll = async () => {
-    await fetch(`${API}/auth/logout-all`, { method: "POST", credentials: "include" });
+    try {
+      await authFetch("/auth/logout-all", { method: "POST" });
+    } catch {
+      // Local state must still be cleared when the network is unavailable.
+    }
     resetAfterLogout();
   };
 
@@ -606,6 +617,14 @@ function App() {
             <span>{user.username}</span>
           </div>
           <button type="button" className="stu-btn stu-btn-outline stu-btn-small" onClick={logout}>退出登录</button>
+          <button
+            type="button"
+            className="stu-btn stu-btn-outline stu-btn-small"
+            onClick={logoutAll}
+            title="退出所有已登录设备并停止实验容器"
+          >
+            退出所有设备
+          </button>
         </div>
       </header>
 

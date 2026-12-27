@@ -17,3 +17,7 @@ def test_contract_route_aliases_are_registered():
     assert "/api/v1/admin/overview" in paths
     assert "/api/v1/admin/nodes" in paths
     assert "/api/v1/teacher/questions/{question_id}/versions/{version}/export" in paths
+    assert "/api/v1/courses/{course_id}/teachers" in paths
+    assert "/api/v1/courses/{course_id}/teachers/{teacher_id}" in paths
+    assert "/api/v1/courses/{course_id}/activate" in paths
+    assert "/api/v1/courses/{course_id}/archive" in paths

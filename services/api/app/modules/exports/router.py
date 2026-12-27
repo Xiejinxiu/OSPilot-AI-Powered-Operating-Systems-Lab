@@ -17,7 +17,7 @@ from ...models import (
 from ...security import current_role_set, get_current_user, get_db
 from ...shared.audit import audit
 from ...shared.time import as_utc, now_utc
-from ..courses.service import course_roles
+from ..courses.service import can_student_access_course
 from .schemas import ExportCreateRequest
 from .service import can_access_export, export_media_type
 
@@ -43,7 +43,7 @@ def create_export(
             raise HTTPException(status_code=403, detail="students may export only own gradebook or submissions")
         if student_filter and student_filter != user.id:
             raise HTTPException(status_code=403, detail="forbidden")
-        if not course_roles(db, user.id, course.id):
+        if not can_student_access_course(db, user, course):
             raise HTTPException(status_code=403, detail="not enrolled")
         student_filter = user.id
     elif student_filter:

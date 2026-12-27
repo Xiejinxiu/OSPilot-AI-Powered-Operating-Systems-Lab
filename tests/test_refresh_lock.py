@@ -36,6 +36,7 @@ class FakeDB:
     def __init__(self, token):
         self.query_obj = FakeQuery(token)
         self.commits = 0
+        self.added = []
 
     def query(self, model):
         return self.query_obj
@@ -45,6 +46,9 @@ class FakeDB:
 
     def commit(self):
         self.commits += 1
+
+    def add(self, obj):
+        self.added.append(obj)
 
     def rollback(self):
         return None
@@ -58,9 +62,13 @@ def test_refresh_rotation_locks_the_refresh_row(monkeypatch):
         expires_at=datetime.now(timezone.utc),
     )
     db = FakeDB(token)
+    terminated = []
     monkeypatch.setattr(auth_router, "revoke_all_refresh_tokens", lambda db, user_id: None)
     monkeypatch.setattr(auth_router, "revoke_all_auth_sessions", lambda db, user_id: None)
     monkeypatch.setattr(auth_router, "bump_session_epoch", lambda user: None)
+    monkeypatch.setattr(
+        auth_router, "terminate_user_sessions", lambda db, user_id: terminated.append(user_id)
+    )
     request = Request(
         {
             "type": "http",
@@ -84,3 +92,4 @@ def test_refresh_rotation_locks_the_refresh_row(monkeypatch):
     assert exc.value.status_code == 401
     assert db.query_obj.locked
     assert db.commits == 1
+    assert terminated == [token.user_id]

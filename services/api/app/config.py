@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 60
     refresh_token_days: int = 7
+    # A refresh token that was rotated moments ago may be presented again by a
+    # concurrent request (parallel 401 retries, or another browser tab sharing
+    # the same cookie).  Within this window the server returns the same
+    # successor token instead of treating the request as token theft.  Set to
+    # 0 to disable the grace window and enforce strict single-use rotation.
+    refresh_reuse_grace_seconds: int = 15
     login_max_failures: int = 5
     login_lock_minutes: int = 15
 

@@ -117,8 +117,15 @@ def test_bootstrap_main_creates_accounts_once_and_keeps_credentials_private(
             assert db.query(models.Enrollment).count() == 3
             hashes = {name: user.password_hash for name, user in users.items()}
 
+        # Administrators may activate the course before a later deployment.
+        with session_factory() as db:
+            course = db.query(models.Course).filter(models.Course.code == "OS101").one()
+            course.status = "active"
+            db.commit()
+
         # A repeated bootstrap must not recreate accounts, reset passwords,
-        # duplicate enrollments, or invalidate the credential handout.
+        # duplicate enrollments, reset the course to draft, or invalidate the
+        # credential handout.
         bootstrap_module.main()
         second_stdout = capsys.readouterr().out
         for value in passwords.values():
@@ -129,6 +136,10 @@ def test_bootstrap_main_creates_accounts_once_and_keeps_credentials_private(
             assert set(users) == {"admin", "teacher", "student1", "student2"}
             assert {name: user.password_hash for name, user in users.items()} == hashes
             assert db.query(models.Course).count() == 1
+            assert (
+                db.query(models.Course).filter(models.Course.code == "OS101").one().status
+                == "active"
+            )
             assert db.query(models.Enrollment).count() == 3
     finally:
         engine.dispose()

@@ -44,6 +44,9 @@ type Course = {
   term?: string;
   status: string;
   role?: string | null;
+  systemRoles?: string[];
+  courseRole?: string | null;
+  canImportRoster?: boolean;
 };
 
 type NodeInfo = {
@@ -918,12 +921,44 @@ type RosterRow = {
 };
 
 type RosterImportResult = {
+  total: number;
+  processed: number;
   created: { username: string; initialPassword: string }[];
+  createdCount: number;
   existing: number;
   enrolled: number;
+  updated: number;
+  skipped: number;
+  conflicts: {
+    row: number;
+    student_no: string;
+    reason: string;
+    existingRoles?: string[];
+  }[];
 };
 
-export function CoursesPage() {
+type CourseTeacher = {
+  userId: string;
+  username: string;
+  displayName: string;
+  courseRole: string;
+  systemRoles: string[];
+};
+
+function rosterConflictText(reason: string): string {
+  const labels: Record<string, string> = {
+    existing_non_student_account: "账号已是教师/管理员等非学生角色",
+    account_inactive: "账号已停用",
+    existing_non_student_enrollment: "该账号在本课程中已有非学生身份",
+    duplicate_student_no_in_file: "文件中重复学号",
+    missing_student_no: "缺少学号",
+    missing_name: "缺少姓名",
+    field_too_long: "学号或姓名过长",
+  };
+  return labels[reason] ?? reason;
+}
+
+export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [roster, setRoster] = useState<RosterRow[]>([]);
@@ -942,6 +977,11 @@ export function CoursesPage() {
   const [fileInputKey, setFileInputKey] = useState(0);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<RosterImportResult | null>(null);
+  const [importMode, setImportMode] = useState<"safe" | "update_profile">("safe");
+  const [courseBusy, setCourseBusy] = useState(false);
+  const [teachers, setTeachers] = useState<CourseTeacher[]>([]);
+  const [teacherOptions, setTeacherOptions] = useState<AdminUser[]>([]);
+  const [teacherUserId, setTeacherUserId] = useState("");
 
   const loadCourses = async (selectId?: string) => {
     try {
@@ -993,6 +1033,117 @@ export function CoursesPage() {
   const paged = usePaged(filtered, 10);
   const selectedCourse = courses.find((course) => course.id === selectedId) ?? null;
 
+  const loadTeachers = async (courseId: string) => {
+    if (!isAdmin || !courseId) {
+      setTeachers([]);
+      return;
+    }
+    try {
+      const rows = await apiJson<CourseTeacher[]>(`/courses/${courseId}/teachers`);
+      setTeachers(rows);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  useEffect(() => {
+    void loadTeachers(selectedId);
+    setImportResult(null);
+    setImportMode("safe");
+  }, [selectedId, isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setTeacherOptions([]);
+      return;
+    }
+    void apiJson<AdminUser[]>("/admin/users")
+      .then((rows) => {
+        const options = rows.filter((row) => row.isActive && row.roles.includes("teacher"));
+        setTeacherOptions(options);
+        setTeacherUserId((current) =>
+          options.some((option) => option.id === current) ? current : options[0]?.id ?? "",
+        );
+      })
+      .catch((e) => setError(errorText(e)));
+  }, [isAdmin]);
+
+  useEffect(() => {
+    const available = teacherOptions.filter(
+      (option) => !teachers.some((teacher) => teacher.userId === option.id),
+    );
+    if (!available.some((option) => option.id === teacherUserId)) {
+      setTeacherUserId(available[0]?.id ?? "");
+    }
+  }, [teacherOptions, teachers, teacherUserId]);
+
+  const transitionCourse = async (action: "activate" | "archive") => {
+    if (!selectedId) return;
+    setCourseBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await apiJson<Course>(`/courses/${selectedId}/${action}`, { method: "POST" });
+      setNotice(
+        action === "activate"
+          ? `课程 ${updated.code} 已${updated.status === "active" ? "启用" : "更新"}`
+          : `课程 ${updated.code} 已归档`,
+      );
+      await loadCourses(selectedId);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setCourseBusy(false);
+    }
+  };
+
+  const addCourseTeacher = async () => {
+    if (!selectedId || !teacherUserId) return;
+    setCourseBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const added = await apiJson<CourseTeacher>(`/courses/${selectedId}/teachers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: teacherUserId }),
+      });
+      setNotice(`已添加课程负责教师 ${added.displayName || added.username}`);
+      await Promise.all([loadTeachers(selectedId), loadCourses(selectedId)]);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setCourseBusy(false);
+    }
+  };
+
+  const removeCourseTeacher = async (teacher: CourseTeacher) => {
+    if (!selectedId) return;
+    const last = teachers.length <= 1;
+    if (!window.confirm(`移除 ${teacher.displayName || teacher.username} 的课程负责教师身份？`)) return;
+    if (
+      last &&
+      !window.confirm("这是该课程最后一名负责教师。移除后课程将无人负责，确定继续？")
+    ) {
+      return;
+    }
+    setCourseBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(
+        `/courses/${selectedId}/teachers/${teacher.userId}${last ? "?confirmRemoveLast=true" : ""}`,
+        { method: "DELETE" },
+      );
+      setNotice(`已移除课程负责教师 ${teacher.displayName || teacher.username}`);
+      await Promise.all([loadTeachers(selectedId), loadCourses(selectedId)]);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setCourseBusy(false);
+    }
+  };
+
   const createCourse = async () => {
     if (!courseCode.trim() || !courseTitle.trim()) {
       setDialogError("课程代码和名称必填");
@@ -1011,7 +1162,7 @@ export function CoursesPage() {
       setDialogOpen(false);
       setCourseCode("");
       setCourseTitle("");
-      setNotice(`课程 ${created.code} 已创建`);
+      setNotice(`课程 ${created.code} 已创建为草稿，启用后学生才可访问`);
       await loadCourses(created.id);
     } catch (e) {
       setDialogError(errorText(e));
@@ -1036,6 +1187,7 @@ export function CoursesPage() {
     try {
       const form = new FormData();
       form.append("file", rosterFile);
+      form.append("mode", isAdmin ? importMode : "safe");
       const response = await authFetch(`/courses/${selectedId}/roster/import`, {
         method: "POST",
         body: form,
@@ -1043,7 +1195,9 @@ export function CoursesPage() {
       if (!response.ok) throw new Error(await responseError(response));
       const result = (await response.json()) as RosterImportResult;
       setImportResult(result);
-      setNotice(`名册导入完成：新建 ${result.created.length} 人，已存在 ${result.existing} 人，新选课 ${result.enrolled} 人`);
+      setNotice(
+        `名册导入完成：共 ${result.total} 行，处理 ${result.processed} 行，跳过 ${result.skipped} 行，新建 ${result.createdCount} 人，新选课 ${result.enrolled} 人`,
+      );
       setRosterFile(null);
       setFileInputKey((value) => value + 1);
       await loadRoster(selectedId);
@@ -1063,7 +1217,9 @@ export function CoursesPage() {
           <div className="adm-kicker"><span>课程</span><span>COURSES</span></div>
           <h1 className="adm-page-title">课程管理</h1>
           <p className="adm-page-sub">
-            维护课程信息并管理学生名册；选择课程后可查看名册、导入 CSV 并生成一次性初始密码。
+            {isAdmin
+              ? "新课程默认保存为草稿；管理员可分配负责教师、启用或归档课程，并管理学生名册。"
+              : "查看课程与学生名册；仅本人负责的课程可以导入 CSV，归档课程只保留历史数据。"}
           </p>
         </div>
         <div className="adm-page-actions">
@@ -1073,15 +1229,36 @@ export function CoursesPage() {
             onClick={() => {
               void loadCourses(selectedId);
               if (selectedId) void loadRoster(selectedId);
+              if (selectedId && isAdmin) void loadTeachers(selectedId);
             }}
           >
             <Icon name="refresh" size={14} />
             刷新
           </button>
-          <button type="button" onClick={() => setDialogOpen(true)}>
-            <Icon name="plus" size={14} />
-            新建课程
-          </button>
+          {isAdmin && selectedCourse && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={courseBusy}
+              onClick={() =>
+                void transitionCourse(selectedCourse.status === "active" ? "archive" : "activate")
+              }
+            >
+              {courseBusy
+                ? "处理中…"
+                : selectedCourse.status === "active"
+                  ? "归档课程"
+                  : selectedCourse.status === "archived"
+                    ? "恢复课程"
+                    : "启用课程"}
+            </button>
+          )}
+          {isAdmin && (
+            <button type="button" onClick={() => setDialogOpen(true)}>
+              <Icon name="plus" size={14} />
+              新建课程
+            </button>
+          )}
         </div>
       </header>
 
@@ -1170,8 +1347,20 @@ export function CoursesPage() {
                 ROSTER{selectedCourse ? ` · ${selectedCourse.title}` : ""}
               </span>
             </div>
-            {selectedCourse && (
+            {selectedCourse && selectedCourse.canImportRoster && (
               <div className="course-roster-actions">
+                {isAdmin && (
+                  <select
+                    value={importMode}
+                    title="安全模式只补充选课关系，不覆盖已有学生姓名"
+                    onChange={(event) =>
+                      setImportMode(event.target.value === "update_profile" ? "update_profile" : "safe")
+                    }
+                  >
+                    <option value="safe">安全模式：不覆盖姓名</option>
+                    <option value="update_profile">更新学生姓名</option>
+                  </select>
+                )}
                 <input
                   key={fileInputKey}
                   type="file"
@@ -1182,6 +1371,13 @@ export function CoursesPage() {
                   {importing ? "导入中…" : "导入名册"}
                 </button>
               </div>
+            )}
+            {selectedCourse && !selectedCourse.canImportRoster && (
+              <span className="adm-subtle">
+                {selectedCourse.status === "archived"
+                  ? "归档课程不可新增名册"
+                  : "仅管理员或本课程负责教师可导入名册"}
+              </span>
             )}
           </div>
           {!selectedCourse ? (
@@ -1220,6 +1416,81 @@ export function CoursesPage() {
         </section>
       </div>
 
+      {isAdmin && selectedCourse && (
+        <section className="adm-surface">
+          <div className="adm-surface-head">
+            <div>
+              <h2>课程负责教师 · {selectedCourse.code}</h2>
+              <span className="adm-surface-kicker">COURSE TEACHERS</span>
+            </div>
+          </div>
+          <div className="adm-surface-body">
+            {selectedCourse.status !== "archived" && (
+              <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
+                <select
+                  value={teacherUserId}
+                  disabled={courseBusy}
+                  onChange={(event) => setTeacherUserId(event.target.value)}
+                >
+                  {teacherOptions
+                    .filter((option) => !teachers.some((teacher) => teacher.userId === option.id))
+                    .map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.displayName || option.username}（{option.username}）
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={courseBusy || !teacherUserId}
+                  onClick={() => void addCourseTeacher()}
+                >
+                  添加负责教师
+                </button>
+              </div>
+            )}
+            {teachers.length === 0 ? (
+              <div className="adm-empty">该课程尚未分配负责教师，当前只有管理员可以导入名册</div>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>用户名</th>
+                    <th>姓名</th>
+                    <th>课程角色</th>
+                    <th>系统角色</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {teachers.map((teacher) => (
+                    <tr key={teacher.userId}>
+                      <td className="adm-mono">{teacher.username}</td>
+                      <td>{teacher.displayName}</td>
+                      <td><Tag tone="success">课程教师</Tag></td>
+                      <td>{teacher.systemRoles.join(" / ")}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="adm-btn-text"
+                          disabled={courseBusy || selectedCourse.status === "archived"}
+                          onClick={() => void removeCourseTeacher(teacher)}
+                        >
+                          移除
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <p className="adm-subtle" style={{ marginBottom: 0 }}>
+              只有系统教师可以分配为课程负责教师；移除课程教师不改变系统角色，也不删除历史教学数据。移除最后一名教师需要二次确认。
+            </p>
+          </div>
+        </section>
+      )}
+
       {importResult && (
         <section className="adm-surface">
           <div className="adm-surface-head">
@@ -1233,8 +1504,32 @@ export function CoursesPage() {
           </div>
           <div className="adm-surface-body">
             <p className="adm-subtle" style={{ marginTop: 0 }}>
-              新建 {importResult.created.length} 人 · 已存在 {importResult.existing} 人 · 新选课 {importResult.enrolled} 人
+              共 {importResult.total} 行 · 处理 {importResult.processed} 行 · 跳过 {importResult.skipped} 行 · 新建{" "}
+              {importResult.createdCount} 人 · 复用 {importResult.existing} 人 · 新选课 {importResult.enrolled} 人 · 更新姓名{" "}
+              {importResult.updated} 人
             </p>
+            {importResult.conflicts.length > 0 && (
+              <table>
+                <thead>
+                  <tr>
+                    <th>CSV 行号</th>
+                    <th>学号</th>
+                    <th>跳过原因</th>
+                    <th>现有系统角色</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {importResult.conflicts.map((item, index) => (
+                    <tr key={`${item.row}-${item.student_no}-${index}`}>
+                      <td className="adm-row-no">{item.row}</td>
+                      <td className="adm-mono">{item.student_no || "—"}</td>
+                      <td>{rosterConflictText(item.reason)}</td>
+                      <td>{item.existingRoles?.join(" / ") || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
             {importResult.created.length > 0 && (
               <table>
                 <thead>
@@ -1273,6 +1568,9 @@ export function CoursesPage() {
         }
       >
         {dialogError && <Alert>{dialogError}</Alert>}
+        <p className="adm-subtle" style={{ marginTop: 0 }}>
+          新课程将保存为草稿，学生不可见；由管理员启用后才正式开放。
+        </p>
         <div className="adm-form-block">
           <label className="adm-field">
             <span className="adm-field-label">课程代码</span>

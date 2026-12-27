@@ -200,6 +200,42 @@ def get_current_user(
     return user
 
 
+def lock_user(db: Session, user_id) -> User | None:
+    """Lock one user's auth-state row first and return fresh committed state.
+
+    Login, reset-password and admin user updates already take the same
+    ``users`` row lock.  Refresh, logout, logout-all, change-password and
+    terminal launch use this helper so every mutation that can change a
+    user's authentication state is serialized per account before it touches
+    refresh tokens / AuthSessions.  The lock is what makes the 15-second
+    grace period, full revocation and epoch bump atomic.
+    """
+
+    return db.get(User, user_id, with_for_update=True, populate_existing=True)
+
+
+def get_active_auth_session(
+    db: Session,
+    user_id,
+    jti: str,
+    *,
+    now: datetime | None = None,
+) -> AuthSession | None:
+    """Return an unrevoked, unexpired AuthSession for this user and jti."""
+
+    current = now or datetime.now(timezone.utc)
+    return (
+        db.query(AuthSession)
+        .filter(
+            AuthSession.jti == str(jti),
+            AuthSession.user_id == user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > current,
+        )
+        .first()
+    )
+
+
 def require_roles(*allowed: str):
     def dependency(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
         roles = set(user_roles(db, user.id))

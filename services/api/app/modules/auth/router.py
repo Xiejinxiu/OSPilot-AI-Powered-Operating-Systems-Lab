@@ -20,10 +20,12 @@ from ...security import (
     DUMMY_PASSWORD_HASH,
     current_role_set,
     decode_jwt,
+    get_active_auth_session,
     get_current_user,
     get_db,
     hash_password,
     hash_token,
+    lock_user,
     require_roles,
     require_trusted_browser_origin,
     user_roles,
@@ -38,8 +40,10 @@ from .service import (
     bump_session_epoch,
     issue_access_session,
     issue_refresh_token,
+    lock_refresh_token_by_id,
     reissue_access_for_active_session,
     resolve_grace_rotation,
+    resolve_refresh_chain,
     revoke_all_auth_sessions,
     revoke_all_refresh_tokens,
     revoke_auth_sessions_for_refresh,
@@ -121,25 +125,35 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     raw = request.cookies.get(settings.refresh_cookie_name)
     if not raw:
         raise HTTPException(status_code=401, detail="refresh token missing")
-    # Lock the refresh row so two concurrent rotations cannot both observe it
-    # as unrevoked.
-    token = (
+    # Serialize all auth-state transitions for the owning user before locking
+    # the refresh row itself.  Without the user-level lock, logout /
+    # logout-all / change-password racing a rotation can miss the successor
+    # token that the rotation inserts (it is not visible to a statement whose
+    # snapshot started before the rotation committed).  Lock order is
+    # User -> RefreshToken -> AuthSession.
+    hint = (
         db.query(RefreshToken)
         .filter(RefreshToken.token_hash == hash_token(raw))
-        .with_for_update()
         .first()
     )
-    if token is None:
+    if hint is None:
+        raise HTTPException(status_code=401, detail="refresh token invalid")
+    user = lock_user(db, hint.user_id)
+    if user is None:
+        raise HTTPException(status_code=401, detail="user inactive")
+    # Re-read the refresh row only after we hold the user lock.  Any rotation
+    # committed by the previous lock holder is now visible.
+    token = lock_refresh_token_by_id(db, hint.id)
+    if token is None or token.user_id != user.id:
         raise HTTPException(status_code=401, detail="refresh token invalid")
     now = now_utc()
     if token.revoked_at is not None:
-        user = db.get(User, token.user_id)
         resolved = (
             resolve_grace_rotation(db, token, raw, now)
-            if user is not None and user.is_active
+            if user.is_active
             else None
         )
-        if resolved is not None and user is not None:
+        if resolved is not None:
             # A parallel request already rotated this token.  Return the same
             # successor cookie and reuse the access session created by the
             # winning request instead of growing AuthSession rows on every
@@ -178,15 +192,14 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
             result="denied",
         )
         terminate_user_sessions(db, token.user_id)
-        bump_session_epoch(db.get(User, token.user_id))
+        bump_session_epoch(user)
         db.commit()
         raise HTTPException(status_code=401, detail="refresh token reused")
     if as_utc(token.expires_at) <= now:
         token.revoked_at = now
         db.commit()
         raise HTTPException(status_code=401, detail="refresh token expired")
-    user = db.get(User, token.user_id)
-    if user is None or not user.is_active:
+    if not user.is_active:
         raise HTTPException(status_code=401, detail="user inactive")
     new_raw, new_row = rotate_refresh_token(db, user, token, raw)
     roles = user_roles(db, user.id)
@@ -221,32 +234,6 @@ def _payload_user_id(payload: dict) -> uuid.UUID | None:
         return None
 
 
-def _active_bearer_identity(
-    request: Request, db: Session
-) -> tuple[dict, uuid.UUID | None, AuthSession | None]:
-    payload = _bearer_payload(request)
-    if not payload:
-        return {}, None, None
-    user_id = _payload_user_id(payload)
-    jti = payload.get("jti")
-    if user_id is None or not jti:
-        return payload, user_id, None
-    user = db.get(User, user_id)
-    if user is None or not user.is_active:
-        return payload, user_id, None
-    session = (
-        db.query(AuthSession)
-        .filter(
-            AuthSession.jti == str(jti),
-            AuthSession.user_id == user_id,
-            AuthSession.revoked_at.is_(None),
-            AuthSession.expires_at > now_utc(),
-        )
-        .first()
-    )
-    return payload, user_id, session
-
-
 def _auth_jtis_for_refresh(db: Session, refresh_token_id: uuid.UUID) -> list[str]:
     try:
         rows = (
@@ -279,27 +266,51 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
     """
     require_trusted_browser_origin(request)
     raw = request.cookies.get(settings.refresh_cookie_name)
-    token = None
+    token_hint = None
     if raw:
-        token = (
+        token_hint = (
             db.query(RefreshToken)
             .filter(RefreshToken.token_hash == hash_token(raw))
-            .with_for_update()
             .first()
         )
-    _, bearer_user_id, bearer_session = _active_bearer_identity(request, db)
-    cookie_user_id = token.user_id if token is not None else None
+    bearer_payload = _bearer_payload(request)
+    bearer_user_id = _payload_user_id(bearer_payload) if bearer_payload else None
+    cookie_user_id = token_hint.user_id if token_hint is not None else None
     _reject_mismatched_credentials(cookie_user_id, bearer_user_id)
 
-    changed = False
+    lock_user_id = cookie_user_id or bearer_user_id
+    if lock_user_id is None:
+        response.delete_cookie(settings.refresh_cookie_name, path="/api/v1/auth")
+        return {"ok": True}
+    user = lock_user(db, lock_user_id)
+    if user is None:
+        response.delete_cookie(settings.refresh_cookie_name, path="/api/v1/auth")
+        return {"ok": True}
+
+    now = now_utc()
+    token = None
+    if token_hint is not None and token_hint.user_id == user.id:
+        token = lock_refresh_token_by_id(db, token_hint.id)
+    bearer_session = None
+    if bearer_user_id == user.id and user.is_active and bearer_payload:
+        bearer_jti = bearer_payload.get("jti")
+        if bearer_jti:
+            bearer_session = get_active_auth_session(
+                db, user.id, str(bearer_jti), now=now
+            )
+
     audit_user_id = None
     auth_jtis: set[str] = set()
-    if token is not None:
-        auth_jtis.update(_auth_jtis_for_refresh(db, token.id))
-        if token.revoked_at is None:
-            token.revoked_at = now_utc()
-        revoke_auth_sessions_for_refresh(db, token.id)
-        changed = True
+    if token is not None and token.user_id == user.id:
+        # The browser may present the refresh token it had when logout was
+        # clicked while a concurrent refresh has already moved the chain to a
+        # successor.  Revoke the whole chain, not only the stale predecessor.
+        _, chain = resolve_refresh_chain(db, token)
+        for row in chain:
+            if row.revoked_at is None:
+                row.revoked_at = now
+            auth_jtis.update(_auth_jtis_for_refresh(db, row.id))
+            revoke_auth_sessions_for_refresh(db, row.id)
         audit_user_id = token.user_id
     if bearer_session is not None:
         auth_jtis.add(str(bearer_session.jti))
@@ -312,24 +323,26 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
                     RefreshToken.user_id == bearer_session.user_id,
                 )
                 .with_for_update()
+                .populate_existing()
                 .first()
             )
             if refresh is not None:
-                auth_jtis.update(_auth_jtis_for_refresh(db, refresh.id))
-                if refresh.revoked_at is None:
-                    refresh.revoked_at = now_utc()
-                revoke_auth_sessions_for_refresh(db, refresh.id)
+                _, chain = resolve_refresh_chain(db, refresh)
+                for row in chain:
+                    if row.revoked_at is None:
+                        row.revoked_at = now
+                    auth_jtis.update(_auth_jtis_for_refresh(db, row.id))
+                    revoke_auth_sessions_for_refresh(db, row.id)
             else:
                 db.query(AuthSession).filter(
                     AuthSession.id == bearer_session.id,
                     AuthSession.revoked_at.is_(None),
-                ).update({AuthSession.revoked_at: now_utc()}, synchronize_session=False)
+                ).update({AuthSession.revoked_at: now}, synchronize_session=False)
         else:
             db.query(AuthSession).filter(
                 AuthSession.id == bearer_session.id,
                 AuthSession.revoked_at.is_(None),
-            ).update({AuthSession.revoked_at: now_utc()}, synchronize_session=False)
-        changed = True
+            ).update({AuthSession.revoked_at: now}, synchronize_session=False)
         audit_user_id = audit_user_id or bearer_session.user_id
 
     if audit_user_id is not None:
@@ -341,8 +354,9 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
             str(audit_user_id),
             after={"scope": "current"},
         )
-    if changed or audit_user_id is not None:
-        db.commit()
+    # Always commit/close the transaction so the user-level lock is released
+    # promptly, even when the stale credential carried no revocable session.
+    db.commit()
     if audit_user_id is not None and auth_jtis:
         # Only sockets opened by the revoked AuthSession(s) are closed.  The
         # shared lab container itself remains available to other devices.
@@ -356,42 +370,56 @@ def logout_all(request: Request, response: Response, db: Session = Depends(get_d
     """Revoke every refresh token and access session for the account."""
     require_trusted_browser_origin(request)
     raw = request.cookies.get(settings.refresh_cookie_name)
-    cookie_token = None
-    cookie_user_id: uuid.UUID | None = None
+    token_hint = None
     if raw:
-        cookie_token = (
+        token_hint = (
             db.query(RefreshToken)
             .filter(RefreshToken.token_hash == hash_token(raw))
-            .with_for_update()
             .first()
         )
-        if cookie_token is not None:
-            owner = db.get(User, cookie_token.user_id)
-            if (
-                cookie_token.revoked_at is None
-                and as_utc(cookie_token.expires_at) > now_utc()
-                and owner is not None
-                and owner.is_active
-            ):
-                cookie_user_id = cookie_token.user_id
-    _, bearer_user_id, bearer_session = _active_bearer_identity(request, db)
+    bearer_payload = _bearer_payload(request)
+    bearer_user_id = _payload_user_id(bearer_payload) if bearer_payload else None
+    cookie_user_id = token_hint.user_id if token_hint is not None else None
     _reject_mismatched_credentials(cookie_user_id, bearer_user_id)
-    user_id = cookie_user_id
-    if user_id is None and bearer_session is not None:
-        user_id = bearer_session.user_id
-    if user_id is not None:
-        revoke_all_refresh_tokens(db, user_id)
-        revoke_all_auth_sessions(db, user_id)
-        stopped = terminate_user_sessions(db, user_id)
-        user = db.get(User, user_id)
-        if user is not None:
-            bump_session_epoch(user)
+
+    lock_user_id = cookie_user_id or bearer_user_id
+    user = lock_user(db, lock_user_id) if lock_user_id is not None else None
+    action_user = None
+    if user is not None:
+        now = now_utc()
+        cookie_valid = False
+        if token_hint is not None and token_hint.user_id == user.id and user.is_active:
+            token = lock_refresh_token_by_id(db, token_hint.id)
+            if token is not None and as_utc(token.expires_at) > now:
+                # Accept the token currently at the end of the rotation chain.
+                # This is what lets logout-all win against a refresh that
+                # committed while this request was waiting for the user lock,
+                # without treating arbitrary revoked/expired tokens as valid.
+                tip, _ = resolve_refresh_chain(db, token)
+                if tip.revoked_at is None and as_utc(tip.expires_at) > now:
+                    cookie_valid = True
+        bearer_valid = False
+        if bearer_user_id == user.id and user.is_active and bearer_payload:
+            bearer_jti = bearer_payload.get("jti")
+            if bearer_jti:
+                bearer_valid = (
+                    get_active_auth_session(db, user.id, str(bearer_jti), now=now)
+                    is not None
+                )
+        if cookie_valid or bearer_valid:
+            action_user = user
+
+    if action_user is not None:
+        revoke_all_refresh_tokens(db, action_user.id)
+        revoke_all_auth_sessions(db, action_user.id)
+        stopped = terminate_user_sessions(db, action_user.id)
+        bump_session_epoch(action_user)
         audit(
             db,
-            user_id,
+            action_user.id,
             "auth.logout_all",
             "user",
-            str(user_id),
+            str(action_user.id),
             after={"scope": "all", "stoppedSessions": stopped},
         )
     db.commit()
@@ -410,19 +438,31 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)) ->
 @router.post("/api/v1/auth/change-password")
 def change_password(
     payload: ChangePasswordRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    if not verify_password(payload.old_password, user.password_hash):
+    # Serialize with refresh/logout/logout-all/admin updates.  The access
+    # session validated by get_current_user may have been revoked while this
+    # request waited for the lock (for example by a concurrent refresh
+    # rotating the token), so re-check it under the lock before changing the
+    # password.
+    locked = lock_user(db, user.id)
+    if locked is None or not locked.is_active:
+        raise HTTPException(status_code=401, detail="user inactive")
+    jti = getattr(request.state, "access_jti", None)
+    if not jti or get_active_auth_session(db, locked.id, str(jti)) is None:
+        raise HTTPException(status_code=401, detail="access session revoked")
+    if not verify_password(payload.old_password, locked.password_hash):
         raise HTTPException(status_code=400, detail="old password incorrect")
-    user.password_hash = hash_password(payload.new_password)
-    user.must_change_password = False
-    user.updated_at = now_utc()
-    revoke_all_refresh_tokens(db, user.id)
-    revoke_all_auth_sessions(db, user.id)
-    terminate_user_sessions(db, user.id)
-    bump_session_epoch(user)
-    audit(db, user.id, "user.password_changed", "user", str(user.id))
+    locked.password_hash = hash_password(payload.new_password)
+    locked.must_change_password = False
+    locked.updated_at = now_utc()
+    revoke_all_refresh_tokens(db, locked.id)
+    revoke_all_auth_sessions(db, locked.id)
+    terminate_user_sessions(db, locked.id)
+    bump_session_epoch(locked)
+    audit(db, locked.id, "user.password_changed", "user", str(locked.id))
     db.commit()
     return {"ok": True, "reloginRequired": True}
 

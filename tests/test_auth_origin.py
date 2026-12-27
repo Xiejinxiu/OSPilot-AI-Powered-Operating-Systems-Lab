@@ -65,7 +65,7 @@ class _FakeDB:
         self.commits = 0
         self.added = []
 
-    def get(self, model, ident):
+    def get(self, model, ident, **kwargs):
         if model is LabSession:
             return self.session
         if model is User:
@@ -179,6 +179,9 @@ class _SessionQuery:
     def with_for_update(self):
         return self
 
+    def populate_existing(self):
+        return self
+
     def first(self):
         return self.db.rows.get(self.model)
 
@@ -246,6 +249,7 @@ def test_logout_with_bearer_only_revokes_current_refresh_chain(monkeypatch):
         id=refresh_id,
         user_id=user.id,
         revoked_at=None,
+        replaced_by_id=None,
         expires_at=datetime.now(timezone.utc),
     )
     auth_session = SimpleNamespace(

@@ -150,6 +150,50 @@ def rotate_refresh_token(
     return raw, child
 
 
+def lock_refresh_token_by_id(db: Session, refresh_token_id: uuid.UUID) -> RefreshToken | None:
+    """Re-read one refresh row with its row lock and fresh state.
+
+    Callers must already hold the owning user's lock (``security.lock_user``)
+    so the chain cannot move while it is inspected.
+    """
+
+    return (
+        db.query(RefreshToken)
+        .filter(RefreshToken.id == refresh_token_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+
+
+def resolve_refresh_chain(
+    db: Session, token: RefreshToken
+) -> tuple[RefreshToken, list[RefreshToken]]:
+    """Return the chain tip and every token from ``token`` to the tip.
+
+    Rotation links one parent to exactly one successor.  A logout carrying the
+    already-rotated predecessor must revoke the current successor too, so the
+    helper follows ``replaced_by_id`` while holding the user-level lock.  All
+    rows are locked with ``FOR UPDATE``; the linear chain is what lets a
+    concurrent browser logout revoke the session a concurrent refresh minted.
+    """
+
+    chain = [token]
+    seen = {token.id}
+    current = token
+    while current.replaced_by_id is not None:
+        next_id = current.replaced_by_id
+        if next_id in seen:
+            break
+        successor = lock_refresh_token_by_id(db, next_id)
+        if successor is None or successor.user_id != token.user_id:
+            break
+        chain.append(successor)
+        seen.add(successor.id)
+        current = successor
+    return current, chain
+
+
 def resolve_grace_rotation(
     db: Session, token: RefreshToken, incoming_raw: str, now: datetime
 ) -> tuple[RefreshToken, str] | None:

@@ -1,5 +1,6 @@
 # M01 认证与账号安全专项审计报告
 
+- 2026-12-27 补充：PostgreSQL 16 并发测试发现并修复了 refresh 与 logout/logout-all/change-password、terminal launch 与 logout-all 之间的竞态；19 个 PostgreSQL 并发用例全部通过，修复记录见 `docs/implementation/M01认证并发Phase2修复记录-20261227.md`。原 AUD-08/AUD-09 的 Outbox 持久化重试仍属于后续 Phase 3。
 - 日期：2026-12-27
 - 审计基线：`feat/m01-auth-fixes @ 53b906b`（`origin/main` 基线 `e8c7f7b`）
 - 范围：登录、JWT/Refresh、AuthSession、登出、密码重置、Cookie/Origin、终端与容器生命周期

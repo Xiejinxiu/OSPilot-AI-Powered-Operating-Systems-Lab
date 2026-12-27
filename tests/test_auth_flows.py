@@ -376,18 +376,85 @@ def test_logout_rejects_cookie_and_bearer_from_different_users(auth_env):
     assert get_me(auth_env, bob_access).status_code == 200
 
 
-def test_logout_with_stale_refresh_cookie_does_not_revoke_current_session(auth_env):
+def test_logout_with_rotated_refresh_cookie_revokes_successor_chain(auth_env):
     make_user(auth_env, "student1")
     login(auth_env, "student1")
     old_refresh = refresh_cookie(auth_env)
     rotated = refresh(auth_env)
     assert rotated.status_code == 200
     current_access = rotated.json()["accessToken"]
+    current_refresh = refresh_cookie(auth_env)
 
+    # A second device/login is a separate refresh chain and must stay active.
+    second_login = login(auth_env, "student1")
+    assert second_login.status_code == 200
+    other_access = second_login.json()["accessToken"]
+    other_refresh = refresh_cookie(auth_env)
+    assert other_refresh not in {old_refresh, current_refresh}
+
+    # Logout carrying the rotated predecessor must revoke the current successor
+    # of that chain (the race where refresh commits while logout is waiting).
     set_refresh_cookie(auth_env, old_refresh)
     response = auth_env.client.post("/api/v1/auth/logout", headers={"Origin": ORIGIN})
     assert response.status_code == 200
-    assert get_me(auth_env, current_access).status_code == 200
+    assert get_me(auth_env, current_access).status_code == 401
+    assert get_me(auth_env, other_access).status_code == 200
+
+    with auth_env.Session() as db:
+        def row(raw):
+            return (
+                db.query(models.RefreshToken)
+                .filter(models.RefreshToken.token_hash == hash_token(raw))
+                .one()
+            )
+
+        assert row(old_refresh).revoked_at is not None
+        assert row(current_refresh).revoked_at is not None
+        assert row(other_refresh).revoked_at is None
+
+    # The other device's chain remains independently refreshable.
+    set_refresh_cookie(auth_env, other_refresh)
+    still_valid = refresh(auth_env)
+    assert still_valid.status_code == 200
+
+
+def test_logout_all_with_revoked_chain_cookie_has_no_side_effect(auth_env):
+    user_id = make_user(auth_env, "student1")
+    login(auth_env, "student1")
+    old_refresh = refresh_cookie(auth_env)
+    rotated = refresh(auth_env)
+    assert rotated.status_code == 200
+    rotated_refresh = refresh_cookie(auth_env)
+
+    # A second device's chain must survive a logout-all attempt made with a
+    # credential whose own chain was already revoked (not a rotation successor
+    # in an active race).
+    second_login = login(auth_env, "student1")
+    assert second_login.status_code == 200
+    other_access = second_login.json()["accessToken"]
+    other_refresh = refresh_cookie(auth_env)
+
+    set_refresh_cookie(auth_env, rotated_refresh)
+    logged_out = auth_env.client.post("/api/v1/auth/logout", headers={"Origin": ORIGIN})
+    assert logged_out.status_code == 200
+    assert get_me(auth_env, other_access).status_code == 200
+
+    # Both old_refresh and rotated_refresh now belong to a revoked chain.
+    set_refresh_cookie(auth_env, old_refresh)
+    logout_all = auth_env.client.post("/api/v1/auth/logout-all", headers={"Origin": ORIGIN})
+    assert logout_all.status_code == 200
+    assert get_me(auth_env, other_access).status_code == 200
+    with auth_env.Session() as db:
+        assert db.get(models.User, user_id).session_epoch == 0
+        other_row = (
+            db.query(models.RefreshToken)
+            .filter(models.RefreshToken.token_hash == hash_token(other_refresh))
+            .one()
+        )
+        assert other_row.revoked_at is None
+
+    set_refresh_cookie(auth_env, other_refresh)
+    assert refresh(auth_env).status_code == 200
 
 
 def test_logout_is_current_session_and_logout_all_is_account_wide(auth_env, monkeypatch):

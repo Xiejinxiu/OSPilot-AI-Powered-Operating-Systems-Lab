@@ -26,7 +26,7 @@ from ...models import (
     User,
     Workspace,
 )
-from ...security import hash_token
+from ...security import get_active_auth_session, hash_token, lock_user
 from ...services.node_scheduler import release_workspace_node, reserve_workspace_node
 from ...shared.audit import audit
 from ...shared.time import iso, now_utc
@@ -181,7 +181,16 @@ def launch_or_resume_session(
     # Serialize session creation per user; the partial unique index in the
     # database is the final guard against two active sessions for one
     # user/assignment-question combination.
-    db.query(User).filter(User.id == user.id).with_for_update().first()
+    locked_user = lock_user(db, user.id)
+    if locked_user is None or not locked_user.is_active:
+        raise HTTPException(status_code=401, detail="user inactive")
+    # get_current_user validated the access session before this request queued
+    # for the user lock.  A concurrent logout-all / logout / refresh /
+    # password change may have committed while we waited, so re-check the
+    # binding AuthSession under the lock before creating or resuming a sandbox.
+    if get_active_auth_session(db, locked_user.id, auth_jti, now=now_utc()) is None:
+        raise HTTPException(status_code=401, detail="access session revoked")
+    user = locked_user
     session = (
         db.query(LabSession)
         .filter(

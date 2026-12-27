@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 
 import { apiJson, authFetch } from "./api";
+import { SearchInput } from "./ConsoleUI";
 import { AppealsPanel, ExportsPanel, GradesPanel } from "./TeacherGovernance";
 
 type Course = {
@@ -1185,24 +1186,29 @@ export function QuestionBankPanel({
       .reduce((sum, item) => sum + item.points, 0) ?? 0;
 
   const importCard = (
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>题库导入</h3>
-        <p className="muted">
+    <section className="adm-surface import-surface">
+      <div className="adm-surface-head">
+        <div>
+          <h2>导入题目包</h2>
+          <span className="adm-surface-kicker">IMPORT ZIP PACKAGE</span>
+        </div>
+        <span className="adm-subtle">已发布版本只读；导入只创建草稿</span>
+      </div>
+      <div className="import-body">
+        <p className="adm-subtle import-desc">
           上传 zip 题目包。zip 需在顶层包含题目目录（例如 <code>os-sched/question.yaml</code>），
           或直接把 <code>question.yaml</code> 放在 zip 根目录。
         </p>
-        <p className="muted" style={{ marginBottom: 0 }}>
-          已发布版本只读；要修改题面或用例，请先点题目上的“新建草稿版本”。草稿必须先通过校验，并运行
-          golden-run 取得参考解满分后才能发布。
-        </p>
-        <div className="row" style={{ marginTop: 12 }}>
-          <input
-            type="file"
-            accept=".zip,application/zip"
-            style={{ maxWidth: 420 }}
-            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-          />
-          <label className="row" title="仅允许覆盖同 id/version 的草稿版本；已发布版本不可覆盖">
+        <div className="import-controls">
+          <label className="import-file-field">
+            <span>题目包 zip</span>
+            <input
+              type="file"
+              accept=".zip,application/zip"
+              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+            />
+          </label>
+          <label className="import-check" title="仅允许覆盖同 id/version 的草稿版本；已发布版本不可覆盖">
             <input
               type="checkbox"
               checked={replaceDraft}
@@ -1210,11 +1216,15 @@ export function QuestionBankPanel({
             />
             覆盖同版本草稿
           </label>
-          <button disabled={busy || !file} onClick={() => void importQuestions()}>
+          <button type="button" disabled={busy || !file} onClick={() => void importQuestions()}>
             {busy ? "导入中…" : "导入题目包"}
           </button>
         </div>
+        <p className="import-note">
+          已发布版本只读；要修改题面或用例，请先新建草稿版本。草稿必须先通过校验，并运行 golden-run 取得参考解满分后才能发布。
+        </p>
       </div>
+    </section>
   );
   const banners = (
     <>
@@ -1752,52 +1762,228 @@ export function QuestionBankPanel({
   );
 }
 
-export function SubmissionsPanel({ submissions }: { submissions: TeacherSubmission[] }) {
+export function SubmissionsPanel({
+  submissions,
+  loading = false,
+  onRefresh,
+}: {
+  submissions: TeacherSubmission[];
+  loading?: boolean;
+  onRefresh?: () => void | Promise<void>;
+}) {
+  const [keyword, setKeyword] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [expandedId, setExpandedId] = useState("");
+
+  const statusMeta = (status: string): { label: string; tone: string } => {
+    switch (status) {
+      case "done":
+        return { label: "完成", tone: "success" };
+      case "error":
+        return { label: "错误", tone: "danger" };
+      case "timeout":
+        return { label: "超时", tone: "danger" };
+      case "cancelled":
+        return { label: "已取消", tone: "info" };
+      case "running":
+        return { label: "运行中", tone: "primary" };
+      case "preparing":
+        return { label: "准备中", tone: "warning" };
+      case "queued":
+        return { label: "排队中", tone: "warning" };
+      default:
+        return { label: status, tone: "info" };
+    }
+  };
+
+  const filtered = submissions.filter((item) => {
+    const status = item.run?.status ?? "queued";
+    if (statusFilter && status !== statusFilter) return false;
+    const kw = keyword.trim().toLowerCase();
+    if (!kw) return true;
+    return [item.displayName, item.username, item.assignmentQuestionId, item.assignmentId, status, item.run?.errorKind ?? ""]
+      .join(" ")
+      .toLowerCase()
+      .includes(kw);
+  });
+
+  const scoredCount = submissions.filter((item) => item.run?.score != null).length;
+  const compileErrorCount = submissions.filter((item) => Boolean(item.run?.compileError)).length;
+  const activeCount = submissions.filter(
+    (item) => !item.run || ["queued", "preparing", "running"].includes(item.run.status),
+  ).length;
+
   return (
-    <div className="card">
-      <div className="row space">
-        <h3 style={{ margin: 0 }}>提交记录</h3>
-        <span className="muted">共 {submissions.length} 条（最近 200 条）</span>
-      </div>
-      {submissions.length === 0 && <div className="muted" style={{ marginTop: 12 }}>暂无提交。</div>}
-      {submissions.length > 0 && (
-        <table style={{ marginTop: 12 }}>
-          <thead><tr><th>学生</th><th>实验题</th><th>状态</th><th>分数</th><th>尝试</th><th>validation</th></tr></thead>
-          <tbody>
-            {submissions.map((item) => (
-              <tr key={item.submissionId}>
-                <td>{item.displayName}（{item.username}）</td>
-                <td title={item.assignmentQuestionId}>{item.assignmentQuestionId.slice(0, 8)}</td>
-                <td>{item.run?.status ?? "queued"}</td>
-                <td>{item.run?.score ?? "—"} / {item.run?.maxScore ?? "—"}</td>
-                <td>{item.attemptNo}</td>
-                <td>
-                  {item.run?.tests && item.run.tests.length > 0 ? (
-                    <details>
-                      <summary>查看 {item.run.tests.length} 项</summary>
-                      <table>
-                        <thead><tr><th>用例</th><th>状态</th><th>得分</th><th>消息</th></tr></thead>
-                        <tbody>
-                          {item.run.tests.map((test) => (
-                            <tr key={test.testId}>
-                              <td>{test.testId}</td>
-                              <td>{test.status}</td>
-                              <td>{test.points}/{test.maxPoints}</td>
-                              <td>{test.message ?? ""}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </details>
-                  ) : (
-                    <span className="muted">—</span>
-                  )}
-                </td>
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>教学</span><span>SUBMISSIONS</span></div>
+          <h1 className="adm-page-title">提交记录</h1>
+          <p className="adm-page-sub">
+            查看最近 200 条提交的判分状态、分数、编译错误与用例明细；按学生或题目标识快速筛选。
+          </p>
+        </div>
+        <div className="adm-page-actions">
+          {onRefresh && (
+            <button type="button" className="secondary" onClick={() => void onRefresh()}>刷新</button>
+          )}
+        </div>
+      </header>
+
+      <section className="adm-ledger" aria-label="提交概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">提交总数</span>
+          <div className="adm-ledger-figure"><strong>{submissions.length}</strong><span>最近 200 条</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">已出成绩</span>
+          <div className="adm-ledger-figure"><strong>{scoredCount}</strong><span>已有判分结果</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">进行中</span>
+          <div className="adm-ledger-figure"><strong>{activeCount}</strong><span>排队或判分中</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">编译错误</span>
+          <div className="adm-ledger-figure"><strong>{compileErrorCount}</strong><span>含 compileError</span></div>
+        </div>
+      </section>
+
+      <section className="adm-surface">
+        <div className="adm-surface-toolbar">
+          <SearchInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜索学生 / 题目标识 / 状态"
+          />
+          <label className="submission-filter">
+            <span>状态</span>
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="">全部状态</option>
+              <option value="queued">排队中</option>
+              <option value="preparing">准备中</option>
+              <option value="running">运行中</option>
+              <option value="done">完成</option>
+              <option value="error">错误</option>
+              <option value="timeout">超时</option>
+              <option value="cancelled">已取消</option>
+            </select>
+          </label>
+          <div className="adm-toolbar-meta">
+            共 <strong>{filtered.length}</strong> 条
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="adm-empty">正在加载提交记录…</div>
+        ) : filtered.length === 0 ? (
+          <div className="adm-empty">{submissions.length === 0 ? "暂无提交。" : "没有符合条件的提交。"}</div>
+        ) : (
+          <table className="submission-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>学生</th>
+                <th>实验题</th>
+                <th>状态</th>
+                <th>分数</th>
+                <th>尝试</th>
+                <th>提交时间</th>
+                <th>用例</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody>
+              {filtered.map((item, index) => {
+                const meta = statusMeta(item.run?.status ?? "queued");
+                const expanded = expandedId === item.submissionId;
+                return (
+                  <Fragment key={item.submissionId}>
+                    <tr>
+                      <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
+                      <td>
+                        <strong className="adm-cell-title">{item.displayName}</strong>
+                        <span className="adm-mono submission-username">{item.username}</span>
+                      </td>
+                      <td>
+                        <span className="adm-mono" title={item.assignmentQuestionId}>
+                          {item.assignmentQuestionId.slice(0, 8)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`adm-tag adm-tag-${meta.tone}`}>{meta.label}</span>
+                        {item.run?.errorKind && <span className="adm-subtle submission-errkind"> · {item.run.errorKind}</span>}
+                      </td>
+                      <td>
+                        <strong className="submission-score">{item.run?.score ?? "—"}</strong>
+                        <span className="submission-max">/ {item.run?.maxScore ?? "—"}</span>
+                      </td>
+                      <td className="adm-mono">{item.attemptNo}</td>
+                      <td>
+                        {item.createdAt
+                          ? new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })
+                          : "—"}
+                      </td>
+                      <td>
+                        {item.run?.tests && item.run.tests.length > 0 ? (
+                          <button
+                            type="button"
+                            className="submission-detail-toggle"
+                            aria-expanded={expanded}
+                            onClick={() => setExpandedId(expanded ? "" : item.submissionId)}
+                          >
+                            {expanded ? "收起用例" : `查看 ${item.run.tests.length} 项用例`}
+                          </button>
+                        ) : (
+                          <span className="adm-subtle">—</span>
+                        )}
+                      </td>
+                    </tr>
+                    {expanded && item.run && (
+                      <tr className="submission-detail-row">
+                        <td colSpan={8}>
+                          <div className="submission-detail-body">
+                            <div className="submission-detail-title">Validation 明细</div>
+                            {item.run.tests && item.run.tests.length > 0 ? (
+                              <table>
+                                <thead>
+                                  <tr><th>用例</th><th>状态</th><th>得分</th><th>消息</th></tr>
+                                </thead>
+                                <tbody>
+                                  {item.run.tests.map((test) => (
+                                    <tr key={test.testId}>
+                                      <td className="adm-mono">{test.testId}</td>
+                                      <td>{test.status}</td>
+                                      <td className="adm-mono">{test.points}/{test.maxPoints}</td>
+                                      <td>{test.message ?? "—"}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ) : (
+                              <div className="adm-subtle">暂无用例明细。</div>
+                            )}
+                            {item.run.compileError && (
+                              <>
+                                <div className="submission-detail-title">编译错误</div>
+                                <pre className="submission-code-block">{item.run.compileError}</pre>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        <div className="adm-surface-foot">
+          <span className="adm-subtle">
+            显示 {filtered.length} 条提交{filtered.length !== submissions.length ? `（全部 ${submissions.length} 条）` : ""}
+          </span>
+        </div>
+      </section>
     </div>
   );
 }

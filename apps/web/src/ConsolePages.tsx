@@ -172,75 +172,89 @@ export function DashboardPage({
     void load();
   }, []);
 
+  const pageHead = (
+    <header className="adm-page-head">
+      <div>
+        <div className="adm-kicker"><span>工作台</span><span>OVERVIEW</span></div>
+        <h1 className="adm-page-title">运行概览</h1>
+        <p className="adm-page-sub">
+          欢迎回来，{user.displayName || user.username}。查看教学运行数据、判题节点状态与最近实验。
+        </p>
+      </div>
+      <div className="adm-page-actions">
+        <button type="button" className="secondary" onClick={() => void load()}>
+          <Icon name="refresh" size={14} />
+          刷新
+        </button>
+      </div>
+    </header>
+  );
+
   if (loading) {
     return (
-      <Panel title="仪表盘">
-        <Empty text="正在加载仪表盘…" />
-      </Panel>
+      <div className="adm-overview-page">
+        {pageHead}
+        <div className="adm-empty">正在加载仪表盘…</div>
+      </div>
     );
   }
 
   if (!overview) {
     return (
-      <Panel title="仪表盘">
+      <div className="adm-overview-page">
+        {pageHead}
         <Alert>{error || "加载失败"}</Alert>
-        <button type="button" className="secondary" onClick={() => void load()}>
-          重试
-        </button>
-      </Panel>
+        <div>
+          <button type="button" className="secondary" onClick={() => void load()}>
+            重试
+          </button>
+        </div>
+      </div>
     );
   }
 
   const stats = overview.stats;
   const gradePending = (stats.gradeRuns.queued ?? 0) + (stats.gradeRuns.preparing ?? 0) + (stats.gradeRuns.running ?? 0);
-  const cards: { label: string; value: number; hint: string; icon: Parameters<typeof Icon>[0]["name"] }[] = [
+  const cards: { label: string; value: number; hint: string }[] = [
     {
       label: "用户总数",
       value: stats.users.total,
       hint: `启用 ${stats.users.active} 人`,
-      icon: "users",
     },
     {
       label: "课程总数",
       value: stats.courses,
       hint: "当前平台课程",
-      icon: "folder",
     },
     {
       label: "题目总数",
       value: stats.questions.total,
       hint: `已发布版本 ${stats.questions.publishedVersions} · 草稿 ${stats.questions.draftVersions}`,
-      icon: "book",
     },
     {
       label: "实验总数",
       value: stats.experiments.total,
       hint: `已发布 ${stats.experiments.published} · 草稿 ${stats.experiments.draft}`,
-      icon: "flask",
     },
     {
       label: "提交总数",
       value: stats.submissions.total,
       hint: `今日 ${stats.submissions.today} 次`,
-      icon: "file",
     },
     {
       label: "当前会话",
       value: stats.sessions.active,
       hint: `其中 IDE ${stats.sessions.ideActive} 个`,
-      icon: "server",
     },
     {
       label: "运行中判分",
       value: gradePending,
       hint: `已完成 ${stats.gradeRuns.done ?? 0} · 错误 ${stats.gradeRuns.error ?? 0}`,
-      icon: "refresh",
     },
     {
       label: "快照存储",
       value: stats.storage.snapshots,
       hint: formatBytes(stats.storage.snapshotBytes),
-      icon: "package",
     },
   ];
   const visibleCards = isAdmin
@@ -249,21 +263,7 @@ export function DashboardPage({
 
   return (
     <div className="adm-overview-page">
-      <header className="adm-page-head">
-        <div>
-          <div className="adm-kicker"><span>工作台</span><span>OVERVIEW</span></div>
-          <h1 className="adm-page-title">运行概览</h1>
-          <p className="adm-page-sub">
-            欢迎回来，{user.displayName || user.username}。查看教学运行数据、判题节点状态与最近实验。
-          </p>
-        </div>
-        <div className="adm-page-actions">
-          <button type="button" className="secondary" onClick={() => void load()}>
-            <Icon name="refresh" size={14} />
-            刷新
-          </button>
-        </div>
-      </header>
+      {pageHead}
 
       {error && <Alert>{error}</Alert>}
 
@@ -1352,40 +1352,134 @@ export function ConfigPage() {
     }
   };
 
+  let parsedSettings: Record<string, unknown> | null = null;
+  let jsonStatus = "";
+  try {
+    const parsed = JSON.parse(settingsText);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      parsedSettings = parsed as Record<string, unknown>;
+    } else {
+      jsonStatus = "设置必须是 JSON 对象";
+    }
+  } catch (e) {
+    jsonStatus = errorText(e);
+  }
+  const settingKeys = parsedSettings ? Object.keys(parsedSettings) : [];
+
   return (
-    <Panel
-      title="系统配置"
-      extra={
-        <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
-          <Icon name="refresh" size={14} />
-          刷新
-        </button>
-      }
-    >
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>系统</span><span>SETTINGS</span></div>
+          <h1 className="adm-page-title">系统配置</h1>
+          <p className="adm-page-sub">
+            平台级配置以 JSON 对象保存；值为 null 时删除该键，配置修改会写入审计日志。
+          </p>
+        </div>
+        <div className="adm-page-actions">
+          <button type="button" className="secondary" onClick={() => void load()}>
+            <Icon name="refresh" size={14} />
+            刷新
+          </button>
+          <button type="button" disabled={busy || loading || Boolean(jsonStatus)} onClick={() => void save()}>
+            {busy ? "保存中…" : "保存设置"}
+          </button>
+        </div>
+      </header>
+
+      <section className="adm-ledger" aria-label="配置概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">顶层配置键</span>
+          <div className="adm-ledger-figure"><strong>{parsedSettings ? settingKeys.length : "—"}</strong><span>JSON 顶层字段</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">JSON 状态</span>
+          <div className="adm-ledger-figure">
+            <strong className={`is-text ${jsonStatus ? "config-status-error" : "config-status-valid"}`}>{jsonStatus ? "格式错误" : "有效"}</strong>
+            <span>{jsonStatus ? "请先修正语法或结构" : "可直接保存"}</span>
+          </div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">字符数</span>
+          <div className="adm-ledger-figure"><strong>{settingsText.length}</strong><span>当前编辑器内容</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">写入范围</span>
+          <div className="adm-ledger-figure"><strong className="is-text">全局</strong><span>平台级设置</span></div>
+        </div>
+      </section>
+
       {error && <Alert>{error}</Alert>}
       {notice && <Alert kind="success">{notice}</Alert>}
-      <p className="adm-subtle">
-        平台级配置以 JSON 对象保存；值为 <code>null</code> 时删除该键。配置的修改会写入审计日志。
-      </p>
-      {loading ? (
-        <Empty text="正在加载配置…" />
-      ) : (
-        <>
-          <textarea
-            rows={18}
-            value={settingsText}
-            spellCheck={false}
-            style={{ width: "100%", fontFamily: "Consolas, 'Courier New', monospace" }}
-            onChange={(event) => setSettingsText(event.target.value)}
-          />
-          <div className="adm-form-actions">
-            <button type="button" disabled={busy} onClick={() => void save()}>
-              {busy ? "保存中…" : "保存设置"}
-            </button>
+
+      <div className="config-layout">
+        <section className="adm-surface">
+          <div className="adm-surface-head">
+            <div>
+              <h2>平台配置 JSON</h2>
+              <span className="adm-surface-kicker">SETTINGS.JSON</span>
+            </div>
+            <span className={`adm-tag adm-tag-${jsonStatus ? "danger" : "success"}`}>{jsonStatus ? "格式错误" : "有效"}</span>
           </div>
-        </>
-      )}
-    </Panel>
+          <div className="config-editor-body">
+            {loading ? (
+              <div className="adm-empty">正在加载配置…</div>
+            ) : (
+              <>
+                <textarea
+                  rows={20}
+                  className="config-editor"
+                  value={settingsText}
+                  spellCheck={false}
+                  onChange={(event) => setSettingsText(event.target.value)}
+                />
+                {jsonStatus && <div className="config-json-error">{jsonStatus}</div>}
+                <div className="config-editor-foot">
+                  <span className="adm-subtle">值为 null 时删除该键；保存后会立即生效并记录审计日志。</span>
+                  <button type="button" disabled={busy || Boolean(jsonStatus)} onClick={() => void save()}>
+                    {busy ? "保存中…" : "保存设置"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+
+        <aside className="config-side">
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>当前顶层键</h2>
+                <span className="adm-surface-kicker">KEYS</span>
+              </div>
+            </div>
+            <div className="adm-surface-body config-key-list">
+              {settingKeys.length === 0 ? (
+                <span className="adm-subtle">暂无顶层键。</span>
+              ) : (
+                settingKeys.map((key) => (
+                  <code key={key} className="config-key">{key}</code>
+                ))
+              )}
+            </div>
+          </section>
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>编辑说明</h2>
+                <span className="adm-surface-kicker">NOTES</span>
+              </div>
+            </div>
+            <ul className="config-notes">
+              <li>内容必须是 JSON 对象，不能是数组或单个值。</li>
+              <li>将某个键的值设为 <code>null</code>，保存时会删除该键。</li>
+              <li>保存前会在本地校验 JSON 语法与顶层结构。</li>
+              <li>所有修改都会写入审计日志。</li>
+            </ul>
+          </section>
+        </aside>
+      </div>
+    </div>
   );
 }
 
@@ -1495,49 +1589,99 @@ export function ProfilesPage() {
     }
   };
 
+  const activeProfiles = profiles.filter((profile) => profile.status === "active").length;
+  const archivedProfiles = profiles.filter((profile) => profile.status === "archived").length;
+  const codeCount = new Set(profiles.map((profile) => profile.code)).size;
+
   return (
-    <>
-      <Panel
-        title="环境档案"
-        extra={
-          <button type="button" className="adm-btn-small" onClick={() => setDialogOpen(true)}>
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>系统</span><span>ENV PROFILES</span></div>
+          <h1 className="adm-page-title">环境档案</h1>
+          <p className="adm-page-sub">
+            管理终端、IDE 与判分工具链镜像版本；同 code 新建版本会自动归档旧活动版本。
+          </p>
+        </div>
+        <div className="adm-page-actions">
+          <button type="button" className="secondary" onClick={() => void load()}>
+            <Icon name="refresh" size={14} />
+            刷新
+          </button>
+          <button type="button" onClick={() => setDialogOpen(true)}>
             <Icon name="plus" size={14} />
             新建环境档案版本
           </button>
-        }
-      >
-        {error && <Alert>{error}</Alert>}
-        {notice && <Alert kind="success">{notice}</Alert>}
+        </div>
+      </header>
+
+      <section className="adm-ledger" aria-label="环境档案概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">档案版本总数</span>
+          <div className="adm-ledger-figure"><strong>{profiles.length}</strong><span>全部版本</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">活动版本</span>
+          <div className="adm-ledger-figure"><strong>{activeProfiles}</strong><span>当前可用</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">已归档</span>
+          <div className="adm-ledger-figure"><strong>{archivedProfiles}</strong><span>历史版本</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">Profile Code</span>
+          <div className="adm-ledger-figure"><strong>{codeCount}</strong><span>个不同 code</span></div>
+        </div>
+      </section>
+
+      {error && <Alert>{error}</Alert>}
+      {notice && <Alert kind="success">{notice}</Alert>}
+
+      <section className="adm-surface">
+        <div className="adm-surface-head">
+          <div>
+            <h2>环境档案版本</h2>
+            <span className="adm-surface-kicker">PROFILES</span>
+          </div>
+        </div>
         {loading ? (
-          <Empty text="正在加载环境档案…" />
+          <div className="adm-empty">正在加载环境档案…</div>
         ) : profiles.length === 0 ? (
-          <Empty text="暂未配置环境档案" />
+          <div className="adm-empty">暂未配置环境档案</div>
         ) : (
-          <table>
+          <table className="profile-table">
             <thead>
               <tr>
-                <th>code</th>
+                <th>#</th>
+                <th>Code / 名称</th>
                 <th>版本</th>
-                <th>名称</th>
-                <th>终端镜像</th>
-                <th>IDE 镜像</th>
-                <th>判分镜像</th>
                 <th>状态</th>
+                <th>镜像配置</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
-              {profiles.map((profile) => (
+              {profiles.map((profile, index) => (
                 <tr key={profile.id}>
-                  <td><strong>{profile.code}</strong></td>
-                  <td>v{profile.version}</td>
-                  <td>{profile.name}</td>
-                  <td className="adm-mono">{profile.terminalImage}</td>
-                  <td className="adm-mono">{profile.ideImage}</td>
-                  <td className="adm-mono">{profile.toolchainImage}</td>
+                  <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
+                  <td>
+                    <div className="profile-name-block">
+                      <span className="adm-mono profile-code">{profile.code}</span>
+                      <strong className="adm-cell-title">{profile.name}</strong>
+                      {profile.description && <span className="profile-desc">{profile.description}</span>}
+                    </div>
+                  </td>
+                  <td className="adm-mono">v{profile.version}</td>
                   <td><Tag tone={profile.status === "active" ? "success" : "info"}>{statusText(profile.status)}</Tag></td>
                   <td>
-                    {profile.status === "active" && (
+                    <div className="profile-images">
+                      <div><span>终端</span><code>{profile.terminalImage}</code></div>
+                      <div><span>IDE</span><code>{profile.ideImage}</code></div>
+                      <div><span>判分</span><code>{profile.toolchainImage}</code></div>
+                    </div>
+                  </td>
+                  <td>
+                    {profile.status === "active" ? (
                       <button
                         type="button"
                         className="adm-btn-danger-text"
@@ -1546,6 +1690,8 @@ export function ProfilesPage() {
                       >
                         归档
                       </button>
+                    ) : (
+                      <span className="adm-subtle">—</span>
                     )}
                   </td>
                 </tr>
@@ -1553,10 +1699,10 @@ export function ProfilesPage() {
             </tbody>
           </table>
         )}
-        <div className="adm-field-hint" style={{ marginTop: 10 }}>
+        <div className="profile-note">
           同 code 新建版本会自动归档旧活动版本；已发布题目版本继续使用各自冻结的环境快照。
         </div>
-      </Panel>
+      </section>
 
       <Dialog
         open={dialogOpen}
@@ -1591,26 +1737,22 @@ export function ProfilesPage() {
             <input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
           </label>
         </div>
-        <div className="adm-form-block">
+        <div className="adm-form-grid" style={{ marginTop: 16 }}>
           <label className="adm-field">
             <span className="adm-field-label">终端镜像</span>
-            <input value={draft.terminalImage} onChange={(event) => setDraft({ ...draft, terminalImage: event.target.value })} />
+            <input className="adm-mono" value={draft.terminalImage} onChange={(event) => setDraft({ ...draft, terminalImage: event.target.value })} />
           </label>
-        </div>
-        <div className="adm-form-block">
           <label className="adm-field">
             <span className="adm-field-label">IDE 镜像</span>
-            <input value={draft.ideImage} onChange={(event) => setDraft({ ...draft, ideImage: event.target.value })} />
+            <input className="adm-mono" value={draft.ideImage} onChange={(event) => setDraft({ ...draft, ideImage: event.target.value })} />
           </label>
-        </div>
-        <div className="adm-form-block">
           <label className="adm-field">
             <span className="adm-field-label">判分工具链镜像</span>
-            <input value={draft.toolchainImage} onChange={(event) => setDraft({ ...draft, toolchainImage: event.target.value })} />
+            <input className="adm-mono" value={draft.toolchainImage} onChange={(event) => setDraft({ ...draft, toolchainImage: event.target.value })} />
           </label>
         </div>
       </Dialog>
-    </>
+    </div>
   );
 }
 
@@ -1666,84 +1808,146 @@ export function NodesPage() {
     }
   };
 
+  const healthyCount = nodes.filter((node) => node.healthy).length;
+  const fencedCount = nodes.filter((node) => node.fenced).length;
+  const sessionTotal = nodes.reduce((sum, node) => sum + node.sessions, 0);
+  const ideTotal = nodes.reduce((sum, node) => sum + node.ideSessions, 0);
+
   return (
-    <Panel
-      title="判题服务器"
-      extra={
-        <span className="adm-inline-tags">
-          <span className="adm-subtle">每 5 秒自动刷新</span>
-          <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>系统</span><span>JUDGE NODES</span></div>
+          <h1 className="adm-page-title">判题服务器</h1>
+          <p className="adm-page-sub">
+            节点通过服务 token 与平台通信；展示健康、容量与 fence 状态，不显示密钥。
+          </p>
+        </div>
+        <div className="adm-page-actions">
+          <span className="adm-refresh-hint">每 5 秒自动刷新</span>
+          <button type="button" className="secondary" onClick={() => void load()}>
             <Icon name="refresh" size={14} />
             刷新
           </button>
-        </span>
-      }
-    >
+        </div>
+      </header>
+
+      <section className="adm-ledger" aria-label="节点概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">节点总数</span>
+          <div className="adm-ledger-figure"><strong>{nodes.length}</strong><span>已配置节点</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">健康节点</span>
+          <div className="adm-ledger-figure"><strong>{healthyCount}</strong><span>心跳正常</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">已禁用</span>
+          <div className="adm-ledger-figure"><strong>{fencedCount}</strong><span>fenced 节点</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">活跃会话</span>
+          <div className="adm-ledger-figure"><strong>{sessionTotal}</strong><span>其中 IDE {ideTotal} 个</span></div>
+        </div>
+      </section>
+
       {error && <Alert>{error}</Alert>}
       {notice && <Alert kind="success">{notice}</Alert>}
-      <p className="adm-subtle">
-        节点通过服务 token 与平台通信；本页只展示健康、容量和 fence 状态，不显示密钥。
-      </p>
+
       {loading ? (
-        <Empty text="正在检查节点状态…" />
+        <div className="adm-empty">正在检查节点状态…</div>
       ) : nodes.length === 0 ? (
-        <Empty text="未配置节点" />
+        <div className="adm-empty">未配置节点</div>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>节点</th>
-              <th>健康</th>
-              <th>禁用</th>
-              <th>会话</th>
-              <th>IDE 配额</th>
-              <th>容器容量</th>
-              <th>心跳时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {nodes.map((node) => (
-              <tr key={node.nodeId}>
-                <td><strong>{node.nodeId}</strong></td>
-                <td>
-                  <Tag tone={node.healthy ? "success" : "danger"}>{node.healthy ? "正常" : "异常"}</Tag>
-                </td>
-                <td>
-                  {node.fenced ? (
-                    <Tag tone="warning">已禁用{node.fenceReason ? `：${node.fenceReason}` : ""}</Tag>
-                  ) : (
-                    <Tag tone="info">否</Tag>
-                  )}
-                </td>
-                <td>{node.sessions}</td>
-                <td>
-                  {node.ideSessions} / {node.capacity?.ideQuota ?? "—"}
-                </td>
-                <td>
-                  {node.capacity ? `${node.capacity.active} / ${node.capacity.capacity}` : "—"}
-                </td>
-                <td className="adm-subtle">
-                  {node.capacity
-                    ? formatTime(new Date(node.capacity.heartbeat * 1000).toISOString())
-                    : node.error ?? "—"}
-                </td>
-                <td>
+        <div className="node-grid">
+          {nodes.map((node) => {
+            const capacityPercent =
+              node.capacity && node.capacity.capacity > 0
+                ? Math.min(100, Math.round((node.capacity.active / node.capacity.capacity) * 100))
+                : 0;
+            return (
+              <article
+                className={`node-card${node.fenced ? " is-fenced" : ""}${!node.healthy ? " is-unhealthy" : ""}`}
+                key={node.nodeId}
+              >
+                <header className="node-card-head">
+                  <div className="node-title-block">
+                    <span className="adm-mono node-id">{node.nodeId}</span>
+                    <div className="node-tags">
+                      <span className={`adm-tag adm-tag-${node.healthy ? "success" : "danger"}`}>
+                        {node.healthy ? "健康" : "异常"}
+                      </span>
+                      {node.fenced && <span className="adm-tag adm-tag-warning">已禁用</span>}
+                    </div>
+                  </div>
                   <button
                     type="button"
                     className={node.fenced ? "adm-btn-text" : "adm-btn-danger-text"}
                     disabled={busyNode === node.nodeId}
                     onClick={() => void changeFence(node, !node.fenced)}
                   >
-                    {node.fenced ? "解除禁用" : "禁用节点"}
+                    {busyNode === node.nodeId ? "处理中…" : node.fenced ? "解除禁用" : "禁用节点"}
                   </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </header>
+
+                <div className="node-metrics">
+                  <div className="node-metric">
+                    <span>会话</span>
+                    <strong>{node.sessions}</strong>
+                  </div>
+                  <div className="node-metric">
+                    <span>IDE 会话</span>
+                    <strong>
+                      {node.ideSessions}
+                      <small> / {node.capacity?.ideQuota ?? "—"}</small>
+                    </strong>
+                  </div>
+                  <div className="node-metric">
+                    <span>容器容量</span>
+                    <strong>
+                      {node.capacity ? `${node.capacity.active} / ${node.capacity.capacity}` : "—"}
+                    </strong>
+                    {node.capacity && (
+                      <div className="node-capacity-bar">
+                        <span
+                          className={capacityPercent >= 85 ? "high" : ""}
+                          style={{ width: `${capacityPercent}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="node-metric">
+                    <span>心跳时间</span>
+                    <strong className="node-heartbeat">
+                      {node.capacity
+                        ? formatTime(new Date(node.capacity.heartbeat * 1000).toISOString())
+                        : "—"}
+                    </strong>
+                  </div>
+                </div>
+
+                {node.fenced && (
+                  <div className="node-fence-note">
+                    <span className="adm-subtle">fence 原因：</span>
+                    {node.fenceReason ?? "未填写"}
+                  </div>
+                )}
+                {node.error && <div className="node-error-note">{node.error}</div>}
+
+                <footer className="node-card-foot">
+                  <span className="adm-subtle">
+                    {node.capacity
+                      ? `容器 ${node.capacity.active}/${node.capacity.capacity} · IDE ${node.ideSessions}/${node.capacity.ideQuota}`
+                      : "尚未上报容量"}
+                  </span>
+                </footer>
+              </article>
+            );
+          })}
+        </div>
       )}
-    </Panel>
+
+    </div>
   );
 }
 
@@ -2540,43 +2744,145 @@ export function QuestionNewPage({ navigate }: { navigate: Navigate }) {
     }
   };
 
+  const selectedQuestion = questions.find((question) => question.id === selectedId) ?? null;
+  const publishedCount = questions.filter((question) => question.status === "published").length;
+  const versionTotal = questions.reduce((sum, question) => sum + question.versions.length, 0);
+  const draftVersionCount = questions.reduce(
+    (sum, question) => sum + question.versions.filter((version) => version.status === "draft").length,
+    0,
+  );
+
   return (
-    <Panel title="增加题目">
-      <p className="adm-subtle">
-        新题目通过 zip 题目包导入到题库，也可以为已有题目创建新的草稿版本。草稿必须通过校验并完成 golden-run 才能发布。
-      </p>
-      {error && <Alert>{error}</Alert>}
-      {loading ? (
-        <Empty text="正在加载题库…" />
-      ) : (
-        <>
-          <div className="adm-form-block">
-            <label className="adm-field">
-              <span className="adm-field-label">从已有题目新建草稿版本</span>
-              <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
-                {questions.map((question) => (
-                  <option key={question.id} value={question.id}>
-                    {question.title} — {question.slug}（已有 {question.versions.length} 个版本）
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="adm-form-actions">
-            <button type="button" disabled={busy || !selectedId} onClick={() => void createVersion()}>
-              {busy ? "创建中…" : "创建草稿版本"}
-            </button>
-            <button type="button" className="secondary" onClick={() => navigate("/admin/questions/batch")}>
-              <Icon name="upload" size={14} />
-              上传题目包 / 导入题目
-            </button>
-          </div>
-          <p className="adm-field-hint" style={{ marginTop: 12 }}>
-            创建后会进入题目编辑页；可修改题目、用例、rubric，再执行校验和 golden-run。
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>题库</span><span>NEW QUESTION</span></div>
+          <h1 className="adm-page-title">增加题目</h1>
+          <p className="adm-page-sub">
+            新题目通过 zip 题目包导入；也可为已有题目创建新的草稿版本。草稿必须通过校验并完成 golden-run 才能发布。
           </p>
-        </>
-      )}
-    </Panel>
+        </div>
+        <div className="adm-page-actions">
+          <button type="button" className="secondary" onClick={() => navigate("/admin/questions")}>
+            <Icon name="back" size={14} />
+            返回题目列表
+          </button>
+        </div>
+      </header>
+
+      <section className="adm-ledger" aria-label="题库概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">题目总数</span>
+          <div className="adm-ledger-figure"><strong>{questions.length}</strong><span>共享题库</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">已发布题目</span>
+          <div className="adm-ledger-figure"><strong>{publishedCount}</strong><span>可被实验选用</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">草稿版本</span>
+          <div className="adm-ledger-figure"><strong>{draftVersionCount}</strong><span>待校验 / 发布</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">版本总数</span>
+          <div className="adm-ledger-figure"><strong>{versionTotal}</strong><span>全部题目版本</span></div>
+        </div>
+      </section>
+
+      {error && <Alert>{error}</Alert>}
+
+      <div className="qnew-layout">
+        <section className="adm-surface">
+          <div className="adm-surface-head">
+            <div>
+              <h2>新建草稿版本</h2>
+              <span className="adm-surface-kicker">NEW DRAFT VERSION</span>
+            </div>
+            <span className="adm-subtle">基于已有题目创建草稿</span>
+          </div>
+          <div className="adm-surface-body qnew-form">
+            {loading ? (
+              <div className="adm-empty">正在加载题库…</div>
+            ) : questions.length === 0 ? (
+              <div className="adm-empty">题库为空，请通过右侧题目包导入新题。</div>
+            ) : (
+              <>
+                <label className="exp-field">
+                  <span>选择已有题目</span>
+                  <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+                    {questions.map((question) => (
+                      <option key={question.id} value={question.id}>
+                        {question.title} — {question.slug}（已有 {question.versions.length} 个版本）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selectedQuestion && (
+                  <div className="qnew-preview">
+                    <div>
+                      <span className="qnew-preview-label">题目</span>
+                      <strong>{selectedQuestion.title}</strong>
+                    </div>
+                    <div>
+                      <span className="qnew-preview-label">Slug</span>
+                      <span className="adm-mono">{selectedQuestion.slug}</span>
+                    </div>
+                    <div>
+                      <span className="qnew-preview-label">目录</span>
+                      <span>{selectedQuestion.category?.name ?? "未分类"}</span>
+                    </div>
+                    <div>
+                      <span className="qnew-preview-label">版本</span>
+                      <span>{selectedQuestion.versions.length} 个版本</span>
+                    </div>
+                  </div>
+                )}
+                <div className="qnew-actions">
+                  <button type="button" disabled={busy || !selectedId} onClick={() => void createVersion()}>
+                    {busy ? "创建中…" : "创建草稿版本"}
+                  </button>
+                  <span className="adm-subtle">创建后进入题目编辑页，可修改题目、用例与 rubric，再执行校验和 golden-run。</span>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+
+        <aside className="qnew-side">
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>导入题目包</h2>
+                <span className="adm-surface-kicker">IMPORT</span>
+              </div>
+            </div>
+            <div className="adm-surface-body qnew-import-card">
+              <p className="adm-subtle">
+                新题目通过 zip 题目包上传导入；导入只创建草稿，仍需逐题执行校验与 golden-run 后再发布。
+              </p>
+              <button type="button" className="secondary" onClick={() => navigate("/admin/questions/batch")}>
+                <Icon name="upload" size={14} />
+                前往导入题目包
+              </button>
+            </div>
+          </section>
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>发布流程</h2>
+                <span className="adm-surface-kicker">WORKFLOW</span>
+              </div>
+            </div>
+            <ol className="qnew-steps">
+              <li><span>01</span>导入新题包，或基于已有题目创建草稿版本</li>
+              <li><span>02</span>修改题面、用例与 rubric</li>
+              <li><span>03</span>执行校验并运行 golden-run 取得满分</li>
+              <li><span>04</span>发布版本；已发布实验引用该题时自动重判</li>
+            </ol>
+          </section>
+        </aside>
+      </div>
+    </div>
   );
 }
 
@@ -2645,19 +2951,64 @@ export function QuestionBatchPage({ navigate }: { navigate: Navigate }) {
     }
   };
 
+  const publishedVersions = versions.filter(({ version }) => version.status === "published").length;
+  const draftVersions = versions.filter(({ version }) => version.status === "draft").length;
+
   return (
-    <>
-      <div className="adm-pagebar">
-        <button type="button" className="secondary" onClick={() => navigate("/admin/questions")}>
-          <Icon name="back" size={14} />
-          返回题目列表
-        </button>
-        <span className="adm-subtle">导入和导出题目包</span>
-      </div>
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>题库</span><span>IMPORT &amp; EXPORT</span></div>
+          <h1 className="adm-page-title">导入与导出</h1>
+          <p className="adm-page-sub">
+            通过 zip 题目包导入新题或覆盖草稿；导出题目版本用于备份与迁移。
+          </p>
+        </div>
+        <div className="adm-page-actions">
+          <button type="button" className="secondary" onClick={() => navigate("/admin/questions")}>
+            <Icon name="back" size={14} />
+            返回题目列表
+          </button>
+          <button type="button" onClick={() => navigate("/admin/questions/new")}>
+            <Icon name="plus" size={14} />
+            新建草稿版本
+          </button>
+        </div>
+      </header>
+
+      <section className="adm-ledger" aria-label="题库版本概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">题目总数</span>
+          <div className="adm-ledger-figure"><strong>{questions.length}</strong><span>共享题库</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">版本总数</span>
+          <div className="adm-ledger-figure"><strong>{versions.length}</strong><span>含历史版本</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">已发布版本</span>
+          <div className="adm-ledger-figure"><strong>{publishedVersions}</strong><span>可被实验引用</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">草稿版本</span>
+          <div className="adm-ledger-figure"><strong>{draftVersions}</strong><span>待校验 / golden-run</span></div>
+        </div>
+      </section>
+
+      {error && <Alert>{error}</Alert>}
+      {notice && <Alert kind="success">{notice}</Alert>}
+
       <QuestionBankPanel questions={questions} onRefresh={load} importOnly />
-      <Panel
-        title="导出题目包"
-        extra={
+
+      <section className="adm-surface">
+        <div className="adm-surface-head">
+          <div>
+            <h2>导出题目包</h2>
+            <span className="adm-surface-kicker">EXPORT VERSIONS</span>
+          </div>
+          <span className="adm-subtle">导出的 zip 包含该版本的 public/ 与 private/ 资产，操作写入审计日志</span>
+        </div>
+        <div className="adm-surface-toolbar">
           <SearchInput
             value={keyword}
             onChange={(value) => {
@@ -2666,45 +3017,53 @@ export function QuestionBatchPage({ navigate }: { navigate: Navigate }) {
             }}
             placeholder="搜索题目 / 版本"
           />
-        }
-      >
-        {error && <Alert>{error}</Alert>}
-        {notice && <Alert kind="success">{notice}</Alert>}
-        <p className="adm-subtle">
-          导出的 zip 包含该版本的 public/ 与 private/ 资产，用于题目备份和迁移；仅教师/管理员可导出，操作会写入审计日志。
-        </p>
+          <div className="adm-toolbar-meta">
+            共 <strong>{filtered.length}</strong> 个版本
+          </div>
+        </div>
         {loading ? (
-          <Empty text="正在加载题目版本…" />
+          <div className="adm-empty">正在加载题目版本…</div>
         ) : paged.pageRows.length === 0 ? (
-          <Empty text="暂无可导出的题目版本" />
+          <div className="adm-empty">暂无可导出的题目版本</div>
         ) : (
           <table>
             <thead>
               <tr>
+                <th>#</th>
                 <th>题目</th>
-                <th>Slug</th>
                 <th>版本</th>
                 <th>状态</th>
                 <th>满分</th>
-                <th>golden</th>
+                <th>Golden</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
-              {paged.pageRows.map(({ question, version }) => {
+              {paged.pageRows.map(({ question, version }, index) => {
                 const key = `${question.id}:${version.version}`;
+                const goldenLabel =
+                  version.goldenStatus === "passed"
+                    ? "✓ 通过"
+                    : version.goldenStatus === "failed"
+                      ? "× 失败"
+                      : "– 未运行";
+                const goldenTone =
+                  version.goldenStatus === "passed"
+                    ? "success"
+                    : version.goldenStatus === "failed"
+                      ? "danger"
+                      : "info";
                 return (
                   <tr key={key}>
-                    <td>{question.title}</td>
-                    <td className="adm-mono">{question.slug}</td>
-                    <td>v{version.version}</td>
-                    <td><Tag tone={statusTone(version.status)}>{statusText(version.status)}</Tag></td>
-                    <td>{version.maxScore}</td>
+                    <td className="adm-row-no">{String((paged.page - 1) * 10 + index + 1).padStart(2, "0")}</td>
                     <td>
-                      <Tag tone={version.goldenStatus === "passed" ? "success" : version.goldenStatus === "failed" ? "danger" : "info"}>
-                        {version.goldenStatus === "passed" ? "通过" : version.goldenStatus === "failed" ? "失败" : "未运行"}
-                      </Tag>
+                      <strong className="adm-cell-title">{question.title}</strong>
+                      <span className="adm-mono qbatch-slug">{question.slug}</span>
                     </td>
+                    <td><strong className="adm-mono">v{version.version}</strong></td>
+                    <td><Tag tone={statusTone(version.status)}>{statusText(version.status)}</Tag></td>
+                    <td className="adm-mono">{version.maxScore}</td>
+                    <td><span className={`qedit-golden qedit-golden-${goldenTone}`}>{goldenLabel}</span></td>
                     <td>
                       <button
                         type="button"
@@ -2722,15 +3081,11 @@ export function QuestionBatchPage({ navigate }: { navigate: Navigate }) {
             </tbody>
           </table>
         )}
-        <div className="adm-panel-options">
-          <button type="button" className="secondary" onClick={() => navigate("/admin/questions/new")}>
-            <Icon name="plus" size={14} />
-            新建草稿版本
-          </button>
+        <div className="adm-surface-foot">
           <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
         </div>
-      </Panel>
-    </>
+      </section>
+    </div>
   );
 }
 
@@ -2944,49 +3299,124 @@ export function ExperimentNewPage({ navigate }: { navigate: Navigate }) {
     }
   };
 
+  const selectedCourse = courses.find((course) => course.id === courseId) ?? null;
+
   return (
-    <Panel title="创建实验">
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>实验</span><span>NEW EXPERIMENT</span></div>
+          <h1 className="adm-page-title">创建实验</h1>
+          <p className="adm-page-sub">
+            创建草稿实验并设置课程与日程；创建后进入编排页添加题目并发布。
+          </p>
+        </div>
+        <div className="adm-page-actions">
+          <button type="button" className="secondary" onClick={() => navigate("/admin/experiments")}>
+            <Icon name="back" size={14} />
+            返回实验列表
+          </button>
+        </div>
+      </header>
+
       {error && <Alert>{error}</Alert>}
-      <div className="adm-form-grid">
-        <label className="adm-field">
-          <span className="adm-field-label">课程</span>
-          <select value={courseId} onChange={(event) => setCourseId(event.target.value)}>
-            {courses.map((course) => (
-              <option key={course.id} value={course.id}>
-                {course.code} {course.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="adm-field">
-          <span className="adm-field-label">实验标题</span>
-          <input
-            value={title}
-            placeholder="例如：实验2：内存与并发"
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        </label>
-        <label className="adm-field">
-          <span className="adm-field-label">开放时间（可选）</span>
-          <input type="datetime-local" value={opens} onChange={(event) => setOpens(event.target.value)} />
-        </label>
-        <label className="adm-field">
-          <span className="adm-field-label">截止时间（可选）</span>
-          <input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} />
-        </label>
+
+      <div className="exp-new-layout">
+        <section className="adm-surface">
+          <div className="adm-surface-head">
+            <div>
+              <h2>实验信息</h2>
+              <span className="adm-surface-kicker">BASIC INFO</span>
+            </div>
+            <span className="adm-subtle">初始状态为草稿</span>
+          </div>
+          <div className="adm-surface-body exp-new-form">
+            <label className="exp-field">
+              <span>课程</span>
+              <select value={courseId} onChange={(event) => setCourseId(event.target.value)}>
+                {courses.map((course) => (
+                  <option key={course.id} value={course.id}>
+                    {course.code} {course.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="exp-field">
+              <span>实验标题</span>
+              <input
+                value={title}
+                placeholder="例如：实验2：内存与并发"
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </label>
+            <div className="exp-new-row">
+              <label className="exp-field">
+                <span>开放时间（可选）</span>
+                <input type="datetime-local" value={opens} onChange={(event) => setOpens(event.target.value)} />
+              </label>
+              <label className="exp-field">
+                <span>截止时间（可选）</span>
+                <input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} />
+              </label>
+            </div>
+            {selectedCourse && (
+              <div className="exp-new-preview">
+                <div>
+                  <span className="qnew-preview-label">课程</span>
+                  <strong>{selectedCourse.title}</strong>
+                </div>
+                <div>
+                  <span className="qnew-preview-label">代码</span>
+                  <span className="adm-mono">{selectedCourse.code}</span>
+                </div>
+                <div>
+                  <span className="qnew-preview-label">日程</span>
+                  <span>{opens || due ? "已填写日程" : "稍后在编排页设置"}</span>
+                </div>
+              </div>
+            )}
+            <div className="exp-new-actions">
+              <button type="button" disabled={busy || !courses.length} onClick={() => void createExperiment()}>
+                {busy ? "创建中…" : "创建实验"}
+              </button>
+              <button type="button" className="secondary" onClick={() => navigate("/admin/experiments")}>
+                取消
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <aside className="exp-new-side">
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>创建流程</h2>
+                <span className="adm-surface-kicker">WORKFLOW</span>
+              </div>
+            </div>
+            <ol className="exp-new-steps">
+              <li><span>01</span>填写课程、实验标题与开放 / 截止时间</li>
+              <li><span>02</span>进入编排页，从题库添加题目并设置版本与满分</li>
+              <li><span>03</span>确认日程与题目后发布实验，学生端可见</li>
+            </ol>
+          </section>
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>规则说明</h2>
+                <span className="adm-surface-kicker">RULES</span>
+              </div>
+            </div>
+            <ul className="exp-new-rules">
+              <li>创建后是草稿状态，不会出现在学生端。</li>
+              <li>开放前学生列表不可见；截止后不接受新会话和新提交。</li>
+              <li>若同时填写开放与截止时间，截止时间必须晚于开放时间。</li>
+              <li>创建成功后自动跳转到实验编排页。</li>
+            </ul>
+          </section>
+        </aside>
       </div>
-      <div className="adm-field-hint" style={{ marginTop: 10 }}>
-        创建后是草稿状态；进入编辑页后从题库选择题目、设置满分并发布。开放前学生列表不可见，截止后不接受新会话和新提交。
-      </div>
-      <div className="adm-form-actions">
-        <button type="button" disabled={busy || !courses.length} onClick={() => void createExperiment()}>
-          {busy ? "创建中…" : "创建实验"}
-        </button>
-        <button type="button" className="secondary" onClick={() => navigate("/admin/experiments")}>
-          取消
-        </button>
-      </div>
-    </Panel>
+    </div>
   );
 }
 
@@ -3055,29 +3485,25 @@ export function SubmissionsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const load = async () => {
+    setError("");
+    try {
+      setSubmissions(await apiJson<TeacherSubmission[]>("/teacher/submissions"));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    void (async () => {
-      try {
-        setSubmissions(await apiJson<TeacherSubmission[]>("/teacher/submissions"));
-      } catch (e) {
-        setError(errorText(e));
-      } finally {
-        setLoading(false);
-      }
-    })();
+    void load();
   }, []);
 
-  if (loading) {
-    return (
-      <Panel title="提交记录">
-        <Empty text="正在加载提交记录…" />
-      </Panel>
-    );
-  }
   return (
     <>
       {error && <Alert>{error}</Alert>}
-      <SubmissionsPanel submissions={submissions} />
+      <SubmissionsPanel submissions={submissions} loading={loading} onRefresh={load} />
     </>
   );
 }

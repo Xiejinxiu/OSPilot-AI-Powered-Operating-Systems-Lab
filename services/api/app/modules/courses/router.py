@@ -37,7 +37,10 @@ from ...shared.db_errors import is_unique_violation
 from .schemas import CourseTeacherRequest, CreateCourseRequest
 from .service import (
     COURSE_ROLE_TEACHER,
+    COURSE_STATUS_ACTIVE,
     COURSE_STATUS_ARCHIVED,
+    COURSE_STATUS_DRAFT,
+    course_view,
     courses_for_user,
     require_course_roster_import,
 )
@@ -74,7 +77,7 @@ def create_course(
         raise HTTPException(status_code=400, detail="term is too long")
     if db.query(Course.id).filter(Course.code == code).first():
         raise HTTPException(status_code=409, detail="course code already exists")
-    course = Course(code=code, title=title, term=term)
+    course = Course(code=code, title=title, term=term, status=COURSE_STATUS_DRAFT)
     db.add(course)
     try:
         db.flush()
@@ -83,9 +86,65 @@ def create_course(
         if is_unique_violation(exc):
             raise HTTPException(status_code=409, detail="course code already exists") from exc
         raise
-    audit(db, user.id, "course.create", "course", str(course.id), course.id, after={"code": course.code})
+    audit(
+        db,
+        user.id,
+        "course.create",
+        "course",
+        str(course.id),
+        course.id,
+        after={"code": course.code, "status": course.status},
+    )
     db.commit()
-    return {"id": str(course.id), "code": course.code, "title": course.title, "term": course.term}
+    return {
+        "id": str(course.id),
+        "code": course.code,
+        "title": course.title,
+        "term": course.term,
+        "status": course.status,
+    }
+
+
+def _transition_course(course_id: uuid.UUID, target_status: str, actor: User, db: Session) -> dict:
+    course = db.query(Course).filter(Course.id == course_id).with_for_update().first()
+    if course is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    if course.status == target_status:
+        return course_view(db, actor, course)
+    before = course.status
+    course.status = target_status
+    db.flush()
+    action = "course.activate" if target_status == COURSE_STATUS_ACTIVE else "course.archive"
+    audit(
+        db,
+        actor.id,
+        action,
+        "course",
+        str(course.id),
+        course.id,
+        before={"status": before},
+        after={"status": target_status},
+    )
+    db.commit()
+    return course_view(db, actor, course)
+
+
+@router.post("/api/v1/courses/{course_id}/activate")
+def activate_course(
+    course_id: uuid.UUID,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return _transition_course(course_id, COURSE_STATUS_ACTIVE, user, db)
+
+
+@router.post("/api/v1/courses/{course_id}/archive")
+def archive_course(
+    course_id: uuid.UUID,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return _transition_course(course_id, COURSE_STATUS_ARCHIVED, user, db)
 
 
 @router.get("/api/v1/courses/{course_id}/roster")

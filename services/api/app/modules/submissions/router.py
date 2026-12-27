@@ -14,6 +14,7 @@ from ...idempotency import fingerprints_match, request_fingerprint
 from ...models import (
     Assignment,
     AssignmentQuestion,
+    Course,
     GradeRun,
     LabSession,
     SnapshotBlob,
@@ -32,7 +33,7 @@ from ...services.snapshot_service import capture_snapshot, store_snapshot_blob
 from ...shared.audit import audit
 from ...shared.time import as_utc, iso, now_utc
 from ..assignments.rules import current_aqv
-from ..courses.service import course_roles
+from ..courses.service import require_course_activity
 from ..grading.service import build_run_view, create_initial_grade_run, get_latest_run, submission_view
 from .schemas import SubmitRequest
 
@@ -53,8 +54,7 @@ def submit(
     a = db.get(Assignment, aq.assignment_id)
     if not a or a.status != "published":
         raise HTTPException(status_code=404, detail="assignment not found")
-    if not course_roles(db, user.id, a.course_id):
-        raise HTTPException(status_code=403, detail="not enrolled")
+    require_course_activity(db, user, db.get(Course, a.course_id))
     aqv = current_aqv(db, aq)
     if not aqv:
         raise HTTPException(status_code=409, detail="question version unavailable")

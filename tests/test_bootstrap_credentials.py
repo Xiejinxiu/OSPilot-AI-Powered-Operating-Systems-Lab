@@ -110,7 +110,10 @@ def test_bootstrap_main_creates_accounts_once_and_keeps_credentials_private(
             assert verify_password(passwords["teacher"], users["teacher"].password_hash)
             assert verify_password(passwords["student"], users["student1"].password_hash)
             assert verify_password(passwords["student"], users["student2"].password_hash)
-            assert db.query(models.Course).filter(models.Course.code == "OS101").count() == 1
+            bootstrap_course = (
+                db.query(models.Course).filter(models.Course.code == "OS101").one()
+            )
+            assert bootstrap_course.status == "draft"
             assert db.query(models.Enrollment).count() == 3
             hashes = {name: user.password_hash for name, user in users.items()}
 

@@ -27,6 +27,7 @@ from ...models import (
     Assignment,
     AssignmentQuestion,
     AuthSession,
+    Course,
     LabSession,
     SessionProcess,
     User,
@@ -43,7 +44,7 @@ from ...security import (
 from ...shared.audit import audit
 from ...shared.time import as_utc, iso, now_utc
 from ..assignments.rules import current_aqv
-from ..courses.service import course_roles
+from ..courses.service import require_course_activity
 from .constants import TERMINAL_READY_STATES
 from .schemas import SessionRequest, WorkspaceFileWriteRequest, WorkspaceRunRequest
 from .service import launch_or_resume_session, session_view
@@ -75,8 +76,7 @@ def create_session(
     a = db.get(Assignment, aq.assignment_id)
     if not a or a.status != "published":
         raise HTTPException(status_code=404, detail="assignment not found")
-    if not course_roles(db, user.id, a.course_id):
-        raise HTTPException(status_code=403, detail="not enrolled")
+    require_course_activity(db, user, db.get(Course, a.course_id))
     aqv = current_aqv(db, aq)
     if not aqv:
         raise HTTPException(status_code=409, detail="assignment question has no published version")
@@ -295,6 +295,7 @@ def resume_session(
     a = db.get(Assignment, session.assignment_id)
     if not aq or not a or a.status != "published":
         raise HTTPException(status_code=404, detail="assignment not found")
+    require_course_activity(db, user, db.get(Course, a.course_id))
     aqv = current_aqv(db, aq)
     if not aqv:
         raise HTTPException(status_code=409, detail="assignment question has no published version")

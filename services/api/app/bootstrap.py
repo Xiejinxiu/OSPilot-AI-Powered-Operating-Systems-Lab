@@ -74,7 +74,7 @@ def main() -> None:
 
         course = db.query(Course).filter(Course.code == course_code).first()
         if course is None:
-            course = Course(code=course_code, title=course_title)
+            course = Course(code=course_code, title=course_title, status="draft")
             db.add(course)
             db.flush()
         ensure_enrollment(db, course, teacher, "teacher")

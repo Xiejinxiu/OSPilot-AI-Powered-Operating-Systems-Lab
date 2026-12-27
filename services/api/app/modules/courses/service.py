@@ -100,10 +100,10 @@ def can_publish_course_content(course: Course) -> bool:
 def require_course_activity(db: Session, user: User, course: Course | None) -> None:
     if course is None:
         raise HTTPException(status_code=404, detail="course not found")
-    if course.status != COURSE_STATUS_ACTIVE:
-        raise HTTPException(status_code=409, detail="course is not active")
     if COURSE_ROLE_STUDENT not in course_roles(db, user.id, course.id):
         raise HTTPException(status_code=403, detail="not enrolled")
+    if course.status != COURSE_STATUS_ACTIVE:
+        raise HTTPException(status_code=409, detail="course is not active")
 
 
 def require_course_content_editable(course: Course) -> None:

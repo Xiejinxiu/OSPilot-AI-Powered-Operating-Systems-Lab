@@ -52,6 +52,8 @@ TABLES = [
     models.AuthSession.__table__,
     models.Course.__table__,
     models.Enrollment.__table__,
+    models.Assignment.__table__,
+    models.AssignmentQuestion.__table__,
     models.AuditLog.__table__,
     models.LabSession.__table__,
     models.SandboxInstance.__table__,
@@ -321,9 +323,11 @@ def test_course_create_validation_and_visibility(m02_env):
     assert first.json()["code"] == "OS101"
     assert first.json()["title"] == "Operating Systems"
     assert first.json()["term"] == DEFAULT_TERM
+    assert first.json()["status"] == "draft"
     first_id = first.json()["id"]
     second = create_course(env, admin_token, "OS102", "Distributed Systems", "2026-2027-2")
     assert second.status_code == 200
+    assert second.json()["status"] == "draft"
     second_id = second.json()["id"]
 
     duplicate = create_course(env, admin_token, " OS101 ", "Duplicate", DEFAULT_TERM)
@@ -341,6 +345,13 @@ def test_course_create_validation_and_visibility(m02_env):
     assert teacher_create.status_code == 403
     assert create_course(env, student1_token, "OS202", "Student Course").status_code == 403
 
+    for course_id in (first_id, second_id):
+        activated = env.client.post(
+            f"/api/v1/courses/{course_id}/activate",
+            headers=bearer(admin_token),
+        )
+        assert activated.status_code == 200
+        assert activated.json()["status"] == "active"
     enroll(env, first_id, teacher_id, "teacher")
     enroll(env, first_id, student1_id, "student")
     enroll(env, second_id, student2_id, "student")
@@ -834,3 +845,215 @@ def test_roster_import_unexpected_error_rolls_back_and_classifies_db_errors(m02_
     assert is_unique_violation(unique) is True
     assert is_unique_violation(foreign_key) is False
     assert is_unique_violation(sqlite_not_null) is False
+
+
+def test_course_lifecycle_draft_archive_restore_and_student_activity_boundaries(m02_env):
+    env = m02_env
+    ensure_roles(env, ["student", "teacher", "admin"])
+    admin_id = make_user(env, "admin1", roles=("admin",))
+    teacher_id = make_user(env, "teacher1", roles=("teacher",))
+    student_id = make_user(env, "student1")
+    with env.Session() as db:
+        db.add(
+            models.Course(
+                code="LEGACY",
+                title="Legacy Active Course",
+                term=DEFAULT_TERM,
+                status="active",
+            )
+        )
+        db.commit()
+    admin_token = login(env, "admin1").json()["accessToken"]
+    teacher_token = login(env, "teacher1").json()["accessToken"]
+    student_token = login(env, "student1").json()["accessToken"]
+
+    created = create_course(env, admin_token, "OS101", "Operating Systems")
+    assert created.status_code == 200
+    assert created.json()["status"] == "draft"
+    course_id = created.json()["id"]
+    enroll(env, course_id, student_id, "student")
+    assigned = env.client.post(
+        f"/api/v1/courses/{course_id}/teachers",
+        headers={**bearer(admin_token), "Content-Type": "application/json"},
+        json={"userId": str(teacher_id)},
+    )
+    assert assigned.status_code == 200
+
+    # Existing active courses are untouched, and a fresh course cannot be
+    # created as active by supplying a status field.
+    admin_courses = env.client.get("/api/v1/courses", headers=bearer(admin_token)).json()
+    by_code = {row["code"]: row for row in admin_courses}
+    assert by_code["LEGACY"]["status"] == "active"
+    assert by_code["OS101"]["status"] == "draft"
+    bypass = env.client.post(
+        "/api/v1/courses",
+        headers={**bearer(admin_token), "Content-Type": "application/json"},
+        json={"code": "BYPASS", "title": "Bypass", "status": "active"},
+    )
+    if bypass.status_code == 200:
+        assert bypass.json()["status"] == "draft"
+
+    for token in (teacher_token, student_token):
+        assert env.client.post(
+            f"/api/v1/courses/{course_id}/activate", headers=bearer(token)
+        ).status_code == 403
+        assert env.client.post(
+            f"/api/v1/courses/{course_id}/archive", headers=bearer(token)
+        ).status_code == 403
+
+    # Draft courses are invisible to students in both course entry points.
+    assert "OS101" not in {
+        row["code"]
+        for row in env.client.get("/api/v1/courses", headers=bearer(student_token)).json()
+    }
+    assert "OS101" not in {
+        row["code"]
+        for row in env.client.get("/api/v1/me", headers=bearer(student_token)).json()["courses"]
+    }
+    # Teachers retain global read access and the assigned teacher can prepare
+    # a draft roster; creating teaching content in a draft is allowed.
+    teacher_view = {
+        row["code"]: row
+        for row in env.client.get("/api/v1/courses", headers=bearer(teacher_token)).json()
+    }
+    assert teacher_view["OS101"]["status"] == "draft"
+    assert teacher_view["OS101"]["canImportRoster"] is True
+    draft_import = env.client.post(
+        f"/api/v1/courses/{course_id}/roster/import",
+        headers=bearer(teacher_token),
+        files={"file": ("roster.csv", b"student_no,name\nS777,Draft Student\n", "text/csv")},
+    )
+    assert draft_import.status_code == 200
+    assert draft_import.json()["createdCount"] == 1
+    draft_assignment = env.client.post(
+        "/api/v1/teacher/assignments",
+        headers={**bearer(teacher_token), "Content-Type": "application/json"},
+        json={"courseId": course_id, "title": "Draft Preparation"},
+    )
+    assert draft_assignment.status_code == 200
+
+    # A published assignment inside a draft course is still not readable or
+    # operable by students through direct APIs.
+    with env.Session() as db:
+        published = models.Assignment(
+            course_id=uuid.UUID(course_id),
+            title="Published While Draft",
+            status="published",
+            created_by=admin_id,
+        )
+        db.add(published)
+        db.flush()
+        aq = models.AssignmentQuestion(
+            assignment_id=published.id,
+            ordinal=0,
+            status="active",
+        )
+        db.add(aq)
+        db.commit()
+        published_id = str(published.id)
+        aq_id = str(aq.id)
+
+    assert published_id not in {
+        row["id"]
+        for row in env.client.get("/api/v1/assignments", headers=bearer(student_token)).json()
+    }
+    assert env.client.get(
+        f"/api/v1/assignments/{published_id}", headers=bearer(student_token)
+    ).status_code == 403
+    blocked_session = env.client.post(
+        f"/api/v1/assignment-questions/{aq_id}/sessions",
+        headers=bearer(student_token),
+    )
+    assert blocked_session.status_code == 409
+    assert blocked_session.json()["detail"] == "course is not active"
+    blocked_submit = env.client.post(
+        "/api/v1/submissions",
+        headers={**bearer(student_token), "Content-Type": "application/json"},
+        json={
+            "assignmentQuestionId": aq_id,
+            "labSessionId": str(uuid.uuid4()),
+            "idempotencyKey": "draft-course-submit",
+        },
+    )
+    assert blocked_submit.status_code == 409
+    assert blocked_submit.json()["detail"] == "course is not active"
+
+    activated = env.client.post(
+        f"/api/v1/courses/{course_id}/activate", headers=bearer(admin_token)
+    )
+    assert activated.status_code == 200
+    assert activated.json()["status"] == "active"
+    assert "OS101" in {
+        row["code"]
+        for row in env.client.get("/api/v1/courses", headers=bearer(student_token)).json()
+    }
+    assert published_id in {
+        row["id"]
+        for row in env.client.get("/api/v1/assignments", headers=bearer(student_token)).json()
+    }
+    assert env.client.get(
+        f"/api/v1/assignments/{published_id}", headers=bearer(student_token)
+    ).status_code == 200
+
+    assert env.client.post(
+        f"/api/v1/courses/{course_id}/archive", headers=bearer(admin_token)
+    ).json()["status"] == "archived"
+    # Archived courses keep historical reads but reject new enrollment activity,
+    # content creation, session creation and submissions.
+    archived_courses = env.client.get("/api/v1/courses", headers=bearer(student_token)).json()
+    archived_by_code = {row["code"]: row for row in archived_courses}
+    assert archived_by_code["OS101"]["status"] == "archived"
+    assert published_id in {
+        row["id"]
+        for row in env.client.get("/api/v1/assignments", headers=bearer(student_token)).json()
+    }
+    assert env.client.get(
+        f"/api/v1/assignments/{published_id}", headers=bearer(student_token)
+    ).status_code == 200
+    archived_session = env.client.post(
+        f"/api/v1/assignment-questions/{aq_id}/sessions",
+        headers=bearer(student_token),
+    )
+    assert archived_session.status_code == 409
+    assert archived_session.json()["detail"] == "course is not active"
+    archived_submit = env.client.post(
+        "/api/v1/submissions",
+        headers={**bearer(student_token), "Content-Type": "application/json"},
+        json={
+            "assignmentQuestionId": aq_id,
+            "labSessionId": str(uuid.uuid4()),
+            "idempotencyKey": "archived-course-submit",
+        },
+    )
+    assert archived_submit.status_code == 409
+    assert env.client.post(
+        f"/api/v1/courses/{course_id}/roster/import",
+        headers=bearer(teacher_token),
+        files={"file": ("roster.csv", b"student_no,name\nS888,Archived Denied\n", "text/csv")},
+    ).status_code == 409
+    assert env.client.post(
+        "/api/v1/teacher/assignments",
+        headers={**bearer(teacher_token), "Content-Type": "application/json"},
+        json={"courseId": course_id, "title": "Archived Preparation"},
+    ).status_code == 409
+    with env.Session() as db:
+        assert db.query(models.User).filter(models.User.username == "S888").first() is None
+
+    # Explicit administrator restore only changes the status; no account or
+    # session data is recreated as a side effect.
+    restored = env.client.post(
+        f"/api/v1/courses/{course_id}/activate", headers=bearer(admin_token)
+    )
+    assert restored.status_code == 200
+    assert restored.json()["status"] == "active"
+    assert env.client.delete(
+        f"/api/v1/courses/{course_id}", headers=bearer(admin_token)
+    ).status_code in {404, 405}
+    with env.Session() as db:
+        actions = {
+            row[0]
+            for row in db.query(models.AuditLog.action)
+            .filter(models.AuditLog.course_id == uuid.UUID(course_id))
+            .all()
+        }
+        assert {"course.create", "course.activate", "course.archive"}.issubset(actions)

@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -33,9 +34,11 @@ def _compile_uuid(element, compiler, **kw):
 
 
 from app import models  # noqa: E402
+import app.modules.courses.router as courses_router  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.main import app  # noqa: E402
 from app.security import get_db, hash_password  # noqa: E402
+from app.shared.db_errors import is_unique_violation  # noqa: E402
 
 ORIGIN = "http://testserver"
 PASSWORD = "password123"
@@ -434,14 +437,22 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
     assert first.status_code == 200
     first_body = first.json()
     assert [row["username"] for row in first_body["created"]] == ["S001"]
-    assert first_body["existing"] == 2
+    assert first_body["createdCount"] == 1
+    assert first_body["total"] == 3
+    assert first_body["processed"] == 2
+    assert first_body["skipped"] == 1
+    assert first_body["existing"] == 1
     assert first_body["enrolled"] == 2
+    assert first_body["updated"] == 0
+    assert first_body["conflicts"] == [
+        {"row": 3, "student_no": "S001", "reason": "duplicate_student_no_in_file"}
+    ]
     initial_password = first_body["created"][0]["initialPassword"]
     assert len(initial_password) >= 8
 
     with env.Session() as db:
         alice = db.query(models.User).filter(models.User.username == "S001").one()
-        assert alice.display_name == "Alice Updated"
+        assert alice.display_name == "Alice"
         assert alice.must_change_password is True
         assert (
             db.query(models.UserRole)
@@ -457,7 +468,7 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
             == 1
         )
         existing = db.get(models.User, existing_id)
-        assert existing.display_name == "Existing Updated"
+        assert existing.display_name == "Old Name"
         assert existing.must_change_password is False
 
     # The first login with the generated password still forces a password change.
@@ -477,8 +488,13 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
     assert second.status_code == 200
     second_body = second.json()
     assert second_body["created"] == []
-    assert second_body["existing"] == 3
+    assert second_body["createdCount"] == 0
+    assert second_body["total"] == 3
+    assert second_body["processed"] == 2
+    assert second_body["skipped"] == 1
+    assert second_body["existing"] == 2
     assert second_body["enrolled"] == 0
+    assert second_body["updated"] == 0
     with env.Session() as db:
         assert db.query(models.User).filter(models.User.username == "S001").count() == 1
         assert (
@@ -638,3 +654,183 @@ def test_course_teacher_assignment_and_last_teacher_guard(m02_env):
             .role
             == "student"
         )
+
+
+def test_roster_import_conflicts_and_safe_update_modes(m02_env):
+    env = m02_env
+    ensure_roles(env, ["student", "teacher", "admin"])
+    make_user(env, "admin1", roles=("admin",))
+    teacher_id = make_user(env, "teacher1", roles=("teacher",))
+    make_user(env, "teacher3", roles=("teacher",))
+    make_user(env, "INACTIVE", active=False)
+    existing_id = make_user(env, "S100")
+    s300_id = make_user(env, "S300")
+    with env.Session() as db:
+        db.get(models.User, existing_id).display_name = "Original Name"
+        db.commit()
+    admin_token = login(env, "admin1").json()["accessToken"]
+    teacher_token = login(env, "teacher1").json()["accessToken"]
+    course_response = create_course(env, admin_token, "OS101", "Operating Systems")
+    course_id = course_response.json()["id"]
+    enroll(env, course_id, teacher_id, "teacher")
+    enroll(env, course_id, s300_id, "teacher")
+
+    csv_body = (
+        "student_no,name\n"
+        "S001,Alice\n"
+        "admin1,Changed Admin\n"
+        "teacher1,Changed Teacher\n"
+        "INACTIVE,Changed Inactive\n"
+        "S100,Safe Rename\n"
+        "S100,Duplicate Again\n"
+        "S200,\n"
+        ",Missing Number\n"
+        "S201,Extra Good\n"
+        "S300,Hacked Course Teacher\n"
+    ).encode("utf-8")
+
+    def import_roster(token, body=csv_body, mode=None):
+        data = {"mode": mode} if mode is not None else None
+        return env.client.post(
+            f"/api/v1/courses/{course_id}/roster/import",
+            headers=bearer(token),
+            files={"file": ("roster.csv", body, "text/csv")},
+            data=data,
+        )
+
+    first = import_roster(teacher_token)
+    assert first.status_code == 200
+    body = first.json()
+    assert body["total"] == 10
+    assert body["processed"] == 3
+    assert body["skipped"] == 7
+    assert body["total"] == body["processed"] + body["skipped"]
+    assert body["createdCount"] == 2
+    assert [row["username"] for row in body["created"]] == ["S001", "S201"]
+    assert body["existing"] == 1
+    assert body["enrolled"] == 3
+    assert body["updated"] == 0
+    reasons = {(item["row"], item["student_no"]): item["reason"] for item in body["conflicts"]}
+    assert reasons[(3, "admin1")] == "existing_non_student_account"
+    assert reasons[(4, "teacher1")] == "existing_non_student_account"
+    assert reasons[(5, "INACTIVE")] == "account_inactive"
+    assert reasons[(7, "S100")] == "duplicate_student_no_in_file"
+    assert reasons[(8, "S200")] == "missing_name"
+    assert reasons[(9, "")] == "missing_student_no"
+    assert reasons[(11, "S300")] == "existing_non_student_enrollment"
+    admin_conflict = next(item for item in body["conflicts"] if item["student_no"] == "admin1")
+    assert admin_conflict["existingRoles"] == ["admin"]
+
+    with env.Session() as db:
+        admin = db.query(models.User).filter(models.User.username == "admin1").one()
+        teacher = db.query(models.User).filter(models.User.username == "teacher1").one()
+        inactive = db.query(models.User).filter(models.User.username == "INACTIVE").one()
+        assert admin.display_name == "admin1"
+        assert teacher.display_name == "teacher1"
+        assert inactive.display_name == "INACTIVE"
+        assert inactive.is_active is False
+        assert (
+            db.query(models.UserRole)
+            .join(models.Role, models.Role.id == models.UserRole.role_id)
+            .filter(models.UserRole.user_id == teacher.id, models.Role.code == "student")
+            .count()
+            == 0
+        )
+        assert (
+            db.query(models.Enrollment)
+            .filter(
+                models.Enrollment.course_id == uuid.UUID(course_id),
+                models.Enrollment.user_id.in_([admin.id, inactive.id]),
+            )
+            .count()
+            == 0
+        )
+        assert (
+            db.query(models.Enrollment)
+            .filter(
+                models.Enrollment.course_id == uuid.UUID(course_id),
+                models.Enrollment.user_id == teacher.id,
+            )
+            .one()
+            .role
+            == "teacher"
+        )
+        assert db.get(models.User, existing_id).display_name == "Original Name"
+        assert (
+            db.query(models.Enrollment)
+            .filter(
+                models.Enrollment.course_id == uuid.UUID(course_id),
+                models.Enrollment.user_id == s300_id,
+            )
+            .one()
+            .role
+            == "teacher"
+        )
+
+    # Administrators may explicitly choose to update pure-student profiles.
+    admin_update = import_roster(
+        admin_token,
+        b"student_no,name\nS100,Admin Rename\nS001,Alice Admin Rename\nadmin1,Try Rename\n",
+        "update_profile",
+    )
+    assert admin_update.status_code == 200
+    update_body = admin_update.json()
+    assert update_body["total"] == 3
+    assert update_body["processed"] == 2
+    assert update_body["skipped"] == 1
+    assert update_body["updated"] == 2
+    assert update_body["existing"] == 2
+    assert update_body["enrolled"] == 0
+    with env.Session() as db:
+        assert db.get(models.User, existing_id).display_name == "Admin Rename"
+        assert db.query(models.User).filter(models.User.username == "S001").one().display_name == "Alice Admin Rename"
+        assert db.query(models.User).filter(models.User.username == "admin1").one().display_name == "admin1"
+
+    # Teachers cannot use update_profile, and safe mode never overwrites names.
+    denied = import_roster(
+        teacher_token,
+        b"student_no,name\nS100,Teacher Rename\n",
+        "update_profile",
+    )
+    assert denied.status_code == 403
+    safe_again = import_roster(teacher_token, b"student_no,name\nS100,Teacher Safe Rename\n")
+    assert safe_again.status_code == 200
+    assert safe_again.json()["processed"] == 1
+    assert safe_again.json()["updated"] == 0
+    assert import_roster(teacher_token, mode="overwrite_all").status_code == 400
+    with env.Session() as db:
+        assert db.get(models.User, existing_id).display_name == "Admin Rename"
+
+
+def test_roster_import_unexpected_error_rolls_back_and_classifies_db_errors(m02_env, monkeypatch):
+    env = m02_env
+    ensure_roles(env, ["student", "teacher", "admin"])
+    make_user(env, "admin1", roles=("admin",))
+    admin_token = login(env, "admin1").json()["accessToken"]
+    course_response = create_course(env, admin_token, "OS101", "Operating Systems")
+    course_id = course_response.json()["id"]
+
+    original_audit = courses_router.audit
+
+    def failing_audit(db, actor_id, action, resource_type, resource_id, course_id=None, **kwargs):
+        if action == "roster.import":
+            raise RuntimeError("audit storage unavailable")
+        return original_audit(db, actor_id, action, resource_type, resource_id, course_id, **kwargs)
+
+    monkeypatch.setattr(courses_router, "audit", failing_audit)
+    with pytest.raises(RuntimeError):
+        env.client.post(
+            f"/api/v1/courses/{course_id}/roster/import",
+            headers=bearer(admin_token),
+            files={"file": ("roster.csv", b"student_no,name\nS999,Rollback User\n", "text/csv")},
+        )
+    with env.Session() as db:
+        assert db.query(models.User).filter(models.User.username == "S999").first() is None
+        assert db.query(models.Enrollment).filter(models.Enrollment.course_id == uuid.UUID(course_id)).count() == 0
+
+    unique = IntegrityError("insert", {}, SimpleNamespace(sqlstate="23505"))
+    foreign_key = IntegrityError("insert", {}, SimpleNamespace(sqlstate="23503"))
+    sqlite_not_null = IntegrityError("insert", {}, SimpleNamespace(sqlite_errorcode=1299))
+    assert is_unique_violation(unique) is True
+    assert is_unique_violation(foreign_key) is False
+    assert is_unique_violation(sqlite_not_null) is False

@@ -9,6 +9,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Form,
     HTTPException,
     Query,
     UploadFile,
@@ -24,6 +25,7 @@ from ...models import (
     UserRole,
 )
 from ...security import (
+    current_role_set,
     get_current_user,
     get_db,
     hash_password,
@@ -31,6 +33,7 @@ from ...security import (
     user_roles,
 )
 from ...shared.audit import audit
+from ...shared.db_errors import is_unique_violation
 from .schemas import CourseTeacherRequest, CreateCourseRequest
 from .service import (
     COURSE_ROLE_TEACHER,
@@ -51,18 +54,6 @@ def _required_text(value: str | None, field: str, max_length: int) -> str:
     if len(cleaned) > max_length:
         raise HTTPException(status_code=400, detail=f"{field} is too long")
     return cleaned
-
-
-def _flush_roster(db: Session) -> None:
-    """Flush a roster row, turning concurrent-import conflicts into a retryable 409."""
-    try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="roster changed during import; retry the import",
-        ) from exc
 
 
 @router.get("/api/v1/courses")
@@ -89,7 +80,9 @@ def create_course(
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="course code already exists") from exc
+        if is_unique_violation(exc):
+            raise HTTPException(status_code=409, detail="course code already exists") from exc
+        raise
     audit(db, user.id, "course.create", "course", str(course.id), course.id, after={"code": course.code})
     db.commit()
     return {"id": str(course.id), "code": course.code, "title": course.title, "term": course.term}
@@ -262,6 +255,7 @@ def remove_course_teacher(
 async def import_roster(
     course_id: uuid.UUID,
     file: UploadFile = File(...),
+    mode: str = Form(default="safe"),
     user: User = Depends(require_roles("teacher", "admin")),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -269,11 +263,16 @@ async def import_roster(
     if not course:
         raise HTTPException(status_code=404, detail="course not found")
     require_course_roster_import(db, user, course)
+    roles = current_role_set(db, user.id)
+    if mode not in {"safe", "update_profile"}:
+        raise HTTPException(status_code=400, detail="mode must be safe or update_profile")
+    if mode == "update_profile" and "admin" not in roles:
+        raise HTTPException(status_code=403, detail="teachers may only use safe import mode")
     raw = await file.read()
     if len(raw) > 2 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="roster too large")
     text_data = raw.decode("utf-8-sig", errors="replace")
-    reader = csv.DictReader(io.StringIO(text_data))
+    reader = csv.DictReader(io.StringIO(text_data), strict=True)
     required = {"student_no", "name"}
     if not reader.fieldnames:
         raise HTTPException(status_code=400, detail="CSV must contain student_no and name columns")
@@ -287,74 +286,163 @@ async def import_roster(
     if not student_role:
         raise HTTPException(status_code=500, detail="student role missing")
     created: list[dict] = []
+    conflicts: list[dict] = []
+    total = 0
+    processed = 0
+    skipped = 0
     existing = 0
     enrolled = 0
-    for row in reader:
-        student_no = (row.get("student_no") or "").strip()
-        name = (row.get("name") or "").strip()
-        if not student_no or not name:
-            continue
-        if len(student_no) > 128 or len(name) > 128:
-            raise HTTPException(
-                status_code=400,
-                detail=f"row {reader.line_num}: student_no and name must be at most 128 characters",
-            )
-        account = db.query(User).filter(User.username == student_no).first()
-        row_created = account is None
-        if account is None:
-            initial = secrets.token_urlsafe(8)
-            account = User(
-                username=student_no,
-                display_name=name,
-                password_hash=hash_password(initial),
-                must_change_password=True,
-            )
-            db.add(account)
-            _flush_roster(db)
-            db.add(UserRole(user_id=account.id, role_id=student_role.id))
-            created.append({"username": student_no, "initialPassword": initial})
-        else:
-            account.display_name = name or account.display_name
-            existing += 1
-            if not db.query(UserRole).filter(
-                UserRole.user_id == account.id, UserRole.role_id == student_role.id
-            ).first():
+    updated = 0
+    seen_student_numbers: set[str] = set()
+
+    def conflict(row_number: int, student_no: str, reason: str, existing_roles=None) -> None:
+        nonlocal skipped
+        skipped += 1
+        entry = {"row": row_number, "student_no": student_no, "reason": reason}
+        if existing_roles is not None:
+            entry["existingRoles"] = existing_roles
+        conflicts.append(entry)
+
+    try:
+        for row in reader:
+            row_number = reader.line_num
+            values = [(value or "").strip() for value in row.values() if isinstance(value, str)]
+            if not any(values):
+                continue
+            total += 1
+            student_no = (row.get("student_no") or "").strip()
+            name = (row.get("name") or "").strip()
+            if not student_no:
+                conflict(row_number, student_no, "missing_student_no")
+                continue
+            if student_no in seen_student_numbers:
+                conflict(row_number, student_no, "duplicate_student_no_in_file")
+                continue
+            seen_student_numbers.add(student_no)
+            if not name:
+                conflict(row_number, student_no, "missing_name")
+                continue
+            if len(student_no) > 128 or len(name) > 128:
+                conflict(row_number, student_no, "field_too_long")
+                continue
+
+            account = db.query(User).filter(User.username == student_no).first()
+            if account is None:
+                initial = secrets.token_urlsafe(8)
+                account = User(
+                    username=student_no,
+                    display_name=name,
+                    password_hash=hash_password(initial),
+                    must_change_password=True,
+                )
+                db.add(account)
+                db.flush()
                 db.add(UserRole(user_id=account.id, role_id=student_role.id))
-        was_enrolled = bool(
-            db.query(Enrollment).filter(
-                Enrollment.course_id == course_id, Enrollment.user_id == account.id
-            ).first()
-        )
-        if not was_enrolled:
-            db.add(Enrollment(course_id=course_id, user_id=account.id, role="student"))
-            enrolled += 1
-        # Autoflush is disabled on the production session.  Persist this
-        # row's role/enrollment before looking up the same account again, or
-        # a duplicate student_no in one CSV would insert two enrollments and
-        # fail the unique constraint at commit time.
-        _flush_roster(db)
+                db.add(Enrollment(course_id=course_id, user_id=account.id, role="student"))
+                db.flush()
+                created.append({"username": student_no, "initialPassword": initial})
+                enrolled += 1
+                processed += 1
+                audit(
+                    db,
+                    user.id,
+                    "roster.student.import",
+                    "user",
+                    str(account.id),
+                    course_id,
+                    after={
+                        "username": student_no,
+                        "created": True,
+                        "enrolled": True,
+                        "role": "student",
+                    },
+                )
+                continue
+
+            system_roles = sorted(user_roles(db, account.id))
+            if set(system_roles) != {"student"}:
+                conflict(row_number, student_no, "existing_non_student_account", system_roles)
+                continue
+            if not account.is_active:
+                conflict(row_number, student_no, "account_inactive", system_roles)
+                continue
+            enrollment = (
+                db.query(Enrollment)
+                .filter(Enrollment.course_id == course_id, Enrollment.user_id == account.id)
+                .first()
+            )
+            if enrollment is not None and enrollment.role != "student":
+                conflict(row_number, student_no, "existing_non_student_enrollment")
+                continue
+            was_enrolled = enrollment is not None
+            if not was_enrolled:
+                db.add(Enrollment(course_id=course_id, user_id=account.id, role="student"))
+                enrolled += 1
+            profile_updated = False
+            if mode == "update_profile" and account.display_name != name:
+                account.display_name = name
+                updated += 1
+                profile_updated = True
+            existing += 1
+            processed += 1
+            db.flush()
+            audit(
+                db,
+                user.id,
+                "roster.student.import",
+                "user",
+                str(account.id),
+                course_id,
+                after={
+                    "username": student_no,
+                    "created": False,
+                    "enrolled": not was_enrolled,
+                    "profileUpdated": profile_updated,
+                    "role": "student",
+                },
+            )
         audit(
             db,
             user.id,
-            "roster.student.import",
-            "user",
-            str(account.id),
+            "roster.import",
+            "course",
+            str(course_id),
             course_id,
             after={
-                "username": student_no,
-                "created": row_created,
-                "enrolled": not was_enrolled,
-                "role": "student",
+                "mode": mode,
+                "total": total,
+                "processed": processed,
+                "created": len(created),
+                "existing": existing,
+                "enrolled": enrolled,
+                "updated": updated,
+                "skipped": skipped,
+                "conflicts": len(conflicts),
             },
         )
-    audit(
-        db,
-        user.id,
-        "roster.import",
-        "course",
-        str(course_id),
-        course_id,
-        after={"created": len(created), "existing": existing, "enrolled": enrolled},
-    )
-    db.commit()
-    return {"created": created, "existing": existing, "enrolled": enrolled}
+        db.commit()
+    except csv.Error as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="invalid CSV") from exc
+    except IntegrityError as exc:
+        db.rollback()
+        if is_unique_violation(exc):
+            raise HTTPException(
+                status_code=409,
+                detail="roster changed during import; retry the import",
+            ) from exc
+        raise
+    except Exception:
+        db.rollback()
+        raise
+    return {
+        "total": total,
+        "processed": processed,
+        "created": created,
+        "createdCount": len(created),
+        "existing": existing,
+        "enrolled": enrolled,
+        "updated": updated,
+        "skipped": skipped,
+        "conflicts": conflicts,
+    }

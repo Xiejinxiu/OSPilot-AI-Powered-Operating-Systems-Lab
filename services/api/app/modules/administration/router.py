@@ -32,6 +32,7 @@ from ...security import (
 )
 from ...services.node_scheduler import set_node_fence
 from ...shared.audit import audit
+from ...shared.db_errors import is_unique_violation
 from ...shared.time import iso, now_utc
 from ..auth.service import bump_session_epoch, revoke_all_auth_sessions, revoke_all_refresh_tokens
 from ..sessions.constants import LIVE_SESSION_STATES
@@ -99,7 +100,9 @@ def admin_create_user(
         # remains the source of truth when two admins submit the same username
         # concurrently.
         db.rollback()
-        raise HTTPException(status_code=409, detail="username already exists") from exc
+        if is_unique_violation(exc):
+            raise HTTPException(status_code=409, detail="username already exists") from exc
+        raise
     _replace_user_roles(db, user, codes)
     audit(
         db,

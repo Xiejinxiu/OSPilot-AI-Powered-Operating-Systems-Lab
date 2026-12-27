@@ -10,10 +10,11 @@ from fastapi import (
     Depends,
     File,
     HTTPException,
+    Query,
     UploadFile,
 )
-from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from ...models import (
     Course,
@@ -27,10 +28,16 @@ from ...security import (
     get_db,
     hash_password,
     require_roles,
+    user_roles,
 )
 from ...shared.audit import audit
-from .schemas import CreateCourseRequest
-from .service import courses_for_user
+from .schemas import CourseTeacherRequest, CreateCourseRequest
+from .service import (
+    COURSE_ROLE_TEACHER,
+    COURSE_STATUS_ARCHIVED,
+    courses_for_user,
+    require_course_roster_import,
+)
 
 router = APIRouter()
 
@@ -115,6 +122,142 @@ def roster(
     ]
 
 
+def _teacher_view(db: Session, enrollment: Enrollment, account: User) -> dict:
+    return {
+        "userId": str(account.id),
+        "username": account.username,
+        "displayName": account.display_name,
+        "courseRole": enrollment.role,
+        "systemRoles": sorted(user_roles(db, account.id)),
+    }
+
+
+@router.get("/api/v1/courses/{course_id}/teachers")
+def list_course_teachers(
+    course_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    if db.get(Course, course_id) is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    rows = (
+        db.query(Enrollment, User)
+        .join(User, User.id == Enrollment.user_id)
+        .filter(
+            Enrollment.course_id == course_id,
+            Enrollment.role == COURSE_ROLE_TEACHER,
+        )
+        .order_by(User.username.asc())
+        .all()
+    )
+    return [_teacher_view(db, enrollment, account) for enrollment, account in rows]
+
+
+@router.post("/api/v1/courses/{course_id}/teachers")
+def add_course_teacher(
+    course_id: uuid.UUID,
+    payload: CourseTeacherRequest,
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    # Lock the course row so concurrent last-teacher checks serialize.
+    course = db.query(Course).filter(Course.id == course_id).with_for_update().first()
+    if course is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    if course.status == COURSE_STATUS_ARCHIVED:
+        raise HTTPException(status_code=409, detail="course is archived")
+    account = db.get(User, payload.user_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="user not found")
+    if "teacher" not in user_roles(db, account.id):
+        raise HTTPException(status_code=400, detail="target user must have the teacher role")
+    enrollment = (
+        db.query(Enrollment)
+        .filter(Enrollment.course_id == course.id, Enrollment.user_id == account.id)
+        .with_for_update()
+        .first()
+    )
+    if enrollment is not None:
+        if enrollment.role == COURSE_ROLE_TEACHER:
+            return _teacher_view(db, enrollment, account)
+        raise HTTPException(
+            status_code=409,
+            detail="user already has a non-teacher enrollment in this course",
+        )
+    enrollment = Enrollment(course_id=course.id, user_id=account.id, role=COURSE_ROLE_TEACHER)
+    db.add(enrollment)
+    db.flush()
+    audit(
+        db,
+        user.id,
+        "course.teacher.add",
+        "course",
+        str(course.id),
+        course.id,
+        after={"userId": str(account.id), "courseRole": COURSE_ROLE_TEACHER},
+    )
+    db.commit()
+    return _teacher_view(db, enrollment, account)
+
+
+@router.delete("/api/v1/courses/{course_id}/teachers/{teacher_id}")
+def remove_course_teacher(
+    course_id: uuid.UUID,
+    teacher_id: uuid.UUID,
+    confirmRemoveLast: bool = Query(default=False),
+    user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    course = db.query(Course).filter(Course.id == course_id).with_for_update().first()
+    if course is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    if course.status == COURSE_STATUS_ARCHIVED:
+        raise HTTPException(status_code=409, detail="course is archived")
+    enrollment = (
+        db.query(Enrollment)
+        .filter(
+            Enrollment.course_id == course.id,
+            Enrollment.user_id == teacher_id,
+            Enrollment.role == COURSE_ROLE_TEACHER,
+        )
+        .with_for_update()
+        .first()
+    )
+    if enrollment is None:
+        raise HTTPException(status_code=404, detail="course teacher not found")
+    teacher_count = (
+        db.query(Enrollment)
+        .filter(
+            Enrollment.course_id == course.id,
+            Enrollment.role == COURSE_ROLE_TEACHER,
+        )
+        .count()
+    )
+    last_teacher = teacher_count <= 1
+    if last_teacher and not confirmRemoveLast:
+        raise HTTPException(
+            status_code=409,
+            detail="removing the last course teacher requires confirmRemoveLast=true",
+        )
+    db.delete(enrollment)
+    db.flush()
+    audit(
+        db,
+        user.id,
+        "course.teacher.remove",
+        "course",
+        str(course.id),
+        course.id,
+        after={
+            "userId": str(teacher_id),
+            "lastTeacher": last_teacher,
+            "lastTeacherConfirmed": bool(last_teacher and confirmRemoveLast),
+        },
+    )
+    db.commit()
+    return {"ok": True, "courseId": str(course.id), "userId": str(teacher_id), "lastTeacher": last_teacher}
+
+
 @router.post("/api/v1/courses/{course_id}/roster/import")
 async def import_roster(
     course_id: uuid.UUID,
@@ -125,6 +268,7 @@ async def import_roster(
     course = db.get(Course, course_id)
     if not course:
         raise HTTPException(status_code=404, detail="course not found")
+    require_course_roster_import(db, user, course)
     raw = await file.read()
     if len(raw) > 2 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="roster too large")

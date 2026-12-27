@@ -345,9 +345,16 @@ def test_course_create_validation_and_visibility(m02_env):
     teacher_courses = env.client.get("/api/v1/courses", headers=bearer(teacher_token))
     assert teacher_courses.status_code == 200
     assert {row["id"] for row in teacher_courses.json()} == {first_id, second_id}
-    assert {row["role"] for row in teacher_courses.json()} == {"teacher"}
+    teacher_course_by_id = {row["id"]: row for row in teacher_courses.json()}
+    assert teacher_course_by_id[first_id]["systemRoles"] == ["teacher"]
+    assert teacher_course_by_id[first_id]["courseRole"] == "teacher"
+    assert teacher_course_by_id[first_id]["canImportRoster"] is True
+    assert teacher_course_by_id[second_id]["courseRole"] is None
+    assert teacher_course_by_id[second_id]["canImportRoster"] is False
     admin_courses = env.client.get("/api/v1/courses", headers=bearer(admin_token))
-    assert {row["role"] for row in admin_courses.json()} == {"admin"}
+    assert {tuple(row["systemRoles"]) for row in admin_courses.json()} == {("admin",)}
+    assert {row["courseRole"] for row in admin_courses.json()} == {None}
+    assert all(row["canImportRoster"] for row in admin_courses.json())
 
     student1_courses = env.client.get("/api/v1/courses", headers=bearer(student1_token))
     assert student1_courses.status_code == 200
@@ -358,7 +365,10 @@ def test_course_create_validation_and_visibility(m02_env):
             "title": "Operating Systems",
             "term": DEFAULT_TERM,
             "status": "active",
+            "systemRoles": ["student"],
+            "courseRole": "student",
             "role": "student",
+            "canImportRoster": False,
         }
     ]
     me = env.client.get("/api/v1/me", headers=bearer(student1_token))
@@ -388,7 +398,7 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
     env = m02_env
     ensure_roles(env, ["student", "teacher", "admin"])
     make_user(env, "admin1", roles=("admin",))
-    make_user(env, "teacher1", roles=("teacher",))
+    teacher_id = make_user(env, "teacher1", roles=("teacher",))
     existing_id = make_user(env, "S100")
     with env.Session() as db:
         account = db.get(models.User, existing_id)
@@ -399,6 +409,7 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
     student_token = login(env, "S100").json()["accessToken"]
     course = create_course(env, admin_token, "OS101", "Operating Systems")
     course_id = course.json()["id"]
+    enroll(env, course_id, teacher_id, "teacher")
 
     csv_body = (
         " student_no , name \n"
@@ -472,7 +483,10 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
         assert db.query(models.User).filter(models.User.username == "S001").count() == 1
         assert (
             db.query(models.Enrollment)
-            .filter(models.Enrollment.course_id == uuid.UUID(course_id))
+            .filter(
+                models.Enrollment.course_id == uuid.UUID(course_id),
+                models.Enrollment.role == "student",
+            )
             .count()
             == 2
         )
@@ -490,3 +504,137 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
     assert import_roster(teacher_token, b"").status_code == 400
     with env.Session() as db:
         assert db.query(models.User).filter(models.User.username == "S999").first() is None
+
+
+def test_course_teacher_assignment_and_last_teacher_guard(m02_env):
+    env = m02_env
+    ensure_roles(env, ["student", "teacher", "admin"])
+    make_user(env, "admin1", roles=("admin",))
+    teacher1_id = make_user(env, "teacher1", roles=("teacher",))
+    make_user(env, "teacher2", roles=("teacher",))
+    teacher3_id = make_user(env, "teacher3", roles=("teacher",))
+    student_id = make_user(env, "student1")
+    admin_token = login(env, "admin1").json()["accessToken"]
+    teacher1_token = login(env, "teacher1").json()["accessToken"]
+    teacher2_token = login(env, "teacher2").json()["accessToken"]
+    student_token = login(env, "student1").json()["accessToken"]
+    course_response = create_course(env, admin_token, "OS101", "Operating Systems")
+    course_id = course_response.json()["id"]
+    enroll(env, course_id, student_id, "student")
+    enroll(env, course_id, teacher3_id, "student")
+
+    teachers_url = f"/api/v1/courses/{course_id}/teachers"
+    # Only accounts with a system teacher role can be assigned as course teachers.
+    non_teacher = env.client.post(
+        teachers_url,
+        headers={**bearer(admin_token), "Content-Type": "application/json"},
+        json={"userId": str(student_id)},
+    )
+    assert non_teacher.status_code == 400
+    assert env.client.post(
+        teachers_url,
+        headers={**bearer(teacher1_token), "Content-Type": "application/json"},
+        json={"userId": str(teacher1_id)},
+    ).status_code == 403
+
+    added = env.client.post(
+        teachers_url,
+        headers={**bearer(admin_token), "Content-Type": "application/json"},
+        json={"userId": str(teacher1_id)},
+    )
+    assert added.status_code == 200
+    assert added.json()["courseRole"] == "teacher"
+    assert added.json()["systemRoles"] == ["teacher"]
+    # Adding the same course teacher again is idempotent.
+    repeated = env.client.post(
+        teachers_url,
+        headers={**bearer(admin_token), "Content-Type": "application/json"},
+        json={"userId": str(teacher1_id)},
+    )
+    assert repeated.status_code == 200
+    # Teachers retain global read access, including other courses' teacher lists.
+    listed = env.client.get(teachers_url, headers=bearer(teacher2_token))
+    assert listed.status_code == 200
+    assert [row["username"] for row in listed.json()] == ["teacher1"]
+
+    # The assigned teacher can import; an equally global but unassigned teacher cannot.
+    csv_body = b"student_no,name\nS900,Unassigned Denied\n"
+    denied = env.client.post(
+        f"/api/v1/courses/{course_id}/roster/import",
+        headers=bearer(teacher2_token),
+        files={"file": ("roster.csv", csv_body, "text/csv")},
+    )
+    assert denied.status_code == 403
+    allowed = env.client.post(
+        f"/api/v1/courses/{course_id}/roster/import",
+        headers=bearer(teacher1_token),
+        files={"file": ("roster.csv", csv_body, "text/csv")},
+    )
+    assert allowed.status_code == 200
+    assert env.client.post(
+        f"/api/v1/courses/{course_id}/roster/import",
+        headers=bearer(student_token),
+        files={"file": ("roster.csv", csv_body, "text/csv")},
+    ).status_code == 403
+
+    # The last course teacher needs explicit administrator confirmation.
+    last_without_confirmation = env.client.delete(
+        f"{teachers_url}/{teacher1_id}",
+        headers=bearer(admin_token),
+    )
+    assert last_without_confirmation.status_code == 409
+    confirmed = env.client.delete(
+        f"{teachers_url}/{teacher1_id}?confirmRemoveLast=true",
+        headers=bearer(admin_token),
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["lastTeacher"] is True
+    assert env.client.get(teachers_url, headers=bearer(admin_token)).json() == []
+
+    # Removing a course teacher never changes the account's system roles, and
+    # a student enrollment cannot be silently converted into a teacher one.
+    with env.Session() as db:
+        user_roles = {
+            row[0]
+            for row in db.query(models.Role.code)
+            .join(models.UserRole, models.UserRole.role_id == models.Role.id)
+            .filter(models.UserRole.user_id == teacher1_id)
+            .all()
+        }
+        assert user_roles == {"teacher"}
+    converted = env.client.post(
+        teachers_url,
+        headers={**bearer(admin_token), "Content-Type": "application/json"},
+        json={"userId": str(student_id)},
+    )
+    assert converted.status_code == 400
+    with env.Session() as db:
+        assert (
+            db.query(models.Enrollment)
+            .filter(
+                models.Enrollment.course_id == uuid.UUID(course_id),
+                models.Enrollment.user_id == student_id,
+            )
+            .one()
+            .role
+            == "student"
+        )
+    # Even a global teacher already enrolled as a student is not silently
+    # converted into the course teacher role.
+    student_to_teacher = env.client.post(
+        teachers_url,
+        headers={**bearer(admin_token), "Content-Type": "application/json"},
+        json={"userId": str(teacher3_id)},
+    )
+    assert student_to_teacher.status_code == 409
+    with env.Session() as db:
+        assert (
+            db.query(models.Enrollment)
+            .filter(
+                models.Enrollment.course_id == uuid.UUID(course_id),
+                models.Enrollment.user_id == teacher3_id,
+            )
+            .one()
+            .role
+            == "student"
+        )

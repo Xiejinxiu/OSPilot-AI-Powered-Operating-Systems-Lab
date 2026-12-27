@@ -36,6 +36,7 @@ class FakeDB:
     def __init__(self, token):
         self.query_obj = FakeQuery(token)
         self.commits = 0
+        self.added = []
 
     def query(self, model):
         return self.query_obj
@@ -45,6 +46,9 @@ class FakeDB:
 
     def commit(self):
         self.commits += 1
+
+    def add(self, obj):
+        self.added.append(obj)
 
     def rollback(self):
         return None

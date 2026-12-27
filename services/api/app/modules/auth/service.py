@@ -153,48 +153,37 @@ def rotate_refresh_token(
 def resolve_grace_rotation(
     db: Session, token: RefreshToken, incoming_raw: str, now: datetime
 ) -> tuple[RefreshToken, str] | None:
-    """Resolve a recently rotated token to its current successor.
+    """Resolve a recently rotated token to its direct successor.
 
     Only a token revoked by rotation within ``refresh_reuse_grace_seconds`` can
-    be resolved.  Any logout, reuse revocation, expiry, missing successor or
-    derivation mismatch returns None and keeps the strict reuse path.
+    be resolved.  The successor must still be the current (unrevoked) token:
+    if it has already been rotated again, this request is a replay and the
+    strict reuse path applies.  Any logout, expiry, missing successor or
+    derivation mismatch also returns None.
     """
     grace = max(0, int(settings.refresh_reuse_grace_seconds))
-    if grace == 0 or token.revoked_at is None:
+    if grace == 0 or token.revoked_at is None or token.replaced_by_id is None:
         return None
     if (now - as_utc(token.revoked_at)).total_seconds() > grace:
         return None
-    current = token
-    current_raw = incoming_raw
-    seen: set[uuid.UUID] = set()
-    while current.replaced_by_id is not None:
-        if current.id in seen:
-            return None
-        seen.add(current.id)
-        child = (
-            db.query(RefreshToken)
-            .filter(RefreshToken.id == current.replaced_by_id)
-            .with_for_update()
-            .first()
-        )
-        if (
-            child is None
-            or child.parent_id != current.id
-            or child.user_id != token.user_id
-        ):
-            return None
-        child_raw = derive_rotated_refresh_token(current_raw, current.id)
-        if hash_token(child_raw) != child.token_hash:
-            return None
-        if child.revoked_at is None:
-            if as_utc(child.expires_at) <= now:
-                return None
-            return child, child_raw
-        if child.replaced_by_id is None:
-            return None
-        current = child
-        current_raw = child_raw
-    return None
+    child = (
+        db.query(RefreshToken)
+        .filter(RefreshToken.id == token.replaced_by_id)
+        .with_for_update()
+        .first()
+    )
+    if (
+        child is None
+        or child.parent_id != token.id
+        or child.user_id != token.user_id
+        or child.revoked_at is not None
+        or as_utc(child.expires_at) <= now
+    ):
+        return None
+    child_raw = derive_rotated_refresh_token(incoming_raw, token.id)
+    if hash_token(child_raw) != child.token_hash:
+        return None
+    return child, child_raw
 
 
 def issue_access_session(
@@ -210,6 +199,41 @@ def issue_access_session(
         )
     )
     return create_access_token(str(user.id), roles, jti=jti)
+
+
+def reissue_access_for_active_session(
+    db: Session,
+    user: User,
+    refresh_token_id: uuid.UUID,
+    roles: list[str],
+    now: datetime,
+) -> str | None:
+    """Return an access token for an existing active browser session.
+
+    Concurrent refresh requests must not create a new AuthSession each time.
+    Reusing the session created by the winning request keeps the number of
+    active access sessions bounded and preserves the original expiry.
+    """
+    session = (
+        db.query(AuthSession)
+        .filter(
+            AuthSession.refresh_token_id == refresh_token_id,
+            AuthSession.user_id == user.id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > now,
+        )
+        .order_by(AuthSession.created_at.desc())
+        .first()
+    )
+    if session is None:
+        return None
+    return create_access_token(
+        str(user.id),
+        roles,
+        jti=session.jti,
+        issued_at=as_utc(session.created_at),
+        expires_at=as_utc(session.expires_at),
+    )
 
 
 def revoke_auth_sessions_for_refresh(db: Session, refresh_token_id: uuid.UUID) -> None:

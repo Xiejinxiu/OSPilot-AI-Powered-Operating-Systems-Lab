@@ -37,7 +37,8 @@ from app import models  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.main import app  # noqa: E402
-from app.security import get_db, hash_password, hash_token  # noqa: E402
+from app.security import DUMMY_PASSWORD_HASH, decode_jwt, get_db, hash_password, hash_token  # noqa: E402
+import app.modules.auth.router as auth_router  # noqa: E402
 import app.modules.sessions.service as sessions_service  # noqa: E402
 
 ORIGIN = "http://testserver"
@@ -175,7 +176,7 @@ def age_refresh_token(env, raw, seconds):
 
 
 def test_login_refresh_rotation_grace_and_reuse(auth_env):
-    make_user(auth_env, "student1")
+    user_id = make_user(auth_env, "student1")
     first = login(auth_env, "student1")
     assert first.status_code == 200
     assert first.json()["tokenType"] == "bearer"
@@ -194,14 +195,31 @@ def test_login_refresh_rotation_grace_and_reuse(auth_env):
     assert get_me(auth_env, access1).status_code == 200
 
     # A parallel/duplicated refresh arriving just after rotation must resolve
-    # to the same successor instead of revoking the fresh session.
-    set_refresh_cookie(auth_env, refresh0)
-    concurrent = refresh(auth_env)
-    assert concurrent.status_code == 200
-    assert refresh_cookie(auth_env) == refresh1
-    access2 = concurrent.json()["accessToken"]
-    assert get_me(auth_env, access1).status_code == 200
-    assert get_me(auth_env, access2).status_code == 200
+    # to the same successor instead of revoking the fresh session.  Repeated
+    # grace replays reuse the existing access session (no new AuthSession rows).
+    with auth_env.Session() as db:
+        session_count = (
+            db.query(models.AuthSession)
+            .filter(models.AuthSession.user_id == user_id)
+            .count()
+        )
+    access2 = access1
+    for _ in range(3):
+        set_refresh_cookie(auth_env, refresh0)
+        concurrent = refresh(auth_env)
+        assert concurrent.status_code == 200
+        assert refresh_cookie(auth_env) == refresh1
+        access2 = concurrent.json()["accessToken"]
+        assert decode_jwt(access2)["jti"] == decode_jwt(access1)["jti"]
+        assert get_me(auth_env, access1).status_code == 200
+        assert get_me(auth_env, access2).status_code == 200
+    with auth_env.Session() as db:
+        assert (
+            db.query(models.AuthSession)
+            .filter(models.AuthSession.user_id == user_id)
+            .count()
+            == session_count
+        )
 
     # Outside the grace window the same token is genuine reuse: everything is
     # revoked, including the successor and access sessions minted just now.
@@ -216,6 +234,34 @@ def test_login_refresh_rotation_grace_and_reuse(auth_env):
     set_refresh_cookie(auth_env, refresh1)
     revoked_successor = refresh(auth_env)
     assert revoked_successor.status_code == 401
+    with auth_env.Session() as db:
+        actions = {row.action for row in db.query(models.AuditLog).all()}
+        assert {
+            "auth.login",
+            "auth.refresh_concurrent",
+            "auth.refresh_reused",
+        }.issubset(actions)
+
+
+def test_grace_window_does_not_follow_a_chain_beyond_the_direct_successor(auth_env):
+    make_user(auth_env, "student1")
+    login(auth_env, "student1")
+    refresh0 = refresh_cookie(auth_env)
+    first_rotation = refresh(auth_env)
+    assert first_rotation.status_code == 200
+    second_rotation = refresh(auth_env)
+    assert second_rotation.status_code == 200
+    current_access = second_rotation.json()["accessToken"]
+    assert get_me(auth_env, current_access).status_code == 200
+
+    # R0 is still inside its 15-second window, but its direct successor R1 has
+    # itself been rotated to R2.  That is no longer an idempotent concurrent
+    # refresh; it must be handled as replay.
+    set_refresh_cookie(auth_env, refresh0)
+    reused = refresh(auth_env)
+    assert reused.status_code == 401
+    assert reused.json()["detail"] == "refresh token reused"
+    assert get_me(auth_env, current_access).status_code == 401
 
 
 def test_refresh_cookie_attributes(auth_env):
@@ -255,6 +301,72 @@ def test_logout_with_valid_bearer_revokes_and_revoked_bearer_is_ignored(auth_env
     )
     assert attacker.status_code == 200
     assert get_me(auth_env, current_access).status_code == 200
+
+
+def test_bearer_only_logout_revokes_current_refresh_chain(auth_env):
+    user_id = make_user(auth_env, "student1")
+    first = login(auth_env, "student1")
+    access_a = first.json()["accessToken"]
+    refresh_a = refresh_cookie(auth_env)
+    second = login(auth_env, "student1")
+    access_b = second.json()["accessToken"]
+    refresh_b = refresh_cookie(auth_env)
+    assert refresh_a and refresh_b and refresh_a != refresh_b
+
+    auth_env.client.cookies.clear()
+    response = auth_env.client.post(
+        "/api/v1/auth/logout",
+        headers={"Origin": ORIGIN, "Authorization": f"Bearer {access_a}"},
+    )
+    assert response.status_code == 200
+    assert get_me(auth_env, access_a).status_code == 401
+    assert get_me(auth_env, access_b).status_code == 200
+    with auth_env.Session() as db:
+        token_a = (
+            db.query(models.RefreshToken)
+            .filter(models.RefreshToken.token_hash == hash_token(refresh_a))
+            .one()
+        )
+        token_b = (
+            db.query(models.RefreshToken)
+            .filter(models.RefreshToken.token_hash == hash_token(refresh_b))
+            .one()
+        )
+        assert token_a.revoked_at is not None
+        assert token_b.revoked_at is None
+
+    set_refresh_cookie(auth_env, refresh_b)
+    still_valid = refresh(auth_env)
+    assert still_valid.status_code == 200
+
+
+def test_logout_rejects_cookie_and_bearer_from_different_users(auth_env):
+    make_user(auth_env, "alice")
+    make_user(auth_env, "bob")
+    alice_login = login(auth_env, "alice")
+    alice_access = alice_login.json()["accessToken"]
+    alice_refresh = refresh_cookie(auth_env)
+    bob_login = login(auth_env, "bob")
+    bob_access = bob_login.json()["accessToken"]
+
+    set_refresh_cookie(auth_env, alice_refresh)
+    current_logout = auth_env.client.post(
+        "/api/v1/auth/logout",
+        headers={"Origin": ORIGIN, "Authorization": f"Bearer {bob_access}"},
+    )
+    assert current_logout.status_code == 401
+    assert current_logout.json()["detail"] == "credential mismatch"
+    assert get_me(auth_env, alice_access).status_code == 200
+    assert get_me(auth_env, bob_access).status_code == 200
+
+    logout_all = auth_env.client.post(
+        "/api/v1/auth/logout-all",
+        headers={"Origin": ORIGIN, "Authorization": f"Bearer {bob_access}"},
+    )
+    assert logout_all.status_code == 401
+    assert logout_all.json()["detail"] == "credential mismatch"
+    assert get_me(auth_env, alice_access).status_code == 200
+    assert get_me(auth_env, bob_access).status_code == 200
 
 
 def test_logout_with_stale_refresh_cookie_does_not_revoke_current_session(auth_env):
@@ -365,6 +477,8 @@ def test_logout_is_current_session_and_logout_all_is_account_wide(auth_env, monk
             .one()
         )
         assert instance.status == "stopped"
+        actions = {row.action for row in db.query(models.AuditLog).all()}
+        assert {"auth.logout", "auth.logout_all"}.issubset(actions)
 
 
 def test_forced_password_change_then_change_password_flow(auth_env):
@@ -578,6 +692,19 @@ def test_refresh_reuse_terminates_sandbox_sessions(auth_env, monkeypatch):
             .one()
         )
         assert instance.status == "stopped"
+
+
+def test_unknown_username_uses_dummy_argon2_verification(auth_env, monkeypatch):
+    calls = []
+
+    def fake_verify(password, password_hash):
+        calls.append(password_hash)
+        return False
+
+    monkeypatch.setattr(auth_router, "verify_password", fake_verify)
+    response = login(auth_env, "does-not-exist")
+    assert response.status_code == 401
+    assert calls == [DUMMY_PASSWORD_HASH]
 
 
 def test_login_lockout_clears_after_admin_reset(auth_env):

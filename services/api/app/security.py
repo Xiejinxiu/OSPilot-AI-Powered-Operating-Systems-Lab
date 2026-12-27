@@ -19,6 +19,9 @@ from .models import AuthSession, Role, User, UserRole
 settings = get_settings()
 ph = PasswordHasher()
 bearer = HTTPBearer(auto_error=False)
+# Verified for unknown usernames so the login endpoint performs the same
+# expensive password check whether the account exists or not.
+DUMMY_PASSWORD_HASH = ph.hash(secrets.token_urlsafe(24))
 
 
 def hash_password(password: str) -> str:
@@ -82,14 +85,21 @@ def require_trusted_browser_origin(request: Request) -> None:
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="untrusted origin")
 
 
-def create_access_token(user_id: str, roles: list[str], jti: str | None = None) -> str:
-    now = datetime.now(timezone.utc)
+def create_access_token(
+    user_id: str,
+    roles: list[str],
+    jti: str | None = None,
+    issued_at: datetime | None = None,
+    expires_at: datetime | None = None,
+) -> str:
+    now = issued_at or datetime.now(timezone.utc)
+    expires = expires_at or (now + timedelta(minutes=settings.access_token_minutes))
     payload = {
         "sub": user_id,
         "roles": roles,
         "type": "access",
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=settings.access_token_minutes)).timestamp()),
+        "exp": int(expires.timestamp()),
         "jti": jti or secrets.token_urlsafe(16),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)

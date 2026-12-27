@@ -22,17 +22,28 @@ def courses_for_user(db: Session, user: User) -> list[dict]:
             .order_by(Course.created_at.asc())
             .all()
         )
-    return [
-        {
-            "id": str(c.id),
-            "code": c.code,
-            "title": c.title,
-            "term": c.term,
-            "status": c.status,
-            "role": next(iter(course_roles(db, user.id, c.id)), None),
-        }
-        for c in courses
-    ]
+    rows = []
+    for c in courses:
+        course_role = next(iter(course_roles(db, user.id, c.id)), None)
+        if course_role is None:
+            # Teachers and administrators can manage every teaching course
+            # even without an enrollment row.  Report that effective role
+            # instead of returning a misleading null.
+            if "admin" in roles:
+                course_role = "admin"
+            elif "teacher" in roles:
+                course_role = "teacher"
+        rows.append(
+            {
+                "id": str(c.id),
+                "code": c.code,
+                "title": c.title,
+                "term": c.term,
+                "status": c.status,
+                "role": course_role,
+            }
+        )
+    return rows
 
 
 def course_roles(db: Session, user_id: uuid.UUID, course_id: uuid.UUID) -> set[str]:

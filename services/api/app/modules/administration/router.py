@@ -5,6 +5,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...env_profiles import active_profile_map, validate_image_ref
@@ -69,8 +70,11 @@ def admin_create_user(
     db: Session = Depends(get_db),
 ) -> dict:
     username = payload.username.strip()
+    display_name = payload.display_name.strip()
     if not username:
         raise HTTPException(status_code=400, detail="username is required")
+    if not display_name:
+        raise HTTPException(status_code=400, detail="displayName is required")
     if db.query(User).filter(User.username == username).first():
         raise HTTPException(status_code=409, detail="username already exists")
     codes = set(payload.roles)
@@ -82,13 +86,20 @@ def admin_create_user(
     raw_password = payload.password or secrets.token_urlsafe(12)
     user = User(
         username=username,
-        display_name=payload.display_name.strip(),
+        display_name=display_name,
         password_hash=hash_password(raw_password),
         must_change_password=True,
         is_active=True,
     )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        # The pre-check above handles the common case; the unique constraint
+        # remains the source of truth when two admins submit the same username
+        # concurrently.
+        db.rollback()
+        raise HTTPException(status_code=409, detail="username already exists") from exc
     _replace_user_roles(db, user, codes)
     audit(
         db,
@@ -116,6 +127,8 @@ def admin_update_user(
     if target is None:
         raise HTTPException(status_code=404, detail="user not found")
     before = _admin_user_view(db, target)
+    if payload.display_name is not None and not payload.display_name.strip():
+        raise HTTPException(status_code=400, detail="displayName is required")
     new_roles = set(payload.roles) if payload.roles is not None else set(before["roles"])
     if payload.roles is not None:
         if not new_roles:

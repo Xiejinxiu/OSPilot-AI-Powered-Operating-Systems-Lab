@@ -26,6 +26,19 @@ WHERE expires_at IS NOT NULL AND expires_at < now();
 COMMIT;
 SQL
 
+# Defense in depth: one-time credentials must never sit in the idempotency
+# cache even if a future endpoint forgets to opt out of caching.  The API
+# already excludes these paths and credential fields.
+docker exec -i ospilot-postgres psql -U ospilot -d ospilot -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+BEGIN;
+DELETE FROM idempotency_records
+WHERE scope LIKE '%|/api/v1/users/%/reset-password'
+   OR scope LIKE '%|/api/v1/admin/users'
+   OR scope LIKE '%|/api/v1/courses/%/roster/import'
+   OR response::text ~* '"(temporaryPassword|initialPassword)"[[:space:]]*:';
+COMMIT;
+SQL
+
 # Remove blobs that are no longer referenced by any workspace snapshot.
 SHAS="$(docker exec -i ospilot-postgres psql -U ospilot -d ospilot -v ON_ERROR_STOP=1 -At <<'SQL'
 WITH deleted AS (

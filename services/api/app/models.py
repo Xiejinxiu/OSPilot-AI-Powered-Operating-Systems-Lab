@@ -80,6 +80,18 @@ class RefreshToken(Base):
     user_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     token_hash = Column(String(128), nullable=False, unique=True)
     parent_id = Column(PGUUID(as_uuid=True), ForeignKey("refresh_tokens.id", ondelete="SET NULL"), nullable=True)
+    # Rotation successor.  Concurrent requests that present the same parent
+    # token within a short grace window can be resolved idempotently to this
+    # child instead of being mistaken for token theft.
+    replaced_by_id = Column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "refresh_tokens.id",
+            name="fk_refresh_token_replaced_by",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
     expires_at = Column(DateTime(timezone=True), nullable=False)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())

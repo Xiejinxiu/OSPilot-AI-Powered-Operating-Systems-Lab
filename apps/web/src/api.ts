@@ -1,8 +1,16 @@
 export const API = "/api/v1";
 const TOKEN_KEY = "ospilot_access_token";
 export const AUTH_EXPIRED_EVENT = "ospilot-auth-expired";
+const AUTH_CHANNEL = "ospilot-auth-v1";
+const REFRESH_LOCK = "ospilot-refresh-access-token";
 
-let refreshPromise: Promise<string | null> | null = null;
+type AuthBusMessage =
+  | { type: "token"; token: string; issuedAt: number }
+  | { type: "clear" };
+
+let authChannel: BroadcastChannel | null = null;
+let sharedToken: { token: string; issuedAt: number } | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
 
 export function getToken(): string | null {
   return sessionStorage.getItem(TOKEN_KEY);
@@ -13,33 +21,104 @@ export function setToken(token: string | null) {
   else sessionStorage.removeItem(TOKEN_KEY);
 }
 
-export function refreshAccessToken(): Promise<string | null> {
-  // Single-flight: concurrent 401 responses share one refresh request so the
-  // rotating refresh token is never submitted twice (which server treats as
-  // reuse and revokes every session for the account).
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const response = await fetch(`${API}/auth/refresh`, { method: "POST", credentials: "include" });
-        if (!response.ok) {
-          setToken(null);
-          if (response.status === 401 || response.status === 403) {
-            window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
-          }
-          return null;
-        }
-        const data = await response.json();
-        setToken(data.accessToken);
-        return data.accessToken as string;
-      } catch {
-        setToken(null);
-        return null;
-      } finally {
-        refreshPromise = null;
-      }
-    })();
+function notifyAuthExpired() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
   }
-  return refreshPromise;
+}
+
+function ensureAuthChannel() {
+  if (authChannel || typeof window === "undefined" || typeof BroadcastChannel === "undefined") {
+    return;
+  }
+  try {
+    const channel = new BroadcastChannel(AUTH_CHANNEL);
+    channel.onmessage = (event: MessageEvent<AuthBusMessage>) => {
+      const message = event.data;
+      if (!message || typeof message !== "object") return;
+      if (message.type === "token" && typeof message.token === "string") {
+        sharedToken = { token: message.token, issuedAt: Number(message.issuedAt) || Date.now() };
+        setToken(message.token);
+      } else if (message.type === "clear") {
+        sharedToken = null;
+        setToken(null);
+        notifyAuthExpired();
+      }
+    };
+    authChannel = channel;
+  } catch {
+    authChannel = null;
+  }
+}
+
+function broadcastToken(token: string) {
+  const message: AuthBusMessage = { type: "token", token, issuedAt: Date.now() };
+  sharedToken = { token, issuedAt: message.issuedAt };
+  ensureAuthChannel();
+  authChannel?.postMessage(message);
+}
+
+function broadcastClear() {
+  sharedToken = null;
+  ensureAuthChannel();
+  authChannel?.postMessage({ type: "clear" } as AuthBusMessage);
+}
+
+type LockManagerLike = {
+  request: <T>(name: string, callback: () => Promise<T>) => Promise<T>;
+};
+
+async function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks =
+    typeof navigator !== "undefined"
+      ? (navigator as unknown as { locks?: LockManagerLike }).locks
+      : undefined;
+  if (!locks) return task();
+  return locks.request(REFRESH_LOCK, task);
+}
+
+async function performRefresh(): Promise<string | null> {
+  ensureAuthChannel();
+  const before = sharedToken?.token ?? null;
+  return withRefreshLock(async () => {
+    // Another tab refreshed while this request was waiting for the lock.
+    if (sharedToken && sharedToken.token !== before) {
+      setToken(sharedToken.token);
+      return sharedToken.token;
+    }
+    let response: Response;
+    try {
+      response = await fetch(`${API}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+      });
+    } catch {
+      return null;
+    }
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        setToken(null);
+        broadcastClear();
+        notifyAuthExpired();
+      }
+      return null;
+    }
+    const data = await response.json().catch(() => null);
+    const token = data && typeof data.accessToken === "string" ? data.accessToken : null;
+    if (!token) return null;
+    setToken(token);
+    broadcastToken(token);
+    return token;
+  });
+}
+
+export function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+  const inFlight = performRefresh().finally(() => {
+    refreshInFlight = null;
+  });
+  refreshInFlight = inFlight;
+  return inFlight;
 }
 
 export async function authFetch(
@@ -61,6 +140,12 @@ export async function authFetch(
   if (key && isWrite && !path.startsWith("/auth/")) headers.set("Idempotency-Key", key);
   const response = await fetch(`${API}${path}`, { ...init, headers, credentials: "include" });
   if (response.status === 401 && retry) {
+    // A parallel request or another tab may already have refreshed the token.
+    // Reuse that token before starting another rotation.
+    const current = getToken();
+    if (current && current !== token) {
+      return authFetch(path, init, false, key);
+    }
     const refreshed = await refreshAccessToken();
     if (refreshed) return authFetch(path, init, false, key);
   }
@@ -85,4 +170,10 @@ export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<
 export function newIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `s-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+// Start listening immediately so an idle tab can adopt a token broadcast by a
+// tab that refreshed (for example, a newly opened tab or a parallel request).
+if (typeof window !== "undefined") {
+  ensureAuthChannel();
 }

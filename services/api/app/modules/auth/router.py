@@ -38,9 +38,11 @@ from .service import (
     bump_session_epoch,
     issue_access_session,
     issue_refresh_token,
+    resolve_grace_rotation,
     revoke_all_auth_sessions,
     revoke_all_refresh_tokens,
     revoke_auth_sessions_for_refresh,
+    rotate_refresh_token,
     set_refresh_cookie,
     user_public,
 )
@@ -105,7 +107,7 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     if not raw:
         raise HTTPException(status_code=401, detail="refresh token missing")
     # Lock the refresh row so two concurrent rotations cannot both observe it
-    # as unrevoked.  The loser will see revoked_at set and be treated as reuse.
+    # as unrevoked.
     token = (
         db.query(RefreshToken)
         .filter(RefreshToken.token_hash == hash_token(raw))
@@ -114,22 +116,42 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     )
     if token is None:
         raise HTTPException(status_code=401, detail="refresh token invalid")
+    now = now_utc()
     if token.revoked_at is not None:
+        user = db.get(User, token.user_id)
+        resolved = (
+            resolve_grace_rotation(db, token, raw, now)
+            if user is not None and user.is_active
+            else None
+        )
+        if resolved is not None and user is not None:
+            # A parallel request already rotated this token.  Return the same
+            # successor cookie and mint another access session for the child;
+            # the strict reuse branch must not kill the fresh successor.
+            successor, successor_raw = resolved
+            roles = user_roles(db, user.id)
+            access = issue_access_session(db, user, roles, successor.id)
+            db.commit()
+            set_refresh_cookie(response, successor_raw)
+            return {
+                "accessToken": access,
+                "tokenType": "bearer",
+                "user": user_public(user, roles),
+            }
         revoke_all_refresh_tokens(db, token.user_id)
         revoke_all_auth_sessions(db, token.user_id)
+        terminate_user_sessions(db, token.user_id)
         bump_session_epoch(db.get(User, token.user_id))
         db.commit()
         raise HTTPException(status_code=401, detail="refresh token reused")
-    if as_utc(token.expires_at) <= now_utc():
-        token.revoked_at = now_utc()
+    if as_utc(token.expires_at) <= now:
+        token.revoked_at = now
         db.commit()
         raise HTTPException(status_code=401, detail="refresh token expired")
     user = db.get(User, token.user_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="user inactive")
-    token.revoked_at = now_utc()
-    revoke_auth_sessions_for_refresh(db, token.id)
-    new_raw, new_row = issue_refresh_token(db, user, parent_id=token.id)
+    new_raw, new_row = rotate_refresh_token(db, user, token, raw)
     roles = user_roles(db, user.id)
     access = issue_access_session(db, user, roles, new_row.id)
     db.commit()
@@ -200,12 +222,17 @@ def logout_all(request: Request, response: Response, db: Session = Depends(get_d
             .with_for_update()
             .first()
         )
-        if token:
-            user_id = token.user_id
-            if token.revoked_at is None:
-                token.revoked_at = now_utc()
+        if token is not None:
+            owner = db.get(User, token.user_id)
+            if (
+                token.revoked_at is None
+                and as_utc(token.expires_at) > now_utc()
+                and owner is not None
+                and owner.is_active
+            ):
+                user_id = token.user_id
     if user_id is None:
-        id_text = bearer_user_id(request)
+        id_text = bearer_user_id(request, db)
         if id_text:
             try:
                 user_id = uuid.UUID(str(id_text))

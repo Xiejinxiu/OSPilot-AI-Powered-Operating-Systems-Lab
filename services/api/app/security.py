@@ -3,6 +3,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import jwt
 from argon2 import PasswordHasher
@@ -143,7 +144,13 @@ def get_current_user(
     payload = decode_jwt(credentials.credentials)
     if payload.get("type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token type")
-    user = db.get(User, payload.get("sub"))
+    try:
+        subject = UUID(str(payload.get("sub")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token subject"
+        ) from exc
+    user = db.get(User, subject)
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user inactive")
     jti = payload.get("jti")

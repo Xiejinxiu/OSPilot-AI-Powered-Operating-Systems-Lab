@@ -46,10 +46,22 @@ def test_logout_accepts_same_origin():
     assert response.status_code == 200
 
 
+class _FakeQuery:
+    def __init__(self, row):
+        self.row = row
+
+    def filter(self, *args, **kwargs):
+        return self
+
+    def first(self):
+        return self.row
+
+
 class _FakeDB:
-    def __init__(self, session=None, user=None):
+    def __init__(self, session=None, user=None, auth_session=None):
         self.session = session
         self.user = user
+        self.auth_session = auth_session
         self.commits = 0
 
     def get(self, model, ident):
@@ -58,6 +70,11 @@ class _FakeDB:
         if model is User:
             return self.user
         return None
+
+    def query(self, model):
+        if model is AuthSession:
+            return _FakeQuery(self.auth_session)
+        return _FakeQuery(None)
 
     def commit(self):
         self.commits += 1
@@ -215,7 +232,13 @@ def test_logout_all_with_bearer_revokes_account_sessions_and_bumps_epoch(monkeyp
         updated_at=datetime.now(timezone.utc),
     )
     token = security.create_access_token(str(user.id), ["student"], jti="current-jti")
-    db = _FakeDB(user=user)
+    auth_session = SimpleNamespace(
+        jti="current-jti",
+        user_id=user.id,
+        revoked_at=None,
+        expires_at=datetime.now(timezone.utc),
+    )
+    db = _FakeDB(user=user, auth_session=auth_session)
     response = auth_router.logout_all(_logout_request("/api/v1/auth/logout-all", token), Response(), db)
     assert response == {"ok": True}
     assert user.session_epoch == 4

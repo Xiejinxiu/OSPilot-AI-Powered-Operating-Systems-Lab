@@ -886,12 +886,58 @@ def terminate_user_sessions(db: Session, user_id: uuid.UUID) -> int:
     return stopped
 
 
+def _bearer_payload(request: Request) -> dict:
+    value = request.headers.get("authorization", "")
+    if not value.lower().startswith("bearer "):
+        return {}
+    try:
+        payload = decode_jwt(value.split(" ", 1)[1])
+    except HTTPException:
+        return {}
+    return payload if payload.get("type") == "access" else {}
+
+
 @app.post("/api/v1/auth/logout")
 def logout(request: Request, response: Response, db: Session = Depends(get_db)) -> dict:
+    """Log out the current browser session only.
+
+    Other tabs/devices signed in with the same account stay active.  Use
+    ``/auth/logout-all`` to revoke every session for the account.
+    """
     require_trusted_browser_origin(request)
     raw = request.cookies.get(settings.refresh_cookie_name)
-    token = None
-    user_id = None
+    changed = False
+    if raw:
+        token = (
+            db.query(RefreshToken)
+            .filter(RefreshToken.token_hash == hash_token(raw))
+            .with_for_update()
+            .first()
+        )
+        if token:
+            if token.revoked_at is None:
+                token.revoked_at = now_utc()
+            revoke_auth_sessions_for_refresh(db, token.id)
+            changed = True
+    payload = _bearer_payload(request)
+    jti = payload.get("jti")
+    if jti:
+        db.query(AuthSession).filter(
+            AuthSession.jti == str(jti), AuthSession.revoked_at.is_(None)
+        ).update({AuthSession.revoked_at: now_utc()}, synchronize_session=False)
+        changed = True
+    if changed:
+        db.commit()
+    response.delete_cookie(settings.refresh_cookie_name, path="/api/v1/auth")
+    return {"ok": True}
+
+
+@app.post("/api/v1/auth/logout-all")
+def logout_all(request: Request, response: Response, db: Session = Depends(get_db)) -> dict:
+    """Revoke every refresh token and access session for the account."""
+    require_trusted_browser_origin(request)
+    raw = request.cookies.get(settings.refresh_cookie_name)
+    user_id: Optional[uuid.UUID] = None
     if raw:
         token = (
             db.query(RefreshToken)
@@ -911,14 +957,13 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)) 
             except ValueError:
                 user_id = None
     if user_id is not None:
-        # Logout is an account-wide revocation (17 §1.3): revoke every refresh
-        # token and auth session, not only the browser tab that clicked logout.
         revoke_all_refresh_tokens(db, user_id)
         revoke_all_auth_sessions(db, user_id)
         terminate_user_sessions(db, user_id)
-        bump_session_epoch(db.get(User, user_id))
-    if token is not None or user_id is not None:
-        db.commit()
+        user = db.get(User, user_id)
+        if user is not None:
+            bump_session_epoch(user)
+    db.commit()
     response.delete_cookie(settings.refresh_cookie_name, path="/api/v1/auth")
     return {"ok": True}
 

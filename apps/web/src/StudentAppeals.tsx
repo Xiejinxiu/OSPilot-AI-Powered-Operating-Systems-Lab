@@ -82,24 +82,23 @@ export default function StudentAppealPanel({ submissionId }: { submissionId: str
   };
 
   return (
-    <div style={{ marginTop: 12, borderTop: "1px solid #e2e8f0", paddingTop: 12 }}>
-      <div className="row space">
+    <div className="stu-appeal">
+      <div className="stu-appeal-head">
         <strong>我的申诉</strong>
-        <span className="muted">对本次提交提出复核或重判请求</span>
+        <span>对本次提交提出复核或重判请求</span>
       </div>
       {appeals.length > 0 && (
-        <div className="stack" style={{ marginTop: 8 }}>
+        <div className="stu-appeal-list">
           {appeals.map((appeal) => (
-            <div key={appeal.id} style={{ padding: 8, background: "#f8fafc", borderRadius: 8 }}>
-              <div className="row space">
-                <span>
-                  {TARGET_TEXT[appeal.target] ?? appeal.target} · {formatTime(appeal.createdAt)}
-                </span>
-                <span className="chip">{STATUS_TEXT[appeal.status] ?? appeal.status}</span>
+            <div key={appeal.id} className="stu-appeal-item">
+              <div className="stu-appeal-item-head">
+                <span className="stu-pill">{TARGET_TEXT[appeal.target] ?? appeal.target}</span>
+                <span className="stu-mono">{formatTime(appeal.createdAt)}</span>
+                <span className="stu-pill">{STATUS_TEXT[appeal.status] ?? appeal.status}</span>
               </div>
-              <div className="muted">理由：{appeal.reason}</div>
+              <div className="stu-appeal-reason">理由：{appeal.reason}</div>
               {appeal.status !== "open" && (
-                <div className="muted">
+                <div className="stu-appeal-resolution">
                   处理人：{appeal.handlerName ?? "—"} · 说明：{appeal.resolutionNote ?? "—"}
                   {appeal.regradeRunId && <> · 已触发重判</>}
                 </div>
@@ -108,28 +107,27 @@ export default function StudentAppealPanel({ submissionId }: { submissionId: str
           ))}
         </div>
       )}
-      <div style={{ marginTop: 10 }}>
-        <div className="row">
-          <label>
+      <div className="stu-appeal-form">
+        <div className="stu-appeal-row">
+          <label className="stu-inline-field">
             目标
-            <select value={target} onChange={(event) => setTarget(event.target.value)} style={{ marginLeft: 6 }}>
+            <select value={target} onChange={(event) => setTarget(event.target.value)}>
               <option value="review">复核</option>
               <option value="regrade">重判</option>
             </select>
           </label>
+          <button type="button" className="stu-btn stu-btn-primary stu-btn-small" disabled={busy} onClick={() => void submit()}>
+            提交申诉
+          </button>
         </div>
         <textarea
           rows={2}
           placeholder="申诉理由（必填）"
           value={reason}
           onChange={(event) => setReason(event.target.value)}
-          style={{ width: "100%", boxSizing: "border-box", marginTop: 6 }}
         />
-        <div className="row" style={{ marginTop: 6 }}>
-          <button disabled={busy} onClick={() => void submit()}>提交申诉</button>
-        </div>
-        {error && <div className="error" style={{ marginTop: 6 }}>{error}</div>}
-        {notice && <div className="success" style={{ marginTop: 6 }}>{notice}</div>}
+        {error && <div className="stu-alert stu-alert-error">{error}</div>}
+        {notice && <div className="stu-alert stu-alert-success">{notice}</div>}
       </div>
     </div>
   );

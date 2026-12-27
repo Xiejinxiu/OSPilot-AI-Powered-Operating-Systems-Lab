@@ -117,35 +117,39 @@ export default function StudentExports({ courseId }: { courseId: string }) {
   };
 
   return (
-    <div style={{ marginTop: 8 }}>
-      <div className="row">
-        <label>
+    <div className="stu-export">
+      <div className="stu-export-row">
+        <label className="stu-inline-field">
           导出格式
-          <select value={format} onChange={(event) => setFormat(event.target.value)} style={{ marginLeft: 6 }}>
+          <select value={format} onChange={(event) => setFormat(event.target.value)}>
             <option value="xlsx">XLSX</option>
             <option value="csv">CSV</option>
             <option value="both">XLSX + CSV（ZIP）</option>
           </select>
         </label>
-        <button disabled={busy} onClick={() => void create("gradebook")}>导出我的成绩单</button>
-        <button disabled={busy} onClick={() => void create("submissions")}>导出我的提交明细</button>
+        <button type="button" className="stu-btn stu-btn-outline stu-btn-small" disabled={busy} onClick={() => void create("gradebook")}>
+          成绩单
+        </button>
+        <button type="button" className="stu-btn stu-btn-outline stu-btn-small" disabled={busy} onClick={() => void create("submissions")}>
+          提交明细
+        </button>
       </div>
       {job && (
-        <div className="muted" style={{ marginTop: 6 }}>
-          导出任务：{STATUS_TEXT[job.status] ?? job.status}
+        <div className="stu-export-status">
+          <span>导出任务：{STATUS_TEXT[job.status] ?? job.status}</span>
           {job.status === "done" && job.downloadAvailable && (
-            <button style={{ marginLeft: 6 }} onClick={() => void download()}>下载</button>
+            <button type="button" className="stu-btn stu-btn-text stu-btn-small" onClick={() => void download()}>下载</button>
           )}
           {job.status === "failed" && (
             <>
-              {" "}· {job.error ?? "失败"}
-              <button style={{ marginLeft: 6 }} onClick={() => void retry()}>重试</button>
+              <span className="stu-export-error">{job.error ?? "失败"}</span>
+              <button type="button" className="stu-btn stu-btn-text stu-btn-small" onClick={() => void retry()}>重试</button>
             </>
           )}
         </div>
       )}
-      {error && <div className="error" style={{ marginTop: 6 }}>{error}</div>}
-      {notice && <div className="success" style={{ marginTop: 6 }}>{notice}</div>}
+      {error && <div className="stu-alert stu-alert-error">{error}</div>}
+      {notice && <div className="stu-alert stu-alert-success">{notice}</div>}
     </div>
   );
 }

@@ -186,9 +186,11 @@ function activeGroupKey(page: PageKey): string {
 export default function ConsoleApp({
   user,
   onLogout,
+  onLogoutAll,
 }: {
   user: ConsoleUser;
   onLogout: () => void | Promise<void>;
+  onLogoutAll?: () => void | Promise<void>;
 }) {
   const isAdmin = user.roles.includes("admin");
   const [pathname, setPathname] = useState(() =>
@@ -368,8 +370,14 @@ export default function ConsoleApp({
               </div>
               <button type="button" onClick={() => void onLogout()}>
                 <Icon name="logout" size={14} />
-                退出登录
+                退出当前会话
               </button>
+              {onLogoutAll && (
+                <button type="button" onClick={() => void onLogoutAll()}>
+                  <Icon name="logout" size={14} />
+                  退出所有设备
+                </button>
+              )}
             </div>
           )}
         </div>

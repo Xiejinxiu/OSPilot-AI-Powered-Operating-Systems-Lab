@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 
 import { apiJson, authFetch } from "./api";
 
@@ -226,6 +226,7 @@ export function GradesPanel({ courses }: { courses: Course[] }) {
   const [courseId, setCourseId] = useState("");
   const [gradebook, setGradebook] = useState<Gradebook | null>(null);
   const [studentId, setStudentId] = useState("");
+  const [expandedStudentId, setExpandedStudentId] = useState("");
   const [delta, setDelta] = useState("");
   const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(false);
@@ -301,110 +302,222 @@ export function GradesPanel({ courses }: { courses: Course[] }) {
     }
   };
 
+  const students = gradebook?.students ?? [];
+  const selectedStudent = students.find((student) => student.studentId === studentId) ?? null;
+  const averageFinal = students.length > 0
+    ? (students.reduce((sum, student) => sum + student.finalTotal, 0) / students.length).toFixed(1)
+    : "—";
+  const adjustedStudents = students.filter((student) => student.adjustments.length > 0).length;
+
   return (
-    <div className="card">
-      <div className="row space">
+    <div className="adm-page">
+      <header className="adm-page-head">
         <div>
-          <h3 style={{ margin: 0 }}>成绩与人工调分</h3>
-          <div className="muted">课程总分级 delta；不修改 run/test_results/best；最终总分限制在 [0, courseMax]。</div>
+          <div className="adm-kicker"><span>教学</span><span>GRADES</span></div>
+          <h1 className="adm-page-title">成绩与调分</h1>
+          <p className="adm-page-sub">
+            按课程查看学生总分，并在课程总分级维护人工调分 delta；不修改 run / test_results / best，最终总分限制在 [0, courseMax]。
+          </p>
         </div>
-        <button className="secondary" onClick={() => void load()}>刷新</button>
-      </div>
-      <div className="form-grid" style={{ marginTop: 12 }}>
-        <label className="field">
-          课程
-          <select value={courseId} onChange={(event) => setCourseId(event.target.value)}>
-            <option value="">请选择课程</option>
-            {courses.map((course) => (
-              <option key={course.id} value={course.id}>{course.code} {course.title}</option>
-            ))}
-          </select>
-        </label>
-        <div className="field field-action">
-          <span className="muted">课程满分：{gradebook?.courseMax ?? "—"}</span>
-        </div>
-      </div>
-      {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
-      {notice && <div className="success" style={{ marginTop: 12 }}>{notice}</div>}
-      {loading && <div className="muted" style={{ marginTop: 12 }}>正在加载成绩…</div>}
-      {gradebook && (
-        <>
-          <div className="form-grid" style={{ marginTop: 16 }}>
-            <label className="field">
-              学生
-              <select value={studentId} onChange={(event) => setStudentId(event.target.value)}>
-                {gradebook.students.map((student) => (
-                  <option key={student.studentId} value={student.studentId}>{student.displayName}（{student.username}）</option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Delta
-              <input type="number" value={delta} onChange={(event) => setDelta(event.target.value)} placeholder="例如 +5 或 -10" />
-            </label>
-            <label className="field">
-              理由
-              <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="调分理由（必填）" />
-            </label>
-            <div className="field field-action">
-              <button disabled={busy || !studentId} onClick={() => void submitAdjustment()}>新增调分</button>
-            </div>
-          </div>
-          <table style={{ marginTop: 16 }}>
-            <thead>
-              <tr><th>学生</th><th>自动总分</th><th>调整累计</th><th>最终总分</th><th>满分</th><th>尝试</th><th>明细</th></tr>
-            </thead>
-            <tbody>
-              {gradebook.students.map((student) => (
-                <tr key={student.studentId}>
-                  <td>{student.displayName}（{student.username}）</td>
-                  <td>{student.autoTotal}</td>
-                  <td>{student.adjustmentTotal}</td>
-                  <td><strong>{student.finalTotal}</strong></td>
-                  <td>{student.courseMax}</td>
-                  <td>{student.attempts}</td>
-                  <td>
-                    <details>
-                      <summary>题目与调分历史</summary>
-                      <table>
-                        <thead><tr><th>题目</th><th>best</th><th>max</th><th>尝试</th></tr></thead>
-                        <tbody>
-                          {student.items.map((item) => (
-                            <tr key={item.assignmentQuestionId}>
-                              <td>{item.questionTitle}</td>
-                              <td>{item.bestScore ?? "—"}</td>
-                              <td>{item.maxScore}</td>
-                              <td>{item.attempts}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                      {student.adjustments.length > 0 && (
-                        <table style={{ marginTop: 8 }}>
-                          <thead><tr><th>时间</th><th>delta</th><th>自动总分</th><th>调整累计</th><th>最终</th><th>理由</th><th>操作者</th></tr></thead>
-                          <tbody>
-                            {student.adjustments.map((item) => (
-                              <tr key={item.id}>
-                                <td>{formatTime(item.createdAt)}</td>
-                                <td>{item.delta > 0 ? `+${item.delta}` : item.delta}</td>
-                                <td>{item.autoTotal}</td>
-                                <td>{item.adjustmentTotal}</td>
-                                <td>{item.finalTotal}</td>
-                                <td>{item.reason}</td>
-                                <td>{item.actorName ?? "—"}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                    </details>
-                  </td>
-                </tr>
+        <div className="adm-page-actions">
+          <label className="adm-course-select">
+            <span>课程</span>
+            <select value={courseId} onChange={(event) => setCourseId(event.target.value)}>
+              <option value="">请选择课程</option>
+              {courses.map((course) => (
+                <option key={course.id} value={course.id}>{course.code} {course.title}</option>
               ))}
-            </tbody>
-          </table>
-          {gradebook.students.length === 0 && <div className="muted" style={{ marginTop: 12 }}>该课程没有学生。</div>}
-        </>
+            </select>
+          </label>
+          <button type="button" className="secondary" onClick={() => void load()}>刷新</button>
+        </div>
+      </header>
+
+      <section className="adm-ledger" aria-label="成绩概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">选课学生</span>
+          <div className="adm-ledger-figure"><strong>{students.length}</strong><span>已统计成绩</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">课程满分</span>
+          <div className="adm-ledger-figure"><strong>{gradebook?.courseMax ?? "—"}</strong><span>当前课程</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">平均最终分</span>
+          <div className="adm-ledger-figure"><strong>{averageFinal}</strong><span>按最终总分计算</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">有调分记录</span>
+          <div className="adm-ledger-figure"><strong>{adjustedStudents}</strong><span>名学生</span></div>
+        </div>
+      </section>
+
+      {error && <div className="error">{error}</div>}
+      {notice && <div className="success">{notice}</div>}
+      {loading && <div className="adm-empty">正在加载成绩…</div>}
+      {!loading && !gradebook && <div className="adm-empty">请选择课程查看成绩册。</div>}
+
+      {gradebook && (
+        <div className="grade-layout">
+          <div className="grade-main">
+            <section className="adm-surface">
+              <div className="adm-surface-head">
+                <div>
+                  <h2>成绩册 · {gradebook.courseCode}</h2>
+                  <span className="adm-surface-kicker">{gradebook.courseTitle} · {students.length} 名学生</span>
+                </div>
+                <span className="adm-subtle">最终总分 = 自动总分 + 调整累计，并限制在 [0, {gradebook.courseMax}]</span>
+              </div>
+              {students.length === 0 ? (
+                <div className="adm-empty">该课程没有学生。</div>
+              ) : (
+                <table className="grade-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>学生</th>
+                      <th>自动总分</th>
+                      <th>调整累计</th>
+                      <th>最终总分</th>
+                      <th>尝试</th>
+                      <th>明细</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {students.map((student, index) => {
+                      const expanded = expandedStudentId === student.studentId;
+                      return (
+                        <Fragment key={student.studentId}>
+                          <tr className={student.studentId === studentId ? "is-selected" : ""}>
+                            <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
+                            <td>
+                              <strong className="adm-cell-title">{student.displayName}</strong>
+                              <span className="adm-mono grade-username">{student.username}</span>
+                            </td>
+                            <td className="adm-mono">{student.autoTotal}</td>
+                            <td className="adm-mono">
+                              {student.adjustmentTotal === 0
+                                ? "—"
+                                : student.adjustmentTotal > 0
+                                  ? `+${student.adjustmentTotal}`
+                                  : student.adjustmentTotal}
+                            </td>
+                            <td>
+                              <strong className="grade-final">{student.finalTotal}</strong>
+                              <span className="grade-max">/ {student.courseMax}</span>
+                            </td>
+                            <td className="adm-mono">{student.attempts}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="grade-detail-toggle"
+                                aria-expanded={expanded}
+                                onClick={() => setExpandedStudentId(expanded ? "" : student.studentId)}
+                              >
+                                {expanded ? "收起明细" : "题目与调分历史"}
+                              </button>
+                            </td>
+                          </tr>
+                          {expanded && (
+                            <tr className="grade-detail-row">
+                              <td colSpan={7}>
+                                <div className="grade-detail-body">
+                                  <div className="grade-detail-title">题目得分</div>
+                                  <table>
+                                    <thead><tr><th>题目</th><th>实验</th><th>best</th><th>max</th><th>尝试</th></tr></thead>
+                                    <tbody>
+                                      {student.items.map((item) => (
+                                        <tr key={item.assignmentQuestionId}>
+                                          <td>{item.questionTitle}</td>
+                                          <td>{item.assignmentTitle}</td>
+                                          <td>{item.bestScore ?? "—"}</td>
+                                          <td>{item.maxScore}</td>
+                                          <td>{item.attempts}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                  <div className="grade-detail-title">调分历史</div>
+                                  {student.adjustments.length === 0 ? (
+                                    <div className="adm-subtle">暂无调分记录。</div>
+                                  ) : (
+                                    <table>
+                                      <thead><tr><th>时间</th><th>delta</th><th>自动总分</th><th>调整累计</th><th>最终</th><th>理由</th><th>操作者</th></tr></thead>
+                                      <tbody>
+                                        {student.adjustments.map((item) => (
+                                          <tr key={item.id}>
+                                            <td>{formatTime(item.createdAt)}</td>
+                                            <td>{item.delta > 0 ? `+${item.delta}` : item.delta}</td>
+                                            <td>{item.autoTotal}</td>
+                                            <td>{item.adjustmentTotal}</td>
+                                            <td>{item.finalTotal}</td>
+                                            <td>{item.reason}</td>
+                                            <td>{item.actorName ?? "—"}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </section>
+          </div>
+
+          <aside className="grade-side">
+            <section className="adm-surface">
+              <div className="adm-surface-head">
+                <div>
+                  <h2>人工调分</h2>
+                  <span className="adm-surface-kicker">ADJUSTMENT</span>
+                </div>
+              </div>
+              <div className="adm-surface-body grade-form">
+                <label className="exp-field">
+                  <span>学生</span>
+                  <select value={studentId} onChange={(event) => setStudentId(event.target.value)} disabled={students.length === 0}>
+                    {students.map((student) => (
+                      <option key={student.studentId} value={student.studentId}>{student.displayName}（{student.username}）</option>
+                    ))}
+                  </select>
+                </label>
+                {selectedStudent && (
+                  <div className="grade-selected">
+                    <div>
+                      <strong>{selectedStudent.displayName}</strong>
+                      <span>当前最终总分</span>
+                    </div>
+                    <div className="grade-selected-score">
+                      <strong>{selectedStudent.finalTotal}</strong>
+                      <span>/ {selectedStudent.courseMax}</span>
+                    </div>
+                  </div>
+                )}
+                <label className="exp-field">
+                  <span>调分值 delta</span>
+                  <input type="number" value={delta} onChange={(event) => setDelta(event.target.value)} placeholder="例如 +5 或 -10" />
+                </label>
+                <label className="exp-field">
+                  <span>调分理由</span>
+                  <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="调分理由（必填）" />
+                </label>
+                <button type="button" disabled={busy || !studentId} onClick={() => void submitAdjustment()}>
+                  {busy ? "提交中…" : "新增调分"}
+                </button>
+                <p className="adm-subtle grade-form-note">
+                  调分记录课程总分级 delta，不修改既有 run / test_results / best；最终总分限制在 [0, courseMax]。
+                </p>
+              </div>
+            </section>
+          </aside>
+        </div>
       )}
     </div>
   );

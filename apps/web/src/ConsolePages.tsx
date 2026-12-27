@@ -248,202 +248,215 @@ export function DashboardPage({
     : cards.filter((card) => card.label !== "用户总数" && card.label !== "快照存储");
 
   return (
-    <div className="adm-dash">
-      <Panel title="账号信息">
-        <div className="adm-avatar">{(user.displayName || user.username).slice(0, 1).toUpperCase()}</div>
-        <div className="adm-profile-name">{user.displayName || user.username}</div>
-        <div className="adm-inline-tags">
-          {user.roles.map((role) => (
-            <Tag key={role} tone={role === "admin" ? "danger" : role === "teacher" ? "warning" : "primary"}>
-              {role === "admin" ? "管理员" : role === "teacher" ? "教师" : role === "student" ? "学生" : role}
-            </Tag>
-          ))}
+    <div className="adm-overview-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>工作台</span><span>OVERVIEW</span></div>
+          <h1 className="adm-page-title">运行概览</h1>
+          <p className="adm-page-sub">
+            欢迎回来，{user.displayName || user.username}。查看教学运行数据、判题节点状态与最近实验。
+          </p>
         </div>
-        <dl className="adm-info-list">
-          <div>
-            <dt>用户名</dt>
-            <dd>{user.username}</dd>
-          </div>
-          <div>
-            <dt>显示名</dt>
-            <dd>{user.displayName}</dd>
-          </div>
-          <div>
-            <dt>管理范围</dt>
-            <dd>{isAdmin ? "全部课程 + 系统配置" : "全部课程教学数据"}</dd>
-          </div>
-          <div>
-            <dt>课程数</dt>
-            <dd>{courses.length}</dd>
-          </div>
-          <div>
-            <dt>平台版本</dt>
-            <dd>OSPilot 1.5.2</dd>
-          </div>
-        </dl>
-        <div className="adm-form-actions">
-          <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
+        <div className="adm-page-actions">
+          <button type="button" className="secondary" onClick={() => void load()}>
             <Icon name="refresh" size={14} />
             刷新
           </button>
         </div>
-      </Panel>
+      </header>
 
-      <div>
-        {error && <Alert>{error}</Alert>}
-        <div className="adm-stat-grid">
-          {visibleCards.map((card) => (
-            <div className="adm-stat" key={card.label}>
-              <div>
-                <div className="adm-stat-label">{card.label}</div>
-                <div className="adm-stat-value">{card.value}</div>
-                <div className="adm-subtle" style={{ marginTop: 4 }}>{card.hint}</div>
-              </div>
-              <span className="adm-stat-icon">
-                <Icon name={card.icon} size={20} />
-              </span>
+      {error && <Alert>{error}</Alert>}
+
+      <section className="adm-ledger" aria-label="运行统计">
+        {visibleCards.map((card) => (
+          <div className="adm-ledger-item" key={card.label}>
+            <span className="adm-ledger-label">{card.label}</span>
+            <div className="adm-ledger-figure">
+              <strong>{card.value}</strong>
+              <span className="adm-ledger-hint">{card.hint}</span>
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
+      </section>
 
-        {isAdmin && (
-          <Panel
-            title="系统状态"
-            extra={
-              <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
-                <Icon name="refresh" size={14} />
-                刷新
+      <div className="adm-overview-grid">
+        <div className="adm-overview-main">
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>最近实验</h2>
+                <span className="adm-surface-kicker">RECENT EXPERIMENTS</span>
+              </div>
+              <button type="button" className="secondary adm-btn-small" onClick={() => navigate("/admin/experiments")}>
+                全部实验
               </button>
-            }
-          >
-            {overview.nodes.length === 0 ? (
-              <Empty text="未配置判题节点" />
+            </div>
+            {overview.recentExperiments.length === 0 ? (
+              <Empty text="暂无实验" />
             ) : (
               <table>
                 <thead>
                   <tr>
-                    <th>节点</th>
-                    <th>健康</th>
-                    <th>禁用</th>
-                    <th>会话</th>
-                    <th>IDE</th>
-                    <th>容器容量</th>
-                    <th>心跳 / 错误</th>
+                    <th>实验</th>
+                    <th>课程</th>
+                    <th>状态</th>
+                    <th>开放时间</th>
+                    <th>截止时间</th>
+                    <th>题目数</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {overview.nodes.map((node) => (
-                    <tr key={node.nodeId}>
-                      <td><strong>{node.nodeId}</strong></td>
+                  {overview.recentExperiments.map((item) => (
+                    <tr key={item.id}>
+                      <td><strong className="adm-cell-title">{item.title}</strong></td>
+                      <td>{item.courseCode} {item.courseTitle}</td>
+                      <td><Tag tone={statusTone(item.status)}>{statusText(item.status)}</Tag></td>
+                      <td>{formatTime(item.opensAt)}</td>
+                      <td>{formatTime(item.dueAt)}</td>
+                      <td>{item.questions}</td>
                       <td>
-                        <Tag tone={node.healthy ? "success" : "danger"}>{node.healthy ? "正常" : "异常"}</Tag>
-                      </td>
-                      <td>
-                        {node.fenced ? (
-                          <Tag tone="warning">已禁用{node.fenceReason ? `：${node.fenceReason}` : ""}</Tag>
-                        ) : (
-                          <Tag tone="info">否</Tag>
-                        )}
-                      </td>
-                      <td>{node.sessions}</td>
-                      <td>
-                        {node.ideSessions} / {node.capacity?.ideQuota ?? "—"}
-                      </td>
-                      <td>
-                        {node.capacity ? `${node.capacity.active} / ${node.capacity.capacity}` : "—"}
-                      </td>
-                      <td className="adm-subtle">
-                        {node.capacity
-                          ? formatTime(new Date(node.capacity.heartbeat * 1000).toISOString())
-                          : node.error ?? "—"}
+                        <button
+                          type="button"
+                          className="adm-btn-text"
+                          onClick={() => navigate(`/admin/experiments/${item.id}/edit`)}
+                        >
+                          编辑
+                        </button>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
-          </Panel>
-        )}
+          </section>
 
-        {isAdmin && (
-        <Panel
-          title="判分队列"
-          extra={
-            <span className="adm-subtle">
-              运行中 {stats.gradeRuns.running ?? 0} · 排队 {stats.gradeRuns.queued ?? 0}
-            </span>
-          }
-        >
-          <div className="adm-kv-grid">
-            {(
-              [
-                ["queued", "排队"],
-                ["preparing", "准备中"],
-                ["running", "运行中"],
-                ["done", "完成"],
-                ["error", "错误"],
-                ["timeout", "超时"],
-                ["cancelled", "已取消"],
-              ] as [string, string][]
-            ).map(([key, label]) => (
-              <div className="adm-kv" key={key}>
-                <div className="adm-kv-label">{label}</div>
-                <div className="adm-kv-value">{stats.gradeRuns[key] ?? 0}</div>
+          {isAdmin && (
+            <section className="adm-surface">
+              <div className="adm-surface-head">
+                <div>
+                  <h2>判分队列</h2>
+                  <span className="adm-surface-kicker">GRADING QUEUE</span>
+                </div>
+                <span className="adm-subtle">运行中 {stats.gradeRuns.running ?? 0} · 排队 {stats.gradeRuns.queued ?? 0}</span>
               </div>
-            ))}
-          </div>
-        </Panel>
-        )}
-
-        <Panel
-          title="最近实验"
-          extra={
-            <button type="button" className="secondary adm-btn-small" onClick={() => navigate("/admin/experiments")}>
-              全部实验
-            </button>
-          }
-        >
-          {overview.recentExperiments.length === 0 ? (
-            <Empty text="暂无实验" />
-          ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>实验</th>
-                  <th>课程</th>
-                  <th>状态</th>
-                  <th>开放时间</th>
-                  <th>截止时间</th>
-                  <th>题目数</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {overview.recentExperiments.map((item) => (
-                  <tr key={item.id}>
-                    <td>{item.title}</td>
-                    <td>{item.courseCode} {item.courseTitle}</td>
-                    <td>
-                      <Tag tone={statusTone(item.status)}>{statusText(item.status)}</Tag>
-                    </td>
-                    <td>{formatTime(item.opensAt)}</td>
-                    <td>{formatTime(item.dueAt)}</td>
-                    <td>{item.questions}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="adm-btn-text"
-                        onClick={() => navigate(`/admin/experiments/${item.id}/edit`)}
-                      >
-                        编辑
-                      </button>
-                    </td>
-                  </tr>
+              <div className="adm-kv-grid">
+                {(
+                  [
+                    ["queued", "排队"],
+                    ["preparing", "准备中"],
+                    ["running", "运行中"],
+                    ["done", "完成"],
+                    ["error", "错误"],
+                    ["timeout", "超时"],
+                    ["cancelled", "已取消"],
+                  ] as [string, string][]
+                ).map(([key, label]) => (
+                  <div className="adm-kv" key={key}>
+                    <div className="adm-kv-label">{label}</div>
+                    <div className={`adm-kv-value${(key === "error" || key === "timeout") && (stats.gradeRuns[key] ?? 0) > 0 ? " is-alert" : ""}`}>
+                      {stats.gradeRuns[key] ?? 0}
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            </section>
           )}
-        </Panel>
+
+          {isAdmin && (
+            <section className="adm-surface">
+              <div className="adm-surface-head">
+                <div>
+                  <h2>系统状态</h2>
+                  <span className="adm-surface-kicker">JUDGE NODES</span>
+                </div>
+                <span className="adm-subtle">{overview.nodes.length} 个节点</span>
+              </div>
+              {overview.nodes.length === 0 ? (
+                <Empty text="未配置判题节点" />
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>节点</th>
+                      <th>健康</th>
+                      <th>禁用</th>
+                      <th>会话</th>
+                      <th>IDE</th>
+                      <th>容器容量</th>
+                      <th>心跳 / 错误</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.nodes.map((node) => (
+                      <tr key={node.nodeId}>
+                        <td><strong className="adm-mono">{node.nodeId}</strong></td>
+                        <td>
+                          <Tag tone={node.healthy ? "success" : "danger"}>{node.healthy ? "正常" : "异常"}</Tag>
+                        </td>
+                        <td>
+                          {node.fenced ? (
+                            <Tag tone="warning">已禁用{node.fenceReason ? `：${node.fenceReason}` : ""}</Tag>
+                          ) : (
+                            <Tag tone="info">否</Tag>
+                          )}
+                        </td>
+                        <td>{node.sessions}</td>
+                        <td>{node.ideSessions} / {node.capacity?.ideQuota ?? "—"}</td>
+                        <td>{node.capacity ? `${node.capacity.active} / ${node.capacity.capacity}` : "—"}</td>
+                        <td className="adm-subtle">
+                          {node.capacity
+                            ? formatTime(new Date(node.capacity.heartbeat * 1000).toISOString())
+                            : node.error ?? "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+          )}
+        </div>
+
+        <aside className="adm-overview-side">
+          <section className="adm-surface adm-account-card">
+            <div className="adm-account-head">
+              <div className="adm-avatar">{(user.displayName || user.username).slice(0, 1).toUpperCase()}</div>
+              <div>
+                <div className="adm-profile-name">{user.displayName || user.username}</div>
+                <div className="adm-inline-tags">
+                  {user.roles.map((role) => (
+                    <Tag key={role} tone={role === "admin" ? "primary" : role === "teacher" ? "success" : "info"}>
+                      {role === "admin" ? "管理员" : role === "teacher" ? "教师" : role === "student" ? "学生" : role}
+                    </Tag>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <dl className="adm-info-list">
+              <div>
+                <dt>用户名</dt>
+                <dd className="adm-mono">{user.username}</dd>
+              </div>
+              <div>
+                <dt>显示名</dt>
+                <dd>{user.displayName}</dd>
+              </div>
+              <div>
+                <dt>管理范围</dt>
+                <dd>{isAdmin ? "全部课程 + 系统配置" : "全部课程教学数据"}</dd>
+              </div>
+              <div>
+                <dt>课程数</dt>
+                <dd>{courses.length}</dd>
+              </div>
+              <div>
+                <dt>平台版本</dt>
+                <dd className="adm-mono">OSPilot 1.5.2</dd>
+              </div>
+            </dl>
+          </section>
+        </aside>
       </div>
     </div>
   );
@@ -655,11 +668,66 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
     }
   };
 
+  const activeUsers = users.filter((user) => user.isActive).length;
+  const inactiveUsers = users.length - activeUsers;
+  const pendingPassword = users.filter((user) => user.mustChangePassword).length;
+
   return (
-    <>
-      <Panel
-        title="用户管理"
-        extra={
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>用户</span><span>USERS</span></div>
+          <h1 className="adm-page-title">用户管理</h1>
+          <p className="adm-page-sub">
+            维护教师与学生账号、角色与启用状态；角色变更或停用会撤销该账号现有会话。
+          </p>
+        </div>
+        <div className="adm-page-actions">
+          <button type="button" className="secondary" onClick={() => void load()}>
+            <Icon name="refresh" size={14} />
+            刷新
+          </button>
+          <button type="button" onClick={openCreate}>
+            <Icon name="plus" size={14} />
+            新建用户
+          </button>
+        </div>
+      </header>
+
+      <section className="adm-ledger" aria-label="用户概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">用户总数</span>
+          <div className="adm-ledger-figure"><strong>{users.length}</strong><span>全部账号</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">启用账号</span>
+          <div className="adm-ledger-figure"><strong>{activeUsers}</strong><span>可正常登录</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">停用账号</span>
+          <div className="adm-ledger-figure"><strong>{inactiveUsers}</strong><span>禁止登录</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">待修改初始密码</span>
+          <div className="adm-ledger-figure"><strong>{pendingPassword}</strong><span>下次登录强制改密</span></div>
+        </div>
+      </section>
+
+      {error && <Alert>{error}</Alert>}
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {credential && (
+        <Alert kind="success">
+          <div>
+            账号 <strong>{credential.username}</strong>{" "}
+            {credential.kind === "create" ? "已创建" : "密码已重置"}，临时密码：
+            <code>{credential.password}</code>
+          </div>
+          <div className="adm-subtle">此密码只显示一次，请转交用户并提醒首次登录修改。</div>
+        </Alert>
+      )}
+
+      <section className="adm-surface">
+        <div className="adm-surface-toolbar">
           <SearchInput
             value={keyword}
             onChange={(value) => {
@@ -668,20 +736,10 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
             }}
             placeholder="搜索用户名 / 显示名 / 角色"
           />
-        }
-      >
-        {error && <Alert>{error}</Alert>}
-        {notice && <Alert kind="success">{notice}</Alert>}
-        {credential && (
-          <Alert kind="success">
-            <div>
-              账号 <strong>{credential.username}</strong>{" "}
-              {credential.kind === "create" ? "已创建" : "密码已重置"}，临时密码：
-              <code>{credential.password}</code>
-            </div>
-            <div className="adm-subtle">此密码只显示一次，请转交用户并提醒首次登录修改。</div>
-          </Alert>
-        )}
+          <div className="adm-toolbar-meta">
+            共 <strong>{filtered.length}</strong> 个用户
+          </div>
+        </div>
         {loading ? (
           <Empty text="正在加载用户…" />
         ) : paged.pageRows.length === 0 ? (
@@ -690,41 +748,45 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           <table>
             <thead>
               <tr>
-                <th>用户名</th>
-                <th>显示名</th>
+                <th>#</th>
+                <th>账号</th>
+                <th>姓名</th>
                 <th>角色</th>
                 <th>状态</th>
                 <th>首次改密</th>
                 <th>创建时间</th>
-                <th style={{ width: 150 }}>操作</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
-              {paged.pageRows.map((user) => (
-                <tr key={user.id}>
+              {paged.pageRows.map((user, index) => (
+                <tr key={user.id} className={user.id === currentUserId ? "is-current" : ""}>
+                  <td className="adm-row-no">{String((paged.page - 1) * 10 + index + 1).padStart(2, "0")}</td>
                   <td>
-                    <strong>{user.username}</strong>
-                    {user.id === currentUserId && <span className="adm-subtle">（当前账号）</span>}
+                    <strong className="adm-mono">{user.username}</strong>
+                    {user.id === currentUserId && <span className="adm-current-badge">当前账号</span>}
                   </td>
                   <td>{user.displayName}</td>
                   <td>
                     <div className="adm-inline-tags">
                       {user.roles.map((role) => (
-                        <Tag key={role} tone={role === "admin" ? "danger" : role === "teacher" ? "warning" : "primary"}>
+                        <Tag key={role} tone={role === "admin" ? "primary" : role === "teacher" ? "success" : "info"}>
                           {roleName(role)}
                         </Tag>
                       ))}
                     </div>
                   </td>
                   <td>
-                    <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                    <div className="adm-status-switch">
                       <Switch
                         checked={user.isActive}
                         disabled={busyId === user.id}
                         label={user.isActive ? "启用" : "停用"}
                         onChange={(checked) => void toggleActive(user, checked)}
                       />
-                      <Tag tone={user.isActive ? "success" : "info"}>{user.isActive ? "启用" : "停用"}</Tag>
+                      <span className={`adm-state-text adm-state-text-${user.isActive ? "success" : "info"}`}>
+                        {user.isActive ? "启用" : "停用"}
+                      </span>
                     </div>
                   </td>
                   <td>
@@ -732,31 +794,29 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                   </td>
                   <td>{formatTime(user.createdAt)}</td>
                   <td>
-                    <button type="button" className="adm-btn-text" onClick={() => openEdit(user)}>
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className="adm-btn-text"
-                      disabled={busyId === user.id}
-                      onClick={() => void resetPassword(user)}
-                    >
-                      重置密码
-                    </button>
+                    <div className="adm-row-actions">
+                      <button type="button" className="adm-btn-text" onClick={() => openEdit(user)}>
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        className="adm-btn-text"
+                        disabled={busyId === user.id}
+                        onClick={() => void resetPassword(user)}
+                      >
+                        重置密码
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        <div className="adm-panel-options">
-          <button type="button" onClick={openCreate}>
-            <Icon name="plus" size={14} />
-            新建用户
-          </button>
+        <div className="adm-surface-foot">
           <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
         </div>
-      </Panel>
+      </section>
 
       <Dialog
         open={dialogOpen}
@@ -841,7 +901,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           </div>
         )}
       </Dialog>
-    </>
+    </div>
   );
 }
 
@@ -994,147 +1054,207 @@ export function CoursesPage() {
     }
   };
 
+  const activeCourses = courses.filter((course) => course.status === "active").length;
+
   return (
-    <>
-      <Panel
-        title="课程管理"
-        extra={
-          <SearchInput
-            value={keyword}
-            onChange={(value) => {
-              setKeyword(value);
-              paged.setPage(1);
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>课程</span><span>COURSES</span></div>
+          <h1 className="adm-page-title">课程管理</h1>
+          <p className="adm-page-sub">
+            维护课程信息并管理学生名册；选择课程后可查看名册、导入 CSV 并生成一次性初始密码。
+          </p>
+        </div>
+        <div className="adm-page-actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              void loadCourses(selectedId);
+              if (selectedId) void loadRoster(selectedId);
             }}
-            placeholder="搜索课程代码 / 名称"
-          />
-        }
-      >
-        {error && <Alert>{error}</Alert>}
-        {notice && <Alert kind="success">{notice}</Alert>}
-        {loading ? (
-          <Empty text="正在加载课程…" />
-        ) : paged.pageRows.length === 0 ? (
-          <Empty text="暂无课程" />
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>课程代码</th>
-                <th>课程名称</th>
-                <th>学期</th>
-                <th>状态</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paged.pageRows.map((course) => (
-                <tr key={course.id} style={course.id === selectedId ? { background: "#ecf5ff" } : undefined}>
-                  <td><strong>{course.code}</strong></td>
-                  <td>{course.title}</td>
-                  <td>{course.term ?? "—"}</td>
-                  <td><Tag tone={course.status === "active" ? "success" : "info"}>{statusText(course.status)}</Tag></td>
-                  <td>
-                    <button type="button" className="adm-btn-text" onClick={() => setSelectedId(course.id)}>
-                      {course.id === selectedId ? "当前课程" : "查看名册"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <div className="adm-panel-options">
+          >
+            <Icon name="refresh" size={14} />
+            刷新
+          </button>
           <button type="button" onClick={() => setDialogOpen(true)}>
             <Icon name="plus" size={14} />
             新建课程
           </button>
-          <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
         </div>
-      </Panel>
+      </header>
 
-      <Panel
-        title={selectedCourse ? `课程名册 · ${selectedCourse.code} ${selectedCourse.title}` : "课程名册"}
-        extra={
-          selectedCourse && (
-            <div className="adm-toolbar">
-              <input
-                key={fileInputKey}
-                type="file"
-                accept=".csv,text/csv"
-                style={{ width: 200 }}
-                onChange={(event) => setRosterFile(event.target.files?.[0] ?? null)}
-              />
-              <button type="button" disabled={importing || !rosterFile} onClick={() => void importRoster()}>
-                {importing ? "导入中…" : "导入名册"}
-              </button>
+      <section className="adm-ledger" aria-label="课程概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">课程总数</span>
+          <div className="adm-ledger-figure"><strong>{courses.length}</strong><span>全部课程</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">启用课程</span>
+          <div className="adm-ledger-figure"><strong>{activeCourses}</strong><span>状态为 active</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">当前课程</span>
+          <div className="adm-ledger-figure"><strong className="is-text">{selectedCourse?.code ?? "—"}</strong><span>{selectedCourse?.title ?? "未选择"}</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">名册人数</span>
+          <div className="adm-ledger-figure"><strong>{selectedCourse ? roster.length : "—"}</strong><span>{selectedCourse ? "已选课学生" : "选择课程后显示"}</span></div>
+        </div>
+      </section>
+
+      {error && <Alert>{error}</Alert>}
+      {notice && <Alert kind="success">{notice}</Alert>}
+
+      <div className="adm-courses-layout">
+        <section className="adm-surface adm-course-list">
+          <div className="adm-surface-head">
+            <div>
+              <h2>课程列表</h2>
+              <span className="adm-surface-kicker">COURSES</span>
             </div>
-          )
-        }
-      >
-        {!selectedCourse ? (
-          <Empty text="请选择一门课程查看名册" />
-        ) : rosterLoading ? (
-          <Empty text="正在加载名册…" />
-        ) : roster.length === 0 ? (
-          <Empty text="该课程还没有学生，请导入 CSV 名册" />
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>学号 / 用户名</th>
-                <th>姓名 / 显示名</th>
-                <th>课程角色</th>
-                <th>首次改密</th>
-              </tr>
-            </thead>
-            <tbody>
-              {roster.map((row) => (
-                <tr key={row.userId}>
-                  <td>{row.username}</td>
-                  <td>{row.displayName}</td>
-                  <td><Tag tone="primary">{row.role === "student" ? "学生" : row.role}</Tag></td>
-                  <td>{row.mustChangePassword ? <Tag tone="warning">待修改</Tag> : <Tag tone="info">否</Tag>}</td>
-                </tr>
+          </div>
+          <div className="adm-surface-toolbar">
+            <SearchInput
+              value={keyword}
+              onChange={(value) => {
+                setKeyword(value);
+                paged.setPage(1);
+              }}
+              placeholder="搜索课程代码 / 名称"
+            />
+            <div className="adm-toolbar-meta">
+              共 <strong>{filtered.length}</strong> 门课程
+            </div>
+          </div>
+          {loading ? (
+            <Empty text="正在加载课程…" />
+          ) : paged.pageRows.length === 0 ? (
+            <Empty text="暂无课程" />
+          ) : (
+            <div className="course-list">
+              {paged.pageRows.map((course) => (
+                <button
+                  type="button"
+                  key={course.id}
+                  className={`course-row${course.id === selectedId ? " active" : ""}`}
+                  onClick={() => setSelectedId(course.id)}
+                >
+                  <span className="course-row-main">
+                    <span className="course-row-code adm-mono">{course.code}</span>
+                    <strong className="course-row-title">{course.title}</strong>
+                    <span className="course-row-meta">{course.term ?? "未设置学期"}</span>
+                  </span>
+                  <span className="course-row-side">
+                    <span className={`adm-state-text adm-state-text-${course.status === "active" ? "success" : "info"}`}>
+                      <i aria-hidden="true" />
+                      {statusText(course.status)}
+                    </span>
+                    <span className="course-row-action">{course.id === selectedId ? "当前课程" : "查看名册"}</span>
+                  </span>
+                </button>
               ))}
-            </tbody>
-          </table>
-        )}
-        <div className="adm-field-hint" style={{ marginTop: 10 }}>
-          CSV 需包含 <code>student_no</code> 和 <code>name</code> 两列；导入会创建不存在的学生账号并生成一次性初始密码。
-        </div>
-      </Panel>
+            </div>
+          )}
+          <div className="adm-surface-foot">
+            <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
+          </div>
+        </section>
 
-      {importResult && (
-        <Panel
-          title="名册导入结果"
-          extra={
-            <button type="button" className="secondary adm-btn-small" onClick={() => setImportResult(null)}>
-              关闭
-            </button>
-          }
-        >
-          <p className="adm-subtle">
-            新建 {importResult.created.length} 人 · 已存在 {importResult.existing} 人 · 新选课 {importResult.enrolled} 人
-          </p>
-          {importResult.created.length > 0 && (
+        <section className="adm-surface adm-roster">
+          <div className="adm-surface-head">
+            <div>
+              <h2>{selectedCourse ? `课程名册 · ${selectedCourse.code}` : "课程名册"}</h2>
+              <span className="adm-surface-kicker">
+                ROSTER{selectedCourse ? ` · ${selectedCourse.title}` : ""}
+              </span>
+            </div>
+            {selectedCourse && (
+              <div className="course-roster-actions">
+                <input
+                  key={fileInputKey}
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={(event) => setRosterFile(event.target.files?.[0] ?? null)}
+                />
+                <button type="button" disabled={importing || !rosterFile} onClick={() => void importRoster()}>
+                  {importing ? "导入中…" : "导入名册"}
+                </button>
+              </div>
+            )}
+          </div>
+          {!selectedCourse ? (
+            <div className="adm-empty">请选择一门课程查看名册</div>
+          ) : rosterLoading ? (
+            <div className="adm-empty">正在加载名册…</div>
+          ) : roster.length === 0 ? (
+            <div className="adm-empty">该课程还没有学生，请导入 CSV 名册</div>
+          ) : (
             <table>
               <thead>
                 <tr>
+                  <th>#</th>
                   <th>学号 / 用户名</th>
-                  <th>初始密码</th>
+                  <th>姓名</th>
+                  <th>课程角色</th>
+                  <th>首次改密</th>
                 </tr>
               </thead>
               <tbody>
-                {importResult.created.map((item) => (
-                  <tr key={item.username}>
-                    <td>{item.username}</td>
-                    <td><code>{item.initialPassword}</code></td>
+                {roster.map((row, index) => (
+                  <tr key={row.userId}>
+                    <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
+                    <td className="adm-mono">{row.username}</td>
+                    <td>{row.displayName}</td>
+                    <td><Tag tone="primary">{row.role === "student" ? "学生" : row.role}</Tag></td>
+                    <td>{row.mustChangePassword ? <Tag tone="warning">待修改</Tag> : <Tag tone="info">否</Tag>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
-        </Panel>
+          <div className="course-roster-note">
+            CSV 需包含 <code>student_no</code> 和 <code>name</code> 两列；导入会创建不存在的学生账号并生成一次性初始密码。
+          </div>
+        </section>
+      </div>
+
+      {importResult && (
+        <section className="adm-surface">
+          <div className="adm-surface-head">
+            <div>
+              <h2>名册导入结果</h2>
+              <span className="adm-surface-kicker">IMPORT RESULT</span>
+            </div>
+            <button type="button" className="secondary adm-btn-small" onClick={() => setImportResult(null)}>
+              关闭
+            </button>
+          </div>
+          <div className="adm-surface-body">
+            <p className="adm-subtle" style={{ marginTop: 0 }}>
+              新建 {importResult.created.length} 人 · 已存在 {importResult.existing} 人 · 新选课 {importResult.enrolled} 人
+            </p>
+            {importResult.created.length > 0 && (
+              <table>
+                <thead>
+                  <tr>
+                    <th>学号 / 用户名</th>
+                    <th>初始密码</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {importResult.created.map((item) => (
+                    <tr key={item.username}>
+                      <td className="adm-mono">{item.username}</td>
+                      <td><code>{item.initialPassword}</code></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
       )}
 
       <Dialog
@@ -1172,7 +1292,7 @@ export function CoursesPage() {
           </label>
         </div>
       </Dialog>
-    </>
+    </div>
   );
 }
 
@@ -1719,10 +1839,12 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
     for (const list of byParent.values()) {
       list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
     }
-    const rows: { category: QuestionCategory; depth: number }[] = [];
+    const rows: { category: QuestionCategory; depth: number; mark: string }[] = [];
+    let topIndex = 0;
     const walk = (parentId: string | null, depth: number) => {
       for (const category of byParent.get(parentId) ?? []) {
-        rows.push({ category, depth });
+        const mark = depth === 0 ? String(++topIndex).padStart(2, "0") : "└";
+        rows.push({ category, depth, mark });
         walk(category.id, depth + 1);
       }
     };
@@ -1747,15 +1869,18 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
 
   return (
     <div className="adm-bank-page">
-      <section className="adm-bank-hero">
-        <div className="adm-bank-hero-copy">
-          <span className="adm-bank-eyebrow">QUESTION BANK</span>
+      <header className="adm-bank-masthead">
+        <div className="adm-bank-masthead-copy">
+          <div className="adm-bank-kicker">
+            <span>OS 课程 · 共享题库</span>
+            <span className="adm-bank-kicker-en">QUESTION BANK</span>
+          </div>
           <h1 className="adm-bank-title">题库</h1>
           <p className="adm-bank-subtitle">
             统一管理课程题目、版本与发布状态；按教学单元目录归类，配合知识点标签快速筛选。
           </p>
         </div>
-        <div className="adm-bank-hero-actions">
+        <div className="adm-bank-masthead-actions">
           <button type="button" className="secondary" onClick={() => void load()} disabled={loading}>
             <Icon name="refresh" size={14} />
             刷新
@@ -1769,39 +1894,35 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
             新增题目
           </button>
         </div>
-      </section>
+      </header>
 
-      <section className="adm-bank-stat-grid">
-        <div className="adm-bank-stat-card">
-          <div className="adm-bank-stat-icon adm-bank-stat-icon-blue"><Icon name="book" size={20} /></div>
-          <div>
-            <div className="adm-bank-stat-label">题目总数</div>
-            <div className="adm-bank-stat-value">{stats.totalQuestions}</div>
-            <div className="adm-bank-stat-hint">{categories.length} 个目录</div>
+      <section className="adm-bank-ledger" aria-label="题库概览">
+        <div className="adm-bank-ledger-item">
+          <span className="adm-bank-ledger-label">题目总数</span>
+          <div className="adm-bank-ledger-figure">
+            <strong>{stats.totalQuestions}</strong>
+            <span className="adm-bank-ledger-hint">{categories.length} 个目录</span>
           </div>
         </div>
-        <div className="adm-bank-stat-card">
-          <div className="adm-bank-stat-icon adm-bank-stat-icon-green"><Icon name="check" size={20} /></div>
-          <div>
-            <div className="adm-bank-stat-label">已发布题目</div>
-            <div className="adm-bank-stat-value">{stats.published}</div>
-            <div className="adm-bank-stat-hint">可被实验选用</div>
+        <div className="adm-bank-ledger-item">
+          <span className="adm-bank-ledger-label">已发布题目</span>
+          <div className="adm-bank-ledger-figure">
+            <strong>{stats.published}</strong>
+            <span className="adm-bank-ledger-hint">可被实验选用</span>
           </div>
         </div>
-        <div className="adm-bank-stat-card">
-          <div className="adm-bank-stat-icon adm-bank-stat-icon-purple"><Icon name="package" size={20} /></div>
-          <div>
-            <div className="adm-bank-stat-label">题目版本</div>
-            <div className="adm-bank-stat-value">{stats.totalVersions}</div>
-            <div className="adm-bank-stat-hint">{stats.draftVersions} 个草稿版本</div>
+        <div className="adm-bank-ledger-item">
+          <span className="adm-bank-ledger-label">题目版本</span>
+          <div className="adm-bank-ledger-figure">
+            <strong>{stats.totalVersions}</strong>
+            <span className="adm-bank-ledger-hint">{stats.draftVersions} 个草稿版本</span>
           </div>
         </div>
-        <div className="adm-bank-stat-card">
-          <div className="adm-bank-stat-icon adm-bank-stat-icon-amber"><Icon name="award" size={20} /></div>
-          <div>
-            <div className="adm-bank-stat-label">最新版本 golden 通过</div>
-            <div className="adm-bank-stat-value">{stats.latestGoldenPassed}</div>
-            <div className="adm-bank-stat-hint">参考解满分验证</div>
+        <div className="adm-bank-ledger-item">
+          <span className="adm-bank-ledger-label">最新版本 Golden 通过</span>
+          <div className="adm-bank-ledger-figure">
+            <strong>{stats.latestGoldenPassed}</strong>
+            <span className="adm-bank-ledger-hint">参考解满分验证</span>
           </div>
         </div>
       </section>
@@ -1810,9 +1931,9 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
 
       <div className="adm-bank-layout">
         <aside className="adm-bank-sidebar">
-          <div className="adm-bank-sidecard">
-            <div className="adm-bank-sidehead">
-              <Icon name="folder" size={14} />
+          <div>
+            <div className="adm-bank-index-title">
+              <span className="adm-bank-index-no">01</span>
               <span>课程目录</span>
             </div>
             <div className="adm-bank-catlist">
@@ -1824,30 +1945,32 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
                   paged.setPage(1);
                 }}
               >
+                <span className="adm-bank-cat-mark">※</span>
                 <span className="adm-bank-cat-label">全部题目</span>
                 <span className="adm-bank-cat-count">{questions.length}</span>
               </button>
-              {categoryTree.map(({ category, depth }) => (
+              {categoryTree.map(({ category, depth, mark }) => (
                 <button
                   type="button"
                   key={category.id}
                   className={`adm-bank-cat-item${selectedCategory === category.id ? " active" : ""}`}
-                  style={{ paddingLeft: 12 + depth * 16 }}
+                  style={{ paddingLeft: 9 + depth * 14 }}
                   onClick={() => {
                     setSelectedCategory(category.id);
                     paged.setPage(1);
                   }}
                   title={category.code}
                 >
+                  <span className="adm-bank-cat-mark">{mark}</span>
                   <span className="adm-bank-cat-label">{category.name}</span>
                   <span className="adm-bank-cat-count">{category.questionCount ?? 0}</span>
                 </button>
               ))}
             </div>
           </div>
-          <div className="adm-bank-sidecard">
-            <div className="adm-bank-sidehead">
-              <Icon name="package" size={14} />
+          <div>
+            <div className="adm-bank-index-title">
+              <span className="adm-bank-index-no">02</span>
               <span>知识点标签</span>
             </div>
             <div className="adm-bank-tagcloud">
@@ -1875,7 +1998,7 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
                   {tag.questionCount ? <span className="adm-bank-tagcount">{tag.questionCount}</span> : null}
                 </button>
               ))}
-              {tags.length === 0 && <span className="adm-subtle">暂无标签，管理员可在下方创建</span>}
+              {tags.length === 0 && <span className="adm-bank-index-empty">暂无标签，管理员可在下方创建</span>}
             </div>
           </div>
         </aside>
@@ -1894,7 +2017,7 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
               {hasFilter && (
                 <button
                   type="button"
-                  className="adm-btn-text adm-bank-clear"
+                  className="adm-bank-clear"
                   onClick={() => {
                     setSelectedCategory("");
                     setSelectedTag("");
@@ -1919,7 +2042,16 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
               <Empty text={hasFilter || keyword ? "没有匹配筛选条件的题目" : "题库为空，请先导入题目包"} />
             </div>
           ) : (
-            <div className="adm-bank-list">
+            <div className="adm-bank-table">
+              <div className="adm-bank-thead" aria-hidden="true">
+                <span>#</span>
+                <span>题目 / 标识</span>
+                <span>版本</span>
+                <span>满分</span>
+                <span>Golden</span>
+                <span>状态</span>
+                <span>操作</span>
+              </div>
               {paged.pageRows.map((question, index) => {
                 const latest = question.versions[0];
                 const goldenTone =
@@ -1930,62 +2062,52 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
                       : "info";
                 const goldenText =
                   latest?.goldenStatus === "passed" ? "通过" : latest?.goldenStatus === "failed" ? "失败" : "未运行";
+                const goldenMark = latest?.goldenStatus === "passed" ? "✓" : latest?.goldenStatus === "failed" ? "×" : "–";
                 return (
-                  <article key={question.id} className="adm-bank-card">
-                    <div className="adm-bank-card-main">
-                      <div className="adm-bank-ordinal">{String((paged.page - 1) * 10 + index + 1).padStart(2, "0")}</div>
-                      <div className="adm-bank-card-body">
-                        <div className="adm-bank-card-titleline">
-                          <button
-                            type="button"
-                            className="adm-bank-card-title"
-                            onClick={() => navigate(`/admin/questions/${question.id}/edit`)}
-                          >
-                            {question.title}
-                          </button>
-                          <Tag tone={statusTone(question.status)}>{statusText(question.status)}</Tag>
-                        </div>
-                        <div className="adm-bank-card-meta">
-                          <span className="adm-mono adm-bank-slug">{question.slug}</span>
-                          <span className="adm-bank-sep">·</span>
-                          <span className="adm-bank-meta-item">
-                            <Icon name="folder" size={12} />
-                            {question.category?.name ?? "未分类"}
-                          </span>
-                          {(question.tags ?? []).map((tag) => (
-                            <span key={tag.id} className="adm-bank-minitag">
-                              #{tag.name}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="adm-bank-card-side">
-                      <div className="adm-bank-metrics">
-                        <div className="adm-bank-metric">
-                          <span>版本</span>
-                          <strong>{question.versions.length}</strong>
-                        </div>
-                        <div className="adm-bank-metric">
-                          <span>最新</span>
-                          <strong>{latest ? `v${latest.version}` : "—"}</strong>
-                        </div>
-                        <div className="adm-bank-metric">
-                          <span>满分</span>
-                          <strong>{latest?.maxScore ?? "—"}</strong>
-                        </div>
-                        <div className="adm-bank-metric">
-                          <span>golden</span>
-                          <Tag tone={goldenTone}>{goldenText}</Tag>
-                        </div>
-                      </div>
+                  <article key={question.id} className="adm-bank-row">
+                    <div className="adm-bank-ordinal">{String((paged.page - 1) * 10 + index + 1).padStart(2, "0")}</div>
+                    <div className="adm-bank-row-main">
                       <button
                         type="button"
-                        className="secondary adm-bank-edit-btn"
+                        className="adm-bank-row-title"
                         onClick={() => navigate(`/admin/questions/${question.id}/edit`)}
                       >
-                        <Icon name="edit" size={14} />
-                        编辑 / 用例
+                        {question.title}
+                      </button>
+                      <div className="adm-bank-row-meta">
+                        <span className="adm-bank-slug">{question.slug}</span>
+                        <span className="adm-bank-meta-item">
+                          <Icon name="folder" size={11} />
+                          {question.category?.name ?? "未分类"}
+                        </span>
+                        {(question.tags ?? []).map((tag) => (
+                          <span key={tag.id} className="adm-bank-minitag">
+                            #{tag.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="adm-bank-row-version">
+                      <strong>{latest ? `v${latest.version}` : "—"}</strong>
+                      <span>共 {question.versions.length} 版</span>
+                    </div>
+                    <div className="adm-bank-row-score">{latest?.maxScore ?? "—"}</div>
+                    <span className={`adm-bank-status adm-bank-golden adm-bank-tone-${goldenTone}`}>
+                      <span className="adm-bank-mark" aria-hidden="true">{goldenMark}</span>
+                      {goldenText}
+                    </span>
+                    <span className={`adm-bank-status adm-bank-state-marker adm-bank-tone-${statusTone(question.status)}`}>
+                      <i className="adm-bank-sq" aria-hidden="true" />
+                      {statusText(question.status)}
+                    </span>
+                    <div className="adm-bank-row-action">
+                      <button
+                        type="button"
+                        className="adm-bank-edit-btn"
+                        onClick={() => navigate(`/admin/questions/${question.id}/edit`)}
+                      >
+                        <Icon name="edit" size={12} />
+                        编辑
                       </button>
                     </div>
                   </article>
@@ -2172,7 +2294,10 @@ function TaxonomyManager({
                   <span className="adm-mono adm-tax-code">{category.code}</span>
                 </div>
                 <div className="adm-subtle">
-                  父目录：{categories.find((item) => item.id === category.parentId)?.name ?? "顶级"} · 排序 {category.sortOrder} · {category.questionCount ?? 0} 道题
+                  {category.parentId
+                    ? `父目录：${categories.find((item) => item.id === category.parentId)?.name ?? "顶级"} · `
+                    : ""}
+                  排序 {category.sortOrder} · {category.questionCount ?? 0} 道题
                 </div>
               </div>
               <div className="adm-tax-actions">
@@ -2190,6 +2315,7 @@ function TaxonomyManager({
     <section className="adm-bank-manage">
       <div className="adm-bank-manage-head">
         <div>
+          <span className="adm-bank-appendix-mark">附录 · APPENDIX</span>
           <h2>目录与标签管理</h2>
           <p>管理员可维护课程目录树和知识点标签；目录用于单元/模块归类，题目可同时拥有多个标签。</p>
         </div>
@@ -2324,14 +2450,7 @@ export function QuestionEditPage({ id, navigate }: { id: string; navigate: Navig
   const selected = questions.find((question) => question.id === id) ?? null;
 
   return (
-    <>
-      <div className="adm-pagebar">
-        <button type="button" className="secondary" onClick={() => navigate("/admin/questions")}>
-          <Icon name="back" size={14} />
-          返回题目列表
-        </button>
-        <span className="adm-subtle">题目编辑：版本、用例、rubric、校验与 golden-run</span>
-      </div>
+    <div className="adm-editor-page">
       {error && <Alert>{error}</Alert>}
       {loading ? (
         <Panel title="题目详情">
@@ -2342,14 +2461,37 @@ export function QuestionEditPage({ id, navigate }: { id: string; navigate: Navig
           <Empty text="题目不存在或已被删除" />
         </Panel>
       ) : (
-        <QuestionBankPanel
-          key={selected.id}
-          questions={[selected]}
-          onRefresh={load}
-          hideImport
-        />
+        <>
+          <header className="adm-editor-head">
+            <div>
+              <div className="adm-kicker"><span>题目编辑</span><span>QUESTION EDITOR</span></div>
+              <h1 className="adm-editor-title">{selected.title}</h1>
+              <p className="adm-editor-sub">
+                <span className="adm-mono">{selected.slug}</span>
+                <span>{selected.category?.name ?? "未分类"}</span>
+                <span className={`adm-tag adm-tag-${statusTone(selected.status)}`}>{statusText(selected.status)}</span>
+                {(selected.tags ?? []).map((tag) => (
+                  <span key={tag.id} className="qedit-minitag">#{tag.name}</span>
+                ))}
+              </p>
+            </div>
+            <div className="adm-editor-actions">
+              <button type="button" className="secondary" onClick={() => navigate("/admin/questions")}>
+                <Icon name="back" size={14} />
+                返回题目列表
+              </button>
+            </div>
+          </header>
+          <QuestionBankPanel
+            key={selected.id}
+            questions={[selected]}
+            onRefresh={load}
+            hideImport
+            hideHeader
+          />
+        </>
       )}
-    </>
+    </div>
   );
 }
 
@@ -2641,75 +2783,113 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
   }, [assignments, courses, keyword]);
   const paged = usePaged(filtered, 10);
 
+  const publishedCount = assignments.filter((item) => item.status === "published").length;
+  const draftCount = assignments.filter((item) => item.status === "draft").length;
+  const questionTotal = assignments.reduce((sum, item) => sum + item.questions.length, 0);
+
   return (
-    <Panel
-      title="实验列表"
-      extra={
-        <SearchInput
-          value={keyword}
-          onChange={(value) => {
-            setKeyword(value);
-            paged.setPage(1);
-          }}
-          placeholder="搜索实验 / 课程"
-        />
-      }
-    >
-      {error && <Alert>{error}</Alert>}
-      {loading ? (
-        <Empty text="正在加载实验…" />
-      ) : paged.pageRows.length === 0 ? (
-        <Empty text="暂无实验" />
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>实验名称</th>
-              <th>课程</th>
-              <th>状态</th>
-              <th>开放时间</th>
-              <th>截止时间</th>
-              <th>题目数</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paged.pageRows.map((assignment) => (
-              <tr key={assignment.id}>
-                <td><strong>{assignment.title}</strong></td>
-                <td>{courseText(assignment.courseId)}</td>
-                <td><Tag tone={statusTone(assignment.status)}>{statusText(assignment.status)}</Tag></td>
-                <td>{formatTime(assignment.opensAt, "未设置")}</td>
-                <td>{formatTime(assignment.dueAt, "未设置")}</td>
-                <td>{assignment.questions.length}</td>
-                <td>
-                  <button
-                    type="button"
-                    className="adm-btn-text"
-                    onClick={() => navigate(`/admin/experiments/${assignment.id}/edit`)}
-                  >
-                    <Icon name="edit" size={14} />
-                    编辑
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <div className="adm-panel-options">
-        <div className="adm-toolbar">
+    <div className="adm-page">
+      <header className="adm-page-head">
+        <div>
+          <div className="adm-kicker"><span>实验</span><span>EXPERIMENTS</span></div>
+          <h1 className="adm-page-title">实验列表</h1>
+          <p className="adm-page-sub">管理课程实验的日程、题目组成与发布状态；进入编辑页可调整题目版本与自动重判。</p>
+        </div>
+        <div className="adm-page-actions">
+          <button type="button" className="secondary" onClick={() => void load()}>
+            <Icon name="refresh" size={14} />
+            刷新
+          </button>
           <button type="button" onClick={() => navigate("/admin/experiments/new")}>
             <Icon name="plus" size={14} />
             创建实验
           </button>
-          <button type="button" className="secondary adm-btn-small" onClick={() => void load()}>
-            刷新
-          </button>
         </div>
-        <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
-      </div>
-    </Panel>
+      </header>
+
+      <section className="adm-ledger" aria-label="实验概览">
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">实验总数</span>
+          <div className="adm-ledger-figure"><strong>{assignments.length}</strong><span>全部实验</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">已发布</span>
+          <div className="adm-ledger-figure"><strong>{publishedCount}</strong><span>学生可见</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">草稿</span>
+          <div className="adm-ledger-figure"><strong>{draftCount}</strong><span>尚未发布</span></div>
+        </div>
+        <div className="adm-ledger-item">
+          <span className="adm-ledger-label">题目总数</span>
+          <div className="adm-ledger-figure"><strong>{questionTotal}</strong><span>跨全部实验</span></div>
+        </div>
+      </section>
+
+      {error && <Alert>{error}</Alert>}
+
+      <section className="adm-surface">
+        <div className="adm-surface-toolbar">
+          <SearchInput
+            value={keyword}
+            onChange={(value) => {
+              setKeyword(value);
+              paged.setPage(1);
+            }}
+            placeholder="搜索实验 / 课程"
+          />
+          <div className="adm-toolbar-meta">
+            共 <strong>{filtered.length}</strong> 个实验
+          </div>
+        </div>
+        {loading ? (
+          <Empty text="正在加载实验…" />
+        ) : paged.pageRows.length === 0 ? (
+          <Empty text="暂无实验" />
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>实验名称</th>
+                <th>课程</th>
+                <th>状态</th>
+                <th>开放时间</th>
+                <th>截止时间</th>
+                <th>题目数</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paged.pageRows.map((assignment, index) => (
+                <tr key={assignment.id}>
+                  <td className="adm-row-no">{String((paged.page - 1) * 10 + index + 1).padStart(2, "0")}</td>
+                  <td><strong className="adm-cell-title">{assignment.title}</strong></td>
+                  <td>{courseText(assignment.courseId)}</td>
+                  <td><Tag tone={statusTone(assignment.status)}>{statusText(assignment.status)}</Tag></td>
+                  <td>{formatTime(assignment.opensAt, "未设置")}</td>
+                  <td>{formatTime(assignment.dueAt, "未设置")}</td>
+                  <td>{assignment.questions.length}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="adm-btn-text"
+                      onClick={() => navigate(`/admin/experiments/${assignment.id}/edit`)}
+                    >
+                      <Icon name="edit" size={14} />
+                      编辑
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="adm-surface-foot">
+          <Pagination page={paged.page} total={paged.total} pageSize={10} onChange={paged.setPage} />
+        </div>
+      </section>
+    </div>
   );
 }
 

@@ -1,5 +1,8 @@
 export const API = "/api/v1";
 const TOKEN_KEY = "ospilot_access_token";
+export const AUTH_EXPIRED_EVENT = "ospilot-auth-expired";
+
+let refreshPromise: Promise<string | null> | null = null;
 
 export function getToken(): string | null {
   return sessionStorage.getItem(TOKEN_KEY);
@@ -10,15 +13,33 @@ export function setToken(token: string | null) {
   else sessionStorage.removeItem(TOKEN_KEY);
 }
 
-export async function refreshAccessToken(): Promise<string | null> {
-  const response = await fetch(`${API}/auth/refresh`, { method: "POST", credentials: "include" });
-  if (!response.ok) {
-    setToken(null);
-    return null;
+export function refreshAccessToken(): Promise<string | null> {
+  // Single-flight: concurrent 401 responses share one refresh request so the
+  // rotating refresh token is never submitted twice (which server treats as
+  // reuse and revokes every session for the account).
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const response = await fetch(`${API}/auth/refresh`, { method: "POST", credentials: "include" });
+        if (!response.ok) {
+          setToken(null);
+          if (response.status === 401 || response.status === 403) {
+            window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+          }
+          return null;
+        }
+        const data = await response.json();
+        setToken(data.accessToken);
+        return data.accessToken as string;
+      } catch {
+        setToken(null);
+        return null;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
   }
-  const data = await response.json();
-  setToken(data.accessToken);
-  return data.accessToken;
+  return refreshPromise;
 }
 
 export async function authFetch(

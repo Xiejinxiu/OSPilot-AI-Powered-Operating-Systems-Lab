@@ -453,120 +453,211 @@ export function AssignmentCard({
       return "实验已发布";
     });
 
+  const statusLabel = assignment.status === "draft" ? "草稿" : "已发布";
+
   return (
-    <div className="card">
-      <div className="row space">
+    <div className="adm-editor-page">
+      <header className="adm-editor-head">
         <div>
-          <h3 style={{ margin: "0 0 6px" }}>{assignment.title}</h3>
-          <div className="muted">
-            {assignment.status === "draft" ? "草稿" : "已发布"} · 日程版本 {assignment.scheduleVersion} · {assignment.questions.length} 题
-          </div>
+          <div className="adm-kicker"><span>实验编排</span><span>EXPERIMENT EDITOR</span></div>
+          <h1 className="adm-editor-title">{assignment.title}</h1>
+          <p className="adm-editor-sub">
+            <span className={`exp-status exp-status-${assignment.status}`}>{statusLabel}</span>
+            <span>日程版本 {assignment.scheduleVersion}</span>
+            <span>{assignment.questions.length} 道题目</span>
+            <span className="adm-mono">{assignment.id.slice(0, 8)}</span>
+          </p>
         </div>
-        {assignment.status === "draft" && (
-          <button disabled={busy || assignment.questions.length === 0} onClick={() => void publish()}>
-            发布实验
-          </button>
-        )}
-      </div>
-
-      {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
-      {notice && <div className="success" style={{ marginTop: 12 }}>{notice}</div>}
-
-      <div className="form-grid" style={{ marginTop: 14 }}>
-        <label className="field">
-          开放时间
-          <input type="datetime-local" value={opens} onChange={(event) => setOpens(event.target.value)} />
-        </label>
-        <label className="field">
-          截止时间
-          <input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} />
-        </label>
-        <div className="field field-action">
-          <button className="secondary" disabled={busy} onClick={() => void saveSchedule()}>保存日程</button>
+        <div className="adm-editor-actions">
+          {assignment.status === "draft" && (
+            <button disabled={busy || assignment.questions.length === 0} onClick={() => void publish()}>
+              发布实验
+            </button>
+          )}
         </div>
-      </div>
+      </header>
 
-      {assignment.questions.map((question) => {
-        const bank = questionBank.find((item) => item.versions.some((version) => version.id === question.questionVersionId));
-        const versions = bank?.versions ?? [];
-        return (
-          <div key={question.assignmentQuestionId} style={{ borderTop: "1px solid #e2e8f0", marginTop: 16, paddingTop: 16 }}>
-            <div className="row space">
+      {error && <div className="error">{error}</div>}
+      {notice && <div className="success">{notice}</div>}
+
+      <div className="adm-editor-layout">
+        <div className="adm-editor-main">
+          <section className="adm-surface">
+            <div className="adm-surface-head">
               <div>
-                <strong>{question.title}</strong>
-                <div className="muted">
-                  题包 v{question.version} · AQV {question.assignmentQuestionVersionStatus} · {question.assignmentQuestionId.slice(0, 8)}
+                <h2>实验题目</h2>
+                <span className="adm-surface-kicker">QUESTIONS · {assignment.questions.length}</span>
+              </div>
+              <span className="adm-subtle">
+                {assignment.status === "published" ? "修改版本或满分后保存，将自动创建重判批次" : "草稿修改实时保存，不生成重判批次"}
+              </span>
+            </div>
+            {assignment.questions.length === 0 ? (
+              <div className="adm-empty">还没有题目。请从右侧题库添加题目。</div>
+            ) : (
+              <div className="exp-question-list">
+                {assignment.questions.map((question, index) => {
+                  const bank = questionBank.find((item) => item.versions.some((version) => version.id === question.questionVersionId));
+                  const versions = bank?.versions ?? [];
+                  return (
+                    <article className="exp-question-card" key={question.assignmentQuestionId}>
+                      <div className="exp-question-head">
+                        <span className="exp-question-no">{String(index + 1).padStart(2, "0")}</span>
+                        <div className="exp-question-info">
+                          <strong className="exp-question-title">{question.title}</strong>
+                          <div className="exp-question-meta">
+                            <span>题包 v{question.version}</span>
+                            <span className={`exp-pill exp-pill-${question.assignmentQuestionVersionStatus}`}>
+                              AQV {question.assignmentQuestionVersionStatus}
+                            </span>
+                            <span className="adm-mono">{question.assignmentQuestionId.slice(0, 8)}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="adm-btn-danger-text exp-remove"
+                          disabled={busy}
+                          onClick={() => void archiveQuestion(question)}
+                        >
+                          移除题目
+                        </button>
+                      </div>
+                      <div className="exp-question-fields">
+                        <label className="exp-field">
+                          <span>题目版本</span>
+                          <select
+                            value={versionDrafts[question.assignmentQuestionId] ?? question.questionVersionId}
+                            onChange={(event) =>
+                              setVersionDrafts((prev) => ({ ...prev, [question.assignmentQuestionId]: event.target.value }))
+                            }
+                            disabled={versions.length === 0}
+                          >
+                            {versions.map((version) => (
+                              <option key={version.id} value={version.id}>v{version.version}（{version.status}）</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="exp-field exp-field-score">
+                          <span>实验题满分</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100000}
+                            value={maxDrafts[question.assignmentQuestionId] ?? String(question.maxScore)}
+                            onChange={(event) =>
+                              setMaxDrafts((prev) => ({ ...prev, [question.assignmentQuestionId]: event.target.value }))
+                            }
+                          />
+                        </label>
+                        <div className="exp-question-actions">
+                          <button disabled={busy} onClick={() => void updateQuestion(question)}>
+                            {assignment.status === "published" ? "保存并重判" : "保存草稿修改"}
+                          </button>
+                          <button
+                            className="secondary"
+                            disabled={busy}
+                            title="对本题当前版本的全部已接受提交重新判分"
+                            onClick={() => void rerunQuestion(question)}
+                          >
+                            重跑本题
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {batchId && (
+            <section className="adm-surface">
+              <div className="adm-surface-head">
+                <div>
+                  <h2>重判批次</h2>
+                  <span className="adm-surface-kicker">REGRADE BATCH</span>
                 </div>
               </div>
-              <button className="danger" disabled={busy} onClick={() => void archiveQuestion(question)}>移除题目</button>
-            </div>
-            <div className="form-grid" style={{ marginTop: 12 }}>
-              <label className="field">
-                题目版本
-                <select
-                  value={versionDrafts[question.assignmentQuestionId] ?? question.questionVersionId}
-                  onChange={(event) => setVersionDrafts((prev) => ({ ...prev, [question.assignmentQuestionId]: event.target.value }))}
-                  disabled={versions.length === 0}
-                >
-                  {versions.map((version) => (
-                    <option key={version.id} value={version.id}>v{version.version}（{version.status}）</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                实验题满分
-                <input
-                  type="number"
-                  min={1}
-                  max={100000}
-                  value={maxDrafts[question.assignmentQuestionId] ?? String(question.maxScore)}
-                  onChange={(event) => setMaxDrafts((prev) => ({ ...prev, [question.assignmentQuestionId]: event.target.value }))}
-                />
-              </label>
-              <div className="field field-action">
-                <button disabled={busy} onClick={() => void updateQuestion(question)}>
-                  {assignment.status === "published" ? "保存并重判" : "保存草稿修改"}
-                </button>
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  title="对本题当前版本的全部已接受提交重新判分"
-                  onClick={() => void rerunQuestion(question)}
-                >
-                  重跑本题
-                </button>
+              <div className="adm-surface-body">
+                <RegradeBatchView batchId={batchId} />
+              </div>
+            </section>
+          )}
+        </div>
+
+        <aside className="adm-editor-side">
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>日程安排</h2>
+                <span className="adm-surface-kicker">SCHEDULE</span>
               </div>
             </div>
-          </div>
-        );
-      })}
-
-      {assignment.questions.length === 0 && <div className="muted" style={{ marginTop: 14 }}>还没有题目。</div>}
-
-      {addOptions.length > 0 && (
-        <div style={{ borderTop: "1px solid #e2e8f0", marginTop: 16, paddingTop: 16 }}>
-          <div style={{ fontWeight: 600, marginBottom: 8 }}>从题库添加题目</div>
-          <div className="form-grid">
-            <label className="field">
-              题目版本
-              <select value={selectedAddVersion} onChange={(event) => setAddVersionId(event.target.value)}>
-                {addOptions.map((option) => (
-                  <option key={option.id} value={option.id}>{option.label}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              覆盖满分（留空用题库默认）
-              <input type="number" min={1} max={100000} value={addMaxScore} onChange={(event) => setAddMaxScore(event.target.value)} />
-            </label>
-            <div className="field field-action">
-              <button disabled={busy || !selectedAddVersion} onClick={() => void addQuestion()}>加入实验</button>
+            <div className="adm-surface-body exp-side-form">
+              <label className="exp-field">
+                <span>开放时间</span>
+                <input type="datetime-local" value={opens} onChange={(event) => setOpens(event.target.value)} />
+              </label>
+              <label className="exp-field">
+                <span>截止时间</span>
+                <input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} />
+              </label>
+              <button type="button" className="secondary" disabled={busy} onClick={() => void saveSchedule()}>
+                保存日程
+              </button>
             </div>
-          </div>
-        </div>
-      )}
+          </section>
 
-      {batchId && <RegradeBatchView batchId={batchId} />}
+          <section className="adm-surface">
+            <div className="adm-surface-head">
+              <div>
+                <h2>从题库添加题目</h2>
+                <span className="adm-surface-kicker">ADD FROM BANK</span>
+              </div>
+            </div>
+            <div className="adm-surface-body exp-side-form">
+              {addOptions.length > 0 ? (
+                <>
+                  <label className="exp-field">
+                    <span>题目版本</span>
+                    <select value={selectedAddVersion} onChange={(event) => setAddVersionId(event.target.value)}>
+                      {addOptions.map((option) => (
+                        <option key={option.id} value={option.id}>{option.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="exp-field">
+                    <span>覆盖满分（留空用题库默认）</span>
+                    <input type="number" min={1} max={100000} value={addMaxScore} onChange={(event) => setAddMaxScore(event.target.value)} />
+                  </label>
+                  <button type="button" disabled={busy || !selectedAddVersion} onClick={() => void addQuestion()}>
+                    加入实验
+                  </button>
+                </>
+              ) : (
+                <p className="adm-subtle exp-side-note">题库中没有其他可添加的题目版本。</p>
+              )}
+            </div>
+          </section>
+
+          {assignment.status === "draft" && (
+            <section className="adm-surface exp-publish-card">
+              <div className="adm-surface-body">
+                <span className="adm-surface-kicker">PUBLISH</span>
+                <h2>发布实验</h2>
+                <p className="adm-subtle">
+                  {assignment.questions.length === 0
+                    ? "请先添加至少一道题目后再发布。"
+                    : "发布后学生端可见该实验，并允许进入工作台与提交。"}
+                </p>
+                <button type="button" disabled={busy || assignment.questions.length === 0} onClick={() => void publish()}>
+                  发布实验
+                </button>
+              </div>
+            </section>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }
@@ -614,49 +705,57 @@ export function QuestionMetaEditor({
   };
 
   return (
-    <div style={{ marginTop: 6 }}>
-      <button type="button" className="secondary" style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => setOpen((value) => !value)}>
-        {open ? "收起分类/标签" : "分类/标签"}
+    <div className="qedit-meta-editor">
+      <button type="button" className="secondary adm-btn-small" onClick={() => setOpen((value) => !value)}>
+        {open ? "收起分类 / 标签" : "分类 / 标签"}
       </button>
       {open && (
-        <div className="row" style={{ marginTop: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-          <label>
-            <div className="muted">目录</div>
-            <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
-              <option value="">未分类</option>
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>{category.name}</option>
-              ))}
-            </select>
-          </label>
-          <div>
-            <div className="muted">标签</div>
-            <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-              {tags.length === 0 && <span className="muted">暂无标签（由管理员在题目列表页维护）</span>}
-              {tags.map((tag) => {
-                const checked = selectedTags.includes(tag.code);
-                return (
-                  <label key={tag.id} className="row" style={{ gap: 4 }}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(event) =>
-                        setSelectedTags((previous) =>
-                          event.target.checked
-                            ? [...previous, tag.code]
-                            : previous.filter((code) => code !== tag.code),
-                        )
-                      }
-                    />
-                    {tag.name}
-                  </label>
-                );
-              })}
+        <div className="qedit-meta-panel">
+          <div className="qedit-meta-panel-head">
+            <strong>分类与标签</strong>
+            <span className="adm-subtle">目录用于单元归类，题目可同时拥有多个标签</span>
+          </div>
+          <div className="qedit-meta-grid">
+            <label className="exp-field">
+              <span>目录</span>
+              <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+                <option value="">未分类</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>{category.name}</option>
+                ))}
+              </select>
+            </label>
+            <div className="qedit-meta-tags">
+              <span className="qedit-meta-label">标签</span>
+              <div className="qedit-meta-taglist">
+                {tags.length === 0 && <span className="adm-subtle">暂无标签（由管理员在题目列表页维护）</span>}
+                {tags.map((tag) => {
+                  const checked = selectedTags.includes(tag.code);
+                  return (
+                    <label key={tag.id} className={`qedit-tag-option${checked ? " checked" : ""}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(event) =>
+                          setSelectedTags((previous) =>
+                            event.target.checked
+                              ? [...previous, tag.code]
+                              : previous.filter((code) => code !== tag.code),
+                          )
+                        }
+                      />
+                      #{tag.name}
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           </div>
-          <button disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存分类/标签"}</button>
-          {error && <span className="error">{error}</span>}
-          {notice && <span className="success">{notice}</span>}
+          <div className="qedit-meta-actions">
+            <button type="button" disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存分类 / 标签"}</button>
+            {error && <span className="error">{error}</span>}
+            {notice && <span className="success">{notice}</span>}
+          </div>
         </div>
       )}
     </div>
@@ -668,11 +767,13 @@ export function QuestionBankPanel({
   onRefresh,
   hideImport = false,
   importOnly = false,
+  hideHeader = false,
 }: {
   questions: BankQuestion[];
   onRefresh: () => Promise<void>;
   hideImport?: boolean;
   importOnly?: boolean;
+  hideHeader?: boolean;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1137,25 +1238,36 @@ export function QuestionBankPanel({
 
       {questions.length === 0 && <div className="card muted">题库为空。</div>}
       {questions.map((question) => (
-        <div className="card" key={question.id}>
-          <div className="row space">
-            <div>
-              <h3 style={{ margin: "0 0 6px" }}>{question.title}</h3>
-              <div className="muted">
-                {question.slug} · {question.category?.name ?? "未分类"} · {question.status}
-                {(question.tags ?? []).length > 0 ? ` · ${(question.tags ?? []).map((tag) => tag.name).join("、")}` : ""}
+        <div className="qedit-question" key={question.id}>
+          <div className="qedit-question-bar">
+            {!hideHeader ? (
+              <div className="qedit-question-summary">
+                <h3>{question.title}</h3>
+                <div className="qedit-question-meta">
+                  <span className="adm-mono">{question.slug}</span>
+                  <span>{question.category?.name ?? "未分类"}</span>
+                  <span>
+                    {question.status === "published" ? "已发布" : question.status === "draft" ? "草稿" : question.status === "archived" ? "已归档" : question.status}
+                  </span>
+                  {(question.tags ?? []).map((tag) => (
+                    <span key={tag.id} className="qedit-minitag">#{tag.name}</span>
+                  ))}
+                </div>
               </div>
+            ) : (
+              <div className="qedit-question-summary" />
+            )}
+            <div className="qedit-question-tools">
+              <span className="qedit-version-count"><strong>{question.versions.length}</strong> 个版本</span>
               <QuestionMetaEditor
                 question={question}
                 categories={categories}
                 tags={allTags}
                 onRefresh={onRefresh}
               />
-            </div>
-            <div className="row">
-              <span className="chip">{question.versions.length} 个版本</span>
               <button
-                className="secondary"
+                type="button"
+                className="secondary adm-btn-small"
                 disabled={versionBusy === `new:${question.id}`}
                 onClick={() => void createVersion(question.id)}
               >
@@ -1163,128 +1275,202 @@ export function QuestionBankPanel({
               </button>
             </div>
           </div>
-          <table style={{ marginTop: 12 }}>
-            <thead><tr><th>版本</th><th>满分</th><th>状态</th><th>环境</th><th title="golden-run：用题目包内的参考解运行全部 validation，取得本题满分后才能发布草稿">golden</th><th>content hash</th><th>操作</th></tr></thead>
-            <tbody>
-              {question.versions.map((version) => (
-                <tr key={version.id}>
-                  <td>v{version.version}</td>
-                  <td>{version.maxScore}</td>
-                  <td>{version.status}</td>
-                  <td>{version.envProfile}</td>
-                  <td>{version.goldenStatus === "passed" ? "通过" : version.goldenStatus === "failed" ? "失败" : "未运行"}</td>
-                  <td title={version.contentHash}>{version.contentHash.slice(0, 12)}…</td>
-                  <td>
-                    <div className="row">
-                      {version.status === "draft" && (
-                        <button
-                          disabled={
-                            versionBusy === `${question.id}:${version.version}` ||
-                            (version.goldenStatus ?? "not_run") !== "passed"
-                          }
-                          title={(version.goldenStatus ?? "not_run") === "passed" ? "发布" : "先运行 golden-run 并取得满分"}
-                          onClick={() => void changeVersionStatus(question.id, version.version, "publish")}
-                        >
-                          发布
-                        </button>
-                      )}
-                      {version.status === "published" && (
-                        <button
-                          className="secondary"
-                          disabled={versionBusy === `${question.id}:${version.version}`}
-                          onClick={() => void changeVersionStatus(question.id, version.version, "archive")}
-                        >
-                          归档
-                        </button>
-                      )}
-                      <button
-                        className="secondary"
-                        disabled={versionBusy === `${question.id}:${version.version}`}
-                        title={
-                          version.status === "published"
-                            ? "编辑已发布题目：自动基于该版本创建新草稿，发布后自动应用到已发布实验并重判"
-                            : version.status === "draft"
-                              ? "编辑草稿版本的用例"
-                              : "已归档版本只读"
-                        }
-                        onClick={() => void editVersion(question.id, version.version, version.status)}
-                      >
-                        {versionBusy === `${question.id}:${version.version}`
-                          ? "处理中…"
-                          : version.status === "archived"
-                            ? "查看用例"
-                            : "编辑"}
-                      </button>
-                      {version.status === "draft" && (
-                        <>
-                          <button
-                            className="secondary"
-                            disabled={versionBusy === `${question.id}:${version.version}:validate`}
-                            onClick={() => void validateVersion()}
-                            hidden={caseDetail?.questionId !== question.id || caseDetail.version !== version.version}
-                          >
-                            校验
-                          </button>
-                          <button
-                            className="secondary"
-                            disabled={versionBusy === `${question.id}:${version.version}:golden`}
-                            onClick={() => void runGolden()}
-                            hidden={caseDetail?.questionId !== question.id || caseDetail.version !== version.version}
-                          >
-                            {versionBusy === `${question.id}:${version.version}:golden` ? "golden-run 运行中…" : "golden-run"}
-                          </button>
-                        </>
-                      )}
-                      <button
-                        className="secondary"
-                        disabled={versionBusy === `${question.id}:${version.version}`}
-                        onClick={() => void deleteVersion(question.id, version.version)}
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </td>
+
+          <section className="adm-surface qedit-versions">
+            <div className="adm-surface-head">
+              <div>
+                <h2>版本记录</h2>
+                <span className="adm-surface-kicker">VERSIONS</span>
+              </div>
+              <span className="adm-subtle">已发布版本只读；点击编辑草稿或用例，在版本工作区执行校验与 golden-run</span>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>版本</th>
+                  <th>状态</th>
+                  <th>满分</th>
+                  <th>环境</th>
+                  <th>Golden</th>
+                  <th>内容哈希</th>
+                  <th>操作</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {question.versions.map((version) => {
+                  const statusTone = version.status === "published" ? "success" : version.status === "draft" ? "warning" : "info";
+                  const statusLabel =
+                    version.status === "published"
+                      ? "已发布"
+                      : version.status === "draft"
+                        ? "草稿"
+                        : version.status === "archived"
+                          ? "已归档"
+                          : version.status;
+                  const goldenLabel =
+                    version.goldenStatus === "passed"
+                      ? "✓ 通过"
+                      : version.goldenStatus === "failed"
+                        ? "× 失败"
+                        : "– 未运行";
+                  const goldenTone =
+                    version.goldenStatus === "passed"
+                      ? "success"
+                      : version.goldenStatus === "failed"
+                        ? "danger"
+                        : "info";
+                  const busyVersion = versionBusy === `${question.id}:${version.version}`;
+                  const isActive =
+                    caseDetail?.questionId === question.id && caseDetail.version === version.version;
+                  return (
+                    <tr key={version.id} className={isActive ? "is-active" : ""}>
+                      <td><strong className="adm-mono">v{version.version}</strong></td>
+                      <td><span className={`adm-tag adm-tag-${statusTone}`}>{statusLabel}</span></td>
+                      <td className="adm-mono">{version.maxScore}</td>
+                      <td className="adm-mono">{version.envProfile}</td>
+                      <td>
+                        <span className={`qedit-golden qedit-golden-${goldenTone}`}>{goldenLabel}</span>
+                      </td>
+                      <td className="adm-mono" title={version.contentHash}>{version.contentHash.slice(0, 12)}…</td>
+                      <td>
+                        <div className="qedit-version-actions">
+                          {version.status === "draft" && (
+                            <button
+                              type="button"
+                              className="adm-btn-small"
+                              disabled={busyVersion || (version.goldenStatus ?? "not_run") !== "passed"}
+                              title={(version.goldenStatus ?? "not_run") === "passed" ? "发布" : "先运行 golden-run 并取得满分"}
+                              onClick={() => void changeVersionStatus(question.id, version.version, "publish")}
+                            >
+                              发布
+                            </button>
+                          )}
+                          {version.status === "published" && (
+                            <button
+                              type="button"
+                              className="secondary adm-btn-small"
+                              disabled={busyVersion}
+                              onClick={() => void changeVersionStatus(question.id, version.version, "archive")}
+                            >
+                              归档
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="secondary adm-btn-small"
+                            disabled={busyVersion}
+                            title={
+                              version.status === "published"
+                                ? "编辑已发布题目：自动基于该版本创建新草稿，发布后自动应用到已发布实验并重判"
+                                : version.status === "draft"
+                                  ? "编辑草稿版本的用例"
+                                  : "已归档版本只读"
+                            }
+                            onClick={() => void editVersion(question.id, version.version, version.status)}
+                          >
+                            {busyVersion
+                              ? "处理中…"
+                              : version.status === "archived"
+                                ? "查看用例"
+                                : "编辑用例"}
+                          </button>
+                          <button
+                            type="button"
+                            className="adm-btn-danger-text adm-btn-small"
+                            disabled={busyVersion}
+                            onClick={() => void deleteVersion(question.id, version.version)}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </section>
+
           {caseDetail && caseDetail.questionId === question.id && (
-            <div style={{ marginTop: 12 }}>
-              <h4 style={{ margin: "0 0 8px" }}>
-                v{caseDetail.version}（{caseDetail.status === "draft" ? "草稿可编辑" : "只读"}）
-              </h4>
+            <div className="qedit-workbench">
+              <div className="qedit-workbench-head">
+                <div>
+                  <div className="adm-kicker"><span>版本工作区</span><span>VERSION WORKBENCH</span></div>
+                  <h3>v{caseDetail.version} · {caseDetail.title}</h3>
+                  <div className="qedit-workbench-meta">
+                    <span className={`adm-tag adm-tag-${caseDetail.status === "draft" ? "warning" : "info"}`}>
+                      {caseDetail.status === "draft" ? "草稿可编辑" : "只读"}
+                    </span>
+                    <span>满分 {caseDetail.maxScore}</span>
+                    <span>gdb {caseDetail.gdbRequired ? "需要" : "可选"}</span>
+                    <span>环境 <span className="adm-mono">{caseDetail.envProfile}</span></span>
+                    <span className="qedit-workbench-golden">
+                      Golden：{caseDetail.goldenResult?.status ?? "未运行"}
+                      {caseDetail.goldenResult?.score != null
+                        ? `（${caseDetail.goldenResult.score}/${caseDetail.goldenResult.maxScore ?? caseDetail.maxScore}）`
+                        : ""}
+                      {caseDetail.goldenResult?.errorKind ? ` · ${caseDetail.goldenResult.errorKind}` : ""}
+                    </span>
+                  </div>
+                </div>
+                <div className="qedit-workbench-actions">
+                  {caseDetail.status === "draft" && (
+                    <>
+                      <button
+                        type="button"
+                        className="secondary adm-btn-small"
+                        disabled={versionBusy.endsWith(":validate")}
+                        onClick={() => void validateVersion()}
+                      >
+                        校验
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary adm-btn-small"
+                        disabled={versionBusy.endsWith(":golden")}
+                        onClick={() => void runGolden()}
+                      >
+                        {versionBusy.endsWith(":golden") ? "golden-run 运行中…" : "golden-run"}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
               {caseDetail.status === "draft" && (
-                <div className="card" style={{ background: "#f8fafc" }}>
-                  <h4 style={{ marginTop: 0 }}>版本设置</h4>
-                  <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
-                    <label>
-                      <div className="muted">标题</div>
+                <section className="qedit-panel">
+                  <div className="qedit-panel-head">
+                    <div>
+                      <h4>版本设置</h4>
+                      <span>修改题面、满分、环境与 rubric 后保存</span>
+                    </div>
+                  </div>
+                  <div className="qedit-form-grid">
+                    <label className="exp-field qedit-field-wide">
+                      <span>标题</span>
                       <input
-                        style={{ minWidth: 260 }}
                         value={caseDetail.title}
                         onChange={(event) => patchDetail({ title: event.target.value })}
                       />
                     </label>
-                    <label>
-                      <div className="muted">满分</div>
+                    <label className="exp-field">
+                      <span>满分</span>
                       <input
                         type="number"
                         min={1}
                         value={caseDetail.maxScore}
-                        style={{ width: 90 }}
                         onChange={(event) => patchDetail({ maxScore: Number(event.target.value) })}
                       />
                     </label>
-                    <label>
-                      <div className="muted">rubric 版本</div>
+                    <label className="exp-field">
+                      <span>rubric 版本</span>
                       <input
                         value={caseDetail.rubricVersion}
-                        style={{ width: 100 }}
                         onChange={(event) => patchDetail({ rubricVersion: event.target.value })}
                       />
                     </label>
-                    <label>
-                      <div className="muted">环境档案</div>
+                    <label className="exp-field">
+                      <span>环境档案</span>
                       <select
                         value={caseDetail.envProfile}
                         onChange={(event) => patchDetail({ envProfile: event.target.value })}
@@ -1299,60 +1485,45 @@ export function QuestionBankPanel({
                         ))}
                       </select>
                     </label>
-                    <label className="row">
+                    <label className="qedit-check">
                       <input
                         type="checkbox"
                         checked={caseDetail.gdbRequired}
                         onChange={(event) => patchDetail({ gdbRequired: event.target.checked })}
                       />
-                      需要 gdb
+                      <span>需要 gdb</span>
                     </label>
                   </div>
-                  <div className="row" style={{ marginTop: 10, alignItems: "flex-start", flexWrap: "wrap" }}>
-                    <label style={{ flex: 1, minWidth: 260 }}>
-                      <div className="muted">rubric JSON</div>
+                  <div className="qedit-text-grid">
+                    <label className="exp-field">
+                      <span>rubric JSON</span>
                       <textarea
-                        rows={6}
+                        rows={7}
                         value={rubricText}
                         onChange={(event) => setRubricText(event.target.value)}
                       />
                     </label>
-                    <label style={{ flex: 1, minWidth: 260 }}>
-                      <div className="muted">题面 public/README.md（可编辑）</div>
+                    <label className="exp-field">
+                      <span>题面 public/README.md（可编辑）</span>
                       <textarea
-                        rows={6}
+                        rows={7}
                         value={caseDetail.readme ?? ""}
                         onChange={(event) => patchDetail({ readme: event.target.value })}
                       />
                     </label>
                   </div>
-                  <div className="row" style={{ marginTop: 10 }}>
-                    <button disabled={draftSaving} onClick={() => void saveDraft()}>
+                  <div className="qedit-panel-actions">
+                    <button type="button" disabled={draftSaving} onClick={() => void saveDraft()}>
                       {draftSaving ? "保存中…" : "保存版本设置"}
                     </button>
-                    <button className="secondary" disabled={versionBusy.endsWith(":validate")} onClick={() => void validateVersion()}>
-                      校验
-                    </button>
-                    <button
-                      className="secondary"
-                      disabled={versionBusy.endsWith(":golden")}
-                      onClick={() => void runGolden()}
-                    >
-                      {versionBusy.endsWith(":golden") ? "golden-run 运行中…" : "golden-run"}
-                    </button>
-                    <span className="muted">
-                      golden：{caseDetail.goldenResult?.status ?? "未运行"}
-                      {caseDetail.goldenResult?.score != null ? `（${caseDetail.goldenResult.score}/${caseDetail.goldenResult.maxScore ?? caseDetail.maxScore}）` : ""}
-                      {caseDetail.goldenResult?.errorKind ? ` · ${caseDetail.goldenResult.errorKind}` : ""}
+                    <span className="adm-subtle">
+                      golden-run 使用题目包 private/reference 参考解生成快照并判分；修改版本或任何用例都会清空 golden 结果。
                     </span>
                   </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    golden-run 使用题目包 private/reference 参考解生成快照并判分；修改版本或任何用例都会清空 golden 结果。
-                  </div>
-                  {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
-                  {notice && <div className="success" style={{ marginTop: 8 }}>{notice}</div>}
+                  {error && <div className="error">{error}</div>}
+                  {notice && <div className="success">{notice}</div>}
                   {caseDetail.goldenResult?.errorKind && (
-                    <div className="error" style={{ marginTop: 8 }}>
+                    <div className="error">
                       golden-run 错误：{caseDetail.goldenResult.errorKind}
                       {caseDetail.goldenResult.tests && caseDetail.goldenResult.tests.some((item) => item.status && item.status !== "pass") && (
                         <ul style={{ margin: "6px 0 0 18px" }}>
@@ -1368,179 +1539,211 @@ export function QuestionBankPanel({
                       )}
                     </div>
                   )}
-                </div>
+                </section>
               )}
-              <table>
-                <thead><tr><th>用例</th><th>类型</th><th>分值</th><th>层</th><th>validator</th><th>input</th><th>expected</th><th>依赖</th><th>操作</th></tr></thead>
-                <tbody>
-                  {caseDetail.cases.map((item) => (
-                    <tr key={item.id}>
-                      <td>{item.testId}</td>
-                      <td>{item.kind}</td>
-                      <td>
-                        {caseDetail.status === "draft" && item.kind === "validation" ? (
-                          <input
-                            type="number"
-                            min={0}
-                            value={item.points}
-                            style={{ width: 80 }}
-                            onChange={(event) => setCasePoints(item.testId, Number(event.target.value))}
-                          />
-                        ) : (
-                          item.points
-                        )}
-                      </td>
-                      <td>{item.layer}</td>
-                      <td>{item.validator}</td>
-                      <td>{item.inputKey ?? "—"}</td>
-                      <td>{item.expectedKey ?? "—"}</td>
-                      <td>{(item.dependencies ?? []).join(", ") || "—"}</td>
-                      <td>
-                        {caseDetail.status === "draft" && (
-                          <div className="row">
-                            <button className="secondary" onClick={() => openEditCase(item)}>编辑</button>
-                            <button className="secondary" disabled={caseSaving} onClick={() => void deleteCase(item.testId)}>删除</button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {caseDetail.status === "draft" && (
-                <>
-                  <div className="row" style={{ marginTop: 8 }}>
-                    <span className="muted">validation 合计 {caseTotal} / {caseDetail.maxScore}</span>
-                    <button
-                      disabled={caseSaving || caseTotal !== caseDetail.maxScore}
-                      onClick={() => void saveCasePoints()}
-                    >
-                      {caseSaving ? "保存中…" : "保存用例分值"}
-                    </button>
-                    <button className="secondary" onClick={openNewCase}>新增用例</button>
+
+              <section className="qedit-panel">
+                <div className="qedit-panel-head">
+                  <div>
+                    <h4>测试用例</h4>
+                    <span>{caseDetail.cases.length} 个用例 · validation 合计 {caseTotal} / {caseDetail.maxScore}</span>
                   </div>
-                  {caseForm && (
-                    <div className="card" style={{ background: "#f8fafc", marginTop: 10 }}>
-                      <h4 style={{ marginTop: 0 }}>{caseEditTarget ? `编辑用例 ${caseEditTarget}` : "新增用例"}</h4>
-                      <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
-                        <label>
-                          <div className="muted">testId</div>
-                          <input
-                            value={caseForm.testId}
-                            disabled={!!caseEditTarget}
-                            onChange={(event) => setCaseForm({ ...caseForm, testId: event.target.value })}
-                          />
-                        </label>
-                        <label>
-                          <div className="muted">类型</div>
-                          <select value={caseForm.kind} onChange={(event) => setCaseForm({ ...caseForm, kind: event.target.value })}>
-                            <option value="validation">validation</option>
-                            <option value="sample">sample</option>
-                          </select>
-                        </label>
-                        <label>
-                          <div className="muted">分值</div>
-                          <input
-                            type="number"
-                            min={0}
-                            style={{ width: 80 }}
-                            value={caseForm.points}
-                            onChange={(event) => setCaseForm({ ...caseForm, points: Number(event.target.value) })}
-                          />
-                        </label>
-                        <label>
-                          <div className="muted">层</div>
-                          <select value={caseForm.layer} onChange={(event) => setCaseForm({ ...caseForm, layer: event.target.value })}>
-                            {["L0", "L1", "L2", "L3", "L4"].map((layer) => <option key={layer} value={layer}>{layer}</option>)}
-                          </select>
-                        </label>
-                        <label>
-                          <div className="muted">validator</div>
-                          <select value={caseForm.validator} onChange={(event) => setCaseForm({ ...caseForm, validator: event.target.value })}>
-                            {["stdout", "semantic", "invariant"].map((validator) => <option key={validator} value={validator}>{validator}</option>)}
-                          </select>
-                        </label>
-                        <label>
-                          <div className="muted">timeoutMs</div>
-                          <input
-                            type="number"
-                            min={1}
-                            style={{ width: 100 }}
-                            value={caseForm.timeoutMs}
-                            onChange={(event) => setCaseForm({ ...caseForm, timeoutMs: Number(event.target.value) })}
-                          />
-                        </label>
-                        <label>
-                          <div className="muted">input</div>
-                          <input
-                            value={caseForm.input}
-                            placeholder="相对 public/ 或 private/"
-                            onChange={(event) => setCaseForm({ ...caseForm, input: event.target.value })}
-                          />
-                        </label>
-                        <label>
-                          <div className="muted">expected</div>
-                          <input
-                            value={caseForm.expected}
-                            onChange={(event) => setCaseForm({ ...caseForm, expected: event.target.value })}
-                          />
-                        </label>
-                        <label>
-                          <div className="muted">依赖 testId（逗号分隔）</div>
-                          <input
-                            value={caseForm.dependencies}
-                            onChange={(event) => setCaseForm({ ...caseForm, dependencies: event.target.value })}
-                          />
-                        </label>
-                      </div>
-                      <div className="row" style={{ marginTop: 10, alignItems: "flex-start", flexWrap: "wrap" }}>
-                        <label style={{ flex: 1, minWidth: 260 }}>
-                          <div className="muted">config JSON</div>
-                          <textarea
-                            rows={4}
-                            value={caseForm.configText}
-                            onChange={(event) => setCaseForm({ ...caseForm, configText: event.target.value })}
-                          />
-                        </label>
-                        <label style={{ flex: 1, minWidth: 260 }}>
-                          <div className="muted">input 文件内容（可选，填写后会写入包内）</div>
-                          <textarea
-                            rows={4}
-                            value={caseForm.inputContent}
-                            onChange={(event) => setCaseForm({ ...caseForm, inputContent: event.target.value })}
-                          />
-                        </label>
-                        <label style={{ flex: 1, minWidth: 260 }}>
-                          <div className="muted">expected 文件内容（可选）</div>
-                          <textarea
-                            rows={4}
-                            value={caseForm.expectedContent}
-                            onChange={(event) => setCaseForm({ ...caseForm, expectedContent: event.target.value })}
-                          />
-                        </label>
-                      </div>
-                      <div className="row" style={{ marginTop: 8 }}>
-                        <button disabled={caseSaving} onClick={() => void saveCase()}>
-                          {caseSaving ? "保存中…" : "保存用例"}
-                        </button>
-                        <button
-                          className="secondary"
-                          onClick={() => {
-                            setCaseForm(null);
-                            setCaseEditTarget(null);
-                          }}
-                        >
-                          取消
-                        </button>
-                      </div>
+                  {caseDetail.status === "draft" && (
+                    <div className="qedit-panel-actions-inline">
+                      <button type="button" className="secondary adm-btn-small" onClick={openNewCase}>新增用例</button>
+                      <button
+                        type="button"
+                        className="adm-btn-small"
+                        disabled={caseSaving || caseTotal !== caseDetail.maxScore}
+                        onClick={() => void saveCasePoints()}
+                      >
+                        {caseSaving ? "保存中…" : "保存用例分值"}
+                      </button>
                     </div>
                   )}
-                </>
-              )}
-              <div className="muted" style={{ marginTop: 8 }}>
-                新增/修改/删除用例会清空 golden 结果；输入/期望文件可通过上方文件内容写入包内，或通过覆盖草稿导入更新。
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>用例</th>
+                      <th>类型</th>
+                      <th>分值</th>
+                      <th>层</th>
+                      <th>validator</th>
+                      <th>input</th>
+                      <th>expected</th>
+                      <th>依赖</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {caseDetail.cases.map((item) => (
+                      <tr key={item.id}>
+                        <td><strong className="adm-mono">{item.testId}</strong></td>
+                        <td><span className={`adm-tag adm-tag-${item.kind === "validation" ? "primary" : "info"}`}>{item.kind}</span></td>
+                        <td>
+                          {caseDetail.status === "draft" && item.kind === "validation" ? (
+                            <input
+                              type="number"
+                              min={0}
+                              className="qedit-points-input"
+                              value={item.points}
+                              onChange={(event) => setCasePoints(item.testId, Number(event.target.value))}
+                            />
+                          ) : (
+                            item.points
+                          )}
+                        </td>
+                        <td>{item.layer}</td>
+                        <td>{item.validator}</td>
+                        <td>{item.inputKey ?? "—"}</td>
+                        <td>{item.expectedKey ?? "—"}</td>
+                        <td>{(item.dependencies ?? []).join(", ") || "—"}</td>
+                        <td>
+                          {caseDetail.status === "draft" && (
+                            <div className="qedit-case-actions">
+                              <button type="button" className="secondary adm-btn-small" onClick={() => openEditCase(item)}>编辑</button>
+                              <button
+                                type="button"
+                                className="adm-btn-danger-text adm-btn-small"
+                                disabled={caseSaving}
+                                onClick={() => void deleteCase(item.testId)}
+                              >
+                                删除
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {caseDetail.status === "draft" && caseForm && (
+                  <div className="qedit-case-form">
+                    <div className="qedit-panel-head">
+                      <div>
+                        <h4>{caseEditTarget ? `编辑用例 ${caseEditTarget}` : "新增用例"}</h4>
+                        <span>输入 / 期望文件可通过文件内容写入包内</span>
+                      </div>
+                    </div>
+                    <div className="qedit-form-grid qedit-case-grid">
+                      <label className="exp-field">
+                        <span>testId</span>
+                        <input
+                          value={caseForm.testId}
+                          disabled={!!caseEditTarget}
+                          onChange={(event) => setCaseForm({ ...caseForm, testId: event.target.value })}
+                        />
+                      </label>
+                      <label className="exp-field">
+                        <span>类型</span>
+                        <select value={caseForm.kind} onChange={(event) => setCaseForm({ ...caseForm, kind: event.target.value })}>
+                          <option value="validation">validation</option>
+                          <option value="sample">sample</option>
+                        </select>
+                      </label>
+                      <label className="exp-field">
+                        <span>分值</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={caseForm.points}
+                          onChange={(event) => setCaseForm({ ...caseForm, points: Number(event.target.value) })}
+                        />
+                      </label>
+                      <label className="exp-field">
+                        <span>层</span>
+                        <select value={caseForm.layer} onChange={(event) => setCaseForm({ ...caseForm, layer: event.target.value })}>
+                          {["L0", "L1", "L2", "L3", "L4"].map((layer) => <option key={layer} value={layer}>{layer}</option>)}
+                        </select>
+                      </label>
+                      <label className="exp-field">
+                        <span>validator</span>
+                        <select value={caseForm.validator} onChange={(event) => setCaseForm({ ...caseForm, validator: event.target.value })}>
+                          {["stdout", "semantic", "invariant"].map((validator) => <option key={validator} value={validator}>{validator}</option>)}
+                        </select>
+                      </label>
+                      <label className="exp-field">
+                        <span>timeoutMs</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={caseForm.timeoutMs}
+                          onChange={(event) => setCaseForm({ ...caseForm, timeoutMs: Number(event.target.value) })}
+                        />
+                      </label>
+                      <label className="exp-field qedit-case-wide">
+                        <span>input</span>
+                        <input
+                          value={caseForm.input}
+                          placeholder="相对 public/ 或 private/"
+                          onChange={(event) => setCaseForm({ ...caseForm, input: event.target.value })}
+                        />
+                      </label>
+                      <label className="exp-field qedit-case-wide">
+                        <span>expected</span>
+                        <input
+                          value={caseForm.expected}
+                          onChange={(event) => setCaseForm({ ...caseForm, expected: event.target.value })}
+                        />
+                      </label>
+                      <label className="exp-field qedit-case-wide">
+                        <span>依赖 testId（逗号分隔）</span>
+                        <input
+                          value={caseForm.dependencies}
+                          onChange={(event) => setCaseForm({ ...caseForm, dependencies: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                    <div className="qedit-text-grid qedit-case-text-grid">
+                      <label className="exp-field">
+                        <span>config JSON</span>
+                        <textarea
+                          rows={5}
+                          value={caseForm.configText}
+                          onChange={(event) => setCaseForm({ ...caseForm, configText: event.target.value })}
+                        />
+                      </label>
+                      <label className="exp-field">
+                        <span>input 文件内容（可选）</span>
+                        <textarea
+                          rows={5}
+                          value={caseForm.inputContent}
+                          onChange={(event) => setCaseForm({ ...caseForm, inputContent: event.target.value })}
+                        />
+                      </label>
+                      <label className="exp-field">
+                        <span>expected 文件内容（可选）</span>
+                        <textarea
+                          rows={5}
+                          value={caseForm.expectedContent}
+                          onChange={(event) => setCaseForm({ ...caseForm, expectedContent: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                    <div className="qedit-panel-actions">
+                      <button type="button" disabled={caseSaving} onClick={() => void saveCase()}>
+                        {caseSaving ? "保存中…" : "保存用例"}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                          setCaseForm(null);
+                          setCaseEditTarget(null);
+                        }}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <p className="qedit-note">
+                新增 / 修改 / 删除用例会清空 golden 结果；输入 / 期望文件可通过上方文件内容写入包内，或通过覆盖草稿导入更新。
                 已发布版本不可编辑，请新建草稿版本。
-              </div>
+              </p>
             </div>
           )}
         </div>

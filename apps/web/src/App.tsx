@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { API, apiJson, authFetch, newIdempotencyKey, refreshAccessToken, setToken } from "./api";
+import { API, AUTH_EXPIRED_EVENT, apiJson, authFetch, newIdempotencyKey, setToken } from "./api";
 import StudentAppealPanel from "./StudentAppeals";
 import StudentExports from "./StudentExports";
 import ConsoleApp from "./ConsoleApp";
@@ -126,21 +126,53 @@ type MyGrade = {
 };
 
 
+function formatShortTime(value: string | null): string {
+  if (!value) return "未设置";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function assignmentPhase(assignment: Assignment): { label: string; tone: "open" | "upcoming" | "closed" } {
+  const now = Date.now();
+  if (assignment.opensAt && new Date(assignment.opensAt).getTime() > now) {
+    return { label: "未开始", tone: "upcoming" };
+  }
+  if (assignment.dueAt && new Date(assignment.dueAt).getTime() < now) {
+    return { label: "已截止", tone: "closed" };
+  }
+  return { label: "进行中", tone: "open" };
+}
+
 function ChangePassword({ user, onChanged }: { user: User; onChanged: () => void }) {
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   return (
-    <div className="page">
-      <div className="card login">
-        <h2>首次登录 · 修改密码</h2>
-        <p className="muted">账号 {user.username} 需要先设置新密码才能继续使用平台。</p>
-        {error && <div className="error">{error}</div>}
-        <div className="stack" style={{ marginTop: 12 }}>
-          <input type="password" placeholder="当前临时密码" value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} />
-          <input type="password" placeholder="新密码（至少 8 位）" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+    <div className="stu-login-page">
+      <div className="stu-login-card stu-login-card-single">
+        <div className="stu-login-form">
+          <div className="stu-kicker">FIRST LOGIN · 安全设置</div>
+          <h2>修改初始密码</h2>
+          <p className="stu-login-hint">账号 {user.username} 需要先设置新密码才能继续使用平台。</p>
+          {error && <div className="stu-alert stu-alert-error">{error}</div>}
+          <label className="stu-field">
+            <span>当前临时密码</span>
+            <input type="password" placeholder="输入当前密码" value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} />
+          </label>
+          <label className="stu-field">
+            <span>新密码</span>
+            <input type="password" placeholder="至少 8 位" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          </label>
           <button
+            className="stu-btn stu-btn-primary stu-btn-block"
             disabled={busy || !oldPassword || newPassword.length < 8}
             onClick={async () => {
               setBusy(true);
@@ -178,15 +210,34 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   return (
-    <div className="page">
-      <div className="card login">
-        <div className="brand" style={{ marginBottom: 6 }}>OSPilot</div>
-        <p className="muted">OS 算法与系统编程实验平台</p>
-        {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
-        <div className="stack" style={{ marginTop: 16 }}>
-          <input placeholder="学号 / 账号" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
-          <input type="password" placeholder="密码" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (document.querySelector("button") as HTMLButtonElement | null)?.click(); }} />
+    <div className="stu-login-page">
+      <div className="stu-login-card">
+        <section className="stu-login-brand">
+          <div className="stu-kicker">OS LAB PLATFORM</div>
+          <div className="stu-login-logo">OS</div>
+          <h1>OSPilot</h1>
+          <p className="stu-login-tagline">操作系统算法与系统编程实验平台</p>
+          <ul className="stu-login-points">
+            <li><span>01</span>浏览器终端与 IDE，进入实验即可编码、运行。</li>
+            <li><span>02</span>自动判分、编译反馈与完整提交记录。</li>
+            <li><span>03</span>课程成绩、申诉与数据导出集中管理。</li>
+          </ul>
+        </section>
+        <section className="stu-login-form">
+          <div className="stu-kicker">SIGN IN · 登录</div>
+          <h2>进入实验工作台</h2>
+          <p className="stu-login-hint">使用学号或账号登录平台。</p>
+          {error && <div className="stu-alert stu-alert-error">{error}</div>}
+          <label className="stu-field">
+            <span>学号 / 账号</span>
+            <input placeholder="输入学号或账号" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+          </label>
+          <label className="stu-field">
+            <span>密码</span>
+            <input type="password" placeholder="输入密码" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (document.querySelector("button") as HTMLButtonElement | null)?.click(); }} />
+          </label>
           <button
+            className="stu-btn stu-btn-primary stu-btn-block"
             disabled={busy || !username || !password}
             onClick={async () => {
               setBusy(true);
@@ -211,7 +262,8 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
           >
             登录
           </button>
-        </div>
+          <p className="stu-login-foot">首次登录需先修改初始密码。</p>
+        </section>
       </div>
     </div>
   );
@@ -318,11 +370,7 @@ function App() {
   useEffect(() => {
     (async () => {
       try {
-        let response = await authFetch("/me");
-        if (response.status === 401) {
-          const refreshed = await refreshAccessToken();
-          if (refreshed) response = await authFetch("/me");
-        }
+        const response = await authFetch("/me");
         if (response.ok) {
           const body = await response.json();
           const me = body.user as User;
@@ -336,6 +384,24 @@ function App() {
       }
     })();
     return () => streamRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      setToken(null);
+      streamRef.current?.abort();
+      setUser(null);
+      setAssignments([]);
+      setGrades([]);
+      setSessions({});
+      setSessionModes({});
+      setSubmission(null);
+      setActiveQuestion(null);
+      setCompileResults({});
+      setError("登录已过期，请重新登录");
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleExpired);
   }, []);
 
   useEffect(() => {
@@ -459,8 +525,7 @@ function App() {
     }
   };
 
-  const logout = async () => {
-    await fetch(`${API}/auth/logout`, { method: "POST", credentials: "include" });
+  const resetAfterLogout = () => {
     setToken(null);
     streamRef.current?.abort();
     setUser(null);
@@ -473,6 +538,16 @@ function App() {
     setCompileResults({});
   };
 
+  const logout = async () => {
+    await fetch(`${API}/auth/logout`, { method: "POST", credentials: "include" });
+    resetAfterLogout();
+  };
+
+  const logoutAll = async () => {
+    await fetch(`${API}/auth/logout-all`, { method: "POST", credentials: "include" });
+    resetAfterLogout();
+  };
+
   if (booting) return <div className="page"><div className="card">正在加载…</div></div>;
   if (!user) return <Login onLogin={setUser} />;
   if (user.mustChangePassword) return <ChangePassword user={user} onChanged={() => setUser(null)} />;
@@ -481,7 +556,7 @@ function App() {
   const isStudent = user.roles.includes("student");
 
   if (isTeacher) {
-    return <ConsoleApp user={user} onLogout={logout} />;
+    return <ConsoleApp user={user} onLogout={logout} onLogoutAll={logoutAll} />;
   }
 
   if (isStudent && activeQuestion) {
@@ -500,114 +575,230 @@ function App() {
     );
   }
 
+  const activeAssignments = assignments.filter((item) => assignmentPhase(item).tone === "open").length;
+  const closedAssignments = assignments.filter((item) => assignmentPhase(item).tone === "closed").length;
+  const upcomingAssignments = assignments.filter((item) => assignmentPhase(item).tone === "upcoming").length;
+  const totalQuestions = assignments.reduce((sum, item) => sum + item.questions.length, 0);
+  const gdbRequiredCount = assignments.reduce(
+    (sum, item) => sum + item.questions.filter((question) => question.gdbRequired).length,
+    0,
+  );
+  const totalFinal = grades.reduce((sum, grade) => sum + grade.student.finalTotal, 0);
+  const totalMax = grades.reduce((sum, grade) => sum + grade.courseMax, 0);
+
   return (
-    <div className="page">
-      <div className="topbar">
-        <div>
-          <div className="brand">OSPilot</div>
-          <div className="muted">OS 算法与系统编程实验平台</div>
-        </div>
-        <div className="row">
-          <span>{user.displayName}（{user.username}）</span>
-          <span className="chip">{user.roles.join(" / ")}</span>
-          <button className="secondary" onClick={logout}>退出</button>
-        </div>
-      </div>
-
-      {error && <div className="error" style={{ marginBottom: 16 }}>{error}</div>}
-
-      <div className="card">
-        <div className="row space">
+    <div className="stu-shell">
+      <header className="stu-topbar">
+        <div className="stu-brand">
+          <span className="stu-brand-mark">OS</span>
           <div>
-            <h2 style={{ margin: 0 }}>实验</h2>
-            <div className="muted">进入实验工作台 → 编辑/运行/提交 → 查看评测结果</div>
+            <div className="stu-brand-name">OSPilot</div>
+            <div className="stu-brand-sub">STUDENT WORKSPACE</div>
           </div>
-          <button className="secondary" onClick={() => loadAll(user)}>刷新</button>
         </div>
-      </div>
-
-      {grades.length > 0 && (
-        <div className="card">
-          <h2 style={{ marginTop: 0 }}>课程成绩</h2>
-          {grades.map((grade) => (
-            <div key={grade.courseId} style={{ borderTop: "1px solid #e2e8f0", paddingTop: 10, marginTop: 10 }}>
-              <div className="row space">
-                <strong>{grade.courseCode} · {grade.courseTitle}</strong>
-                <span className="score" style={{ fontSize: 22 }}>
-                  {grade.student.finalTotal}<span style={{ fontSize: 14 }}> / {grade.courseMax}</span>
-                </span>
-              </div>
-              <div className="muted">
-                自动总分 {grade.student.autoTotal} · 人工调整 {grade.student.adjustmentTotal >= 0 ? `+${grade.student.adjustmentTotal}` : grade.student.adjustmentTotal}
-              </div>
-              <StudentExports courseId={grade.courseId} />
-            </div>
-          ))}
+        <nav className="stu-nav" aria-label="学生端导航">
+          <a href="#assignments" className="active">实验</a>
+          <a href="#grades">成绩</a>
+        </nav>
+        <div className="stu-user">
+          <div className="stu-user-meta">
+            <strong>{user.displayName}</strong>
+            <span>{user.username}</span>
+          </div>
+          <button type="button" className="stu-btn stu-btn-outline stu-btn-small" onClick={logout}>退出登录</button>
         </div>
-      )}
+      </header>
 
-      {assignments.length === 0 && <div className="card muted">暂无已发布实验。</div>}
+      <main className="stu-main">
+        <section className="stu-hero">
+          <div>
+            <div className="stu-kicker">OS 课程 · 学生工作台</div>
+            <h1>我的实验</h1>
+            <p>从实验清单进入工作台，完成编码、运行与提交；成绩与导出在右侧随时可查。</p>
+          </div>
+          <button type="button" className="stu-btn stu-btn-outline" onClick={() => void loadAll(user)}>刷新</button>
+        </section>
 
-      {assignments.map((assignment) => (
-        <div className="card" key={assignment.id}>
-          <div className="row space">
-            <div>
-              <h3 style={{ margin: "0 0 6px" }}>{assignment.title}</h3>
-              <div className="muted">
-                截止：{assignment.dueAt ? new Date(assignment.dueAt).toLocaleString() : "未设置"}
-              </div>
+        {error && <div className="stu-alert stu-alert-error">{error}</div>}
+
+        <section className="stu-ledger" aria-label="学习概览">
+          <div className="stu-ledger-item">
+            <span className="stu-ledger-label">实验总数</span>
+            <div className="stu-ledger-figure"><strong>{assignments.length}</strong><span>当前已发布</span></div>
+          </div>
+          <div className="stu-ledger-item">
+            <span className="stu-ledger-label">进行中</span>
+            <div className="stu-ledger-figure"><strong>{activeAssignments}</strong><span>未开始 {upcomingAssignments} · 已截止 {closedAssignments}</span></div>
+          </div>
+          <div className="stu-ledger-item">
+            <span className="stu-ledger-label">实验题目</span>
+            <div className="stu-ledger-figure"><strong>{totalQuestions}</strong><span>需 gdb {gdbRequiredCount} 道</span></div>
+          </div>
+          <div className="stu-ledger-item">
+            <span className="stu-ledger-label">课程成绩</span>
+            <div className="stu-ledger-figure">
+              <strong>{grades.length > 0 ? `${totalFinal}/${totalMax}` : "—"}</strong>
+              <span>{grades.length} 门课程</span>
             </div>
           </div>
-          {assignment.questions.map((question) => (
-            <div key={question.assignmentQuestionId} style={{ borderTop: "1px solid #e2e8f0", marginTop: 16, paddingTop: 16 }}>
-              <div className="row space">
+        </section>
+
+        <div className="stu-layout">
+          <section className="stu-col-main" id="assignments">
+            <div className="stu-section-head">
+              <div>
+                <span className="stu-kicker">EXPERIMENTS</span>
+                <h2>实验清单</h2>
+              </div>
+              <span className="stu-count">共 {assignments.length} 个实验</span>
+            </div>
+
+            {assignments.length === 0 && (
+              <div className="stu-empty">
+                <strong>暂无已发布实验</strong>
+                <span>教师发布实验后会显示在这里。</span>
+              </div>
+            )}
+
+            {assignments.map((assignment, index) => {
+              const phase = assignmentPhase(assignment);
+              const grade = grades.find((item) => item.courseId === assignment.courseId);
+              return (
+                <article className="stu-assignment" key={assignment.id}>
+                  <header className="stu-assignment-head">
+                    <span className="stu-assignment-no">{String(index + 1).padStart(2, "0")}</span>
+                    <div className="stu-assignment-title">
+                      <div className="stu-assignment-meta">
+                        <span className={`stu-phase stu-phase-${phase.tone}`}>
+                          <i aria-hidden="true" />
+                          {phase.label}
+                        </span>
+                        <span className="stu-meta-item">{grade ? `${grade.courseCode} · ${grade.courseTitle}` : "课程实验"}</span>
+                        <span className="stu-meta-item">开放 {formatShortTime(assignment.opensAt)}</span>
+                        <span className="stu-meta-item">截止 {formatShortTime(assignment.dueAt)}</span>
+                      </div>
+                      <h3>{assignment.title}</h3>
+                    </div>
+                    <div className="stu-assignment-count">
+                      <strong>{assignment.questions.length}</strong>
+                      <span>题目</span>
+                    </div>
+                  </header>
+
+                  <div className="stu-question-list">
+                    {assignment.questions.map((question, qIndex) => {
+                      const activeSubmission =
+                        submission && submission.assignmentQuestionId === question.assignmentQuestionId ? submission : null;
+                      return (
+                        <div className="stu-question" key={question.assignmentQuestionId}>
+                          <div className="stu-question-main">
+                            <span className="stu-question-index">{String(qIndex + 1).padStart(2, "0")}</span>
+                            <div className="stu-question-copy">
+                              <strong className="stu-question-title">{question.title}</strong>
+                              <div className="stu-question-meta">
+                                <span>满分 {question.maxScore}</span>
+                                <span>gdb {question.gdbRequired ? "必做" : "可选"}</span>
+                                {question.samples.length > 0 && <span>公开样例 {question.samples.length} 组</span>}
+                              </div>
+                            </div>
+                          </div>
+                          {isStudent && (
+                            <div className="stu-question-actions">
+                              <button
+                                type="button"
+                                className="stu-btn stu-btn-primary stu-btn-small"
+                                onClick={() => setActiveQuestion({ assignment, question })}
+                              >
+                                进入实验工作台
+                              </button>
+                              <button
+                                type="button"
+                                className="stu-btn stu-btn-text stu-btn-small"
+                                onClick={() => void openLatestSubmission(assignment.id, question.assignmentQuestionId)}
+                              >
+                                最近提交 / 申诉
+                              </button>
+                            </div>
+                          )}
+
+                          {activeSubmission && activeSubmission.run && (
+                            <div className="stu-result">
+                              <div className="stu-result-head">
+                                <div className="stu-result-tags">
+                                  <span className="stu-pill">提交 #{activeSubmission.attemptNo}</span>
+                                  <span className="stu-pill">{activeSubmission.run.status}</span>
+                                </div>
+                                <div className="stu-result-score">
+                                  <strong>{activeSubmission.run.score ?? "—"}</strong>
+                                  <span>/ {activeSubmission.run.maxScore}</span>
+                                </div>
+                              </div>
+                              <div className="stu-result-meta">
+                                通过 {activeSubmission.run.validationsPassed}/{activeSubmission.run.validationsTotal} 项 validation
+                                {activeSubmission.run.errorKind ? ` · 错误类型 ${activeSubmission.run.errorKind}` : ""}
+                              </div>
+                              {activeSubmission.run.compileError && (
+                                <>
+                                  <div className="stu-result-label">编译错误</div>
+                                  <pre className="stu-code-block">{activeSubmission.run.compileError}</pre>
+                                </>
+                              )}
+                            </div>
+                          )}
+                          {activeSubmission && <StudentAppealPanel submissionId={activeSubmission.id} />}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+
+          <aside className="stu-col-side" id="grades">
+            <section className="stu-side-card">
+              <div className="stu-side-head">
                 <div>
-                  <strong>{question.title}</strong>
-                  <div className="muted">满分 {question.maxScore} · gdb {question.gdbRequired ? "必需" : "可选"}</div>
+                  <span className="stu-kicker">GRADES · 成绩</span>
+                  <h2>课程成绩</h2>
                 </div>
-                {isStudent && (
-                  <div className="row">
-                    <button onClick={() => setActiveQuestion({ assignment, question })}>
-                      进入实验工作台
-                    </button>
-                    <button
-                      className="secondary"
-                      onClick={() => void openLatestSubmission(assignment.id, question.assignmentQuestionId)}
-                    >
-                      最近提交 / 申诉
-                    </button>
-                  </div>
-                )}
               </div>
-              {submission && submission.assignmentQuestionId === question.assignmentQuestionId && submission.run && (
-                <div className="result">
-                  <div className="row space">
-                    <div>
-                      <span className="chip">提交 #{submission.attemptNo}</span>
-                      <span className="chip">{submission.run.status}</span>
-                    </div>
+              {grades.length === 0 && (
+                <div className="stu-side-empty">暂无成绩记录，提交并判分后会显示在这里。</div>
+              )}
+              {grades.map((grade) => (
+                <div className="stu-grade" key={grade.courseId}>
+                  <div className="stu-grade-course">
+                    <span className="stu-mono">{grade.courseCode}</span>
+                    <strong>{grade.courseTitle}</strong>
                   </div>
-                  <div className="row" style={{ marginTop: 10 }}>
-                    <div className="score">{submission.run.score ?? "—"}<span style={{ fontSize: 16 }}> / {submission.run.maxScore}</span></div>
-                    <div className="muted">
-                      通过 {submission.run.validationsPassed}/{submission.run.validationsTotal} 项 validation
-                    </div>
+                  <div className="stu-grade-score">
+                    <strong>{grade.student.finalTotal}</strong>
+                    <span>/ {grade.courseMax}</span>
                   </div>
-                  {submission.run.compileError && (
-                    <>
-                      <div style={{ marginTop: 10, fontWeight: 600 }}>编译错误</div>
-                      <pre>{submission.run.compileError}</pre>
-                    </>
-                  )}
+                  <div className="stu-grade-meta">
+                    <span>自动总分 {grade.student.autoTotal}</span>
+                    <span>人工调整 {grade.student.adjustmentTotal >= 0 ? `+${grade.student.adjustmentTotal}` : grade.student.adjustmentTotal}</span>
+                    <span>尝试 {grade.student.attempts} 次</span>
+                  </div>
+                  <StudentExports courseId={grade.courseId} />
                 </div>
-              )}
-              {submission && submission.assignmentQuestionId === question.assignmentQuestionId && (
-                <StudentAppealPanel submissionId={submission.id} />
-              )}
-            </div>
-          ))}
+              ))}
+            </section>
+
+            <section className="stu-side-card stu-guide">
+              <span className="stu-kicker">WORKFLOW · 使用流程</span>
+              <h2>从实验到成绩</h2>
+              <ol>
+                <li><span>01</span>选择实验题目，进入实验工作台</li>
+                <li><span>02</span>在浏览器中编辑、编译并运行代码</li>
+                <li><span>03</span>提交后等待自动判分并查看结果</li>
+                <li><span>04</span>对判分有疑问时发起复核或重判申诉</li>
+              </ol>
+            </section>
+          </aside>
         </div>
-      ))}
+      </main>
     </div>
   );
 }

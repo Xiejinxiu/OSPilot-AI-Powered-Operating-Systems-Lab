@@ -562,3 +562,84 @@ a { color: #1d4ed8; }
   .stu-login-form { padding: 28px 24px; }
   .stu-login-card-single .stu-login-form { padding: 28px 24px; }
 }
+
+/* 通用修改密码弹窗 */
+.pw-dialog-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 16px 24px;
+  background: rgba(15, 26, 38, .55);
+  overflow-y: auto;
+}
+.pw-dialog {
+  width: min(420px, 100%);
+  background: #ffffff;
+  border: 1px solid #d7dee7;
+  border-radius: 4px;
+  box-shadow: 0 18px 44px rgba(15, 26, 38, .22);
+  padding: 20px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: #1f2d3d;
+}
+.pw-dialog-head { display: flex; align-items: center; justify-content: space-between; }
+.pw-dialog-head h2 { margin: 0; font-size: 20px; }
+.pw-dialog-close {
+  border: none;
+  background: transparent;
+  color: #7b8794;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+.pw-dialog-close:hover { color: #2f6fad; }
+.pw-dialog-hint { margin: 0; color: #6b7785; font-size: 12.5px; line-height: 1.65; }
+.pw-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.pw-field input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  padding: 9px 10px;
+  font-size: 14px;
+  background: #fff;
+}
+.pw-field input:focus { outline: none; border-color: #2f6fad; box-shadow: 0 0 0 2px rgba(47, 111, 173, .12); }
+.pw-dialog-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+
+/* 课程邀请接受页 */
+.invite-course-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--stu-rule);
+  border-radius: 3px;
+  background: #f8fbfe;
+}
+.invite-course-code {
+  color: var(--stu-accent-deep);
+  font-family: var(--stu-mono);
+  font-size: 11px;
+  letter-spacing: .08em;
+}
+.invite-course-card strong { font-family: var(--stu-serif); font-size: 18px; color: var(--stu-ink); }
+.invite-course-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--stu-faint); font-size: 12px; }
+.invite-account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--stu-rule);
+  border-radius: 3px;
+  font-size: 12.5px;
+  color: var(--stu-soft);
+}
+.invite-account-row strong { color: var(--stu-ink); }
+.invite-account-row .stu-mono { margin-left: auto; color: var(--stu-faint); }

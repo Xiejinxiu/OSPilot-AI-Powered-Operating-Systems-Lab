@@ -74,6 +74,39 @@ class Enrollment(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
+class CourseInvite(Base):
+    """A shareable link that lets existing student accounts join a course."""
+
+    __tablename__ = "course_invites"
+    __table_args__ = (
+        Index("ix_course_invites_course_created", "course_id", "created_at"),
+        UniqueConstraint("token_hash", name="uq_course_invites_token_hash"),
+    )
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    course_id = Column(PGUUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False)
+    token_hash = Column(String(64), nullable=False)
+    created_by = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    max_uses = Column(Integer, nullable=False, default=100, server_default="100")
+    used_count = Column(Integer, nullable=False, default=0, server_default="0")
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_by = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
+class CourseInviteUse(Base):
+    __tablename__ = "course_invite_uses"
+    __table_args__ = (
+        UniqueConstraint("invite_id", "user_id", name="uq_course_invite_use_invite_user"),
+        Index("ix_course_invite_uses_user", "user_id"),
+    )
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    invite_id = Column(PGUUID(as_uuid=True), ForeignKey("course_invites.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

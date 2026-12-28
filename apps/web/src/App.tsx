@@ -5,6 +5,8 @@ import StudentAppealPanel from "./StudentAppeals";
 import StudentExports from "./StudentExports";
 import ConsoleApp from "./ConsoleApp";
 import ExperimentWorkspace from "./ExperimentWorkspace";
+import ChangePasswordDialog from "./ChangePasswordDialog";
+import InviteJoinPage from "./InviteJoinPage";
 
 type Role = "student" | "teacher" | "admin";
 
@@ -150,61 +152,7 @@ function assignmentPhase(assignment: Assignment): { label: string; tone: "open" 
   return { label: "进行中", tone: "open" };
 }
 
-function ChangePassword({ user, onChanged }: { user: User; onChanged: () => void }) {
-  const [oldPassword, setOldPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  return (
-    <div className="stu-login-page">
-      <div className="stu-login-card stu-login-card-single">
-        <div className="stu-login-form">
-          <div className="stu-kicker">FIRST LOGIN · 安全设置</div>
-          <h2>修改初始密码</h2>
-          <p className="stu-login-hint">账号 {user.username} 需要先设置新密码才能继续使用平台。</p>
-          {error && <div className="stu-alert stu-alert-error">{error}</div>}
-          <label className="stu-field">
-            <span>当前临时密码</span>
-            <input type="password" placeholder="输入当前密码" value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} />
-          </label>
-          <label className="stu-field">
-            <span>新密码</span>
-            <input type="password" placeholder="至少 8 位" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-          </label>
-          <button
-            className="stu-btn stu-btn-primary stu-btn-block"
-            disabled={busy || !oldPassword || newPassword.length < 8}
-            onClick={async () => {
-              setBusy(true);
-              setError("");
-              try {
-                const response = await authFetch("/auth/change-password", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ oldPassword, newPassword }),
-                });
-                if (!response.ok) {
-                  const body = await response.json().catch(() => ({}));
-                  throw new Error(body.detail ?? "修改失败");
-                }
-                setToken(null);
-                onChanged();
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            修改并重新登录
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Login({ onLogin }: { onLogin: (user: User) => void }) {
+function Login({ onLogin, notice }: { onLogin: (user: User) => void; notice?: string }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -227,6 +175,7 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
           <div className="stu-kicker">SIGN IN · 登录</div>
           <h2>进入实验工作台</h2>
           <p className="stu-login-hint">使用学号或账号登录平台。</p>
+          {notice && <div className="stu-alert stu-alert-success">{notice}</div>}
           {error && <div className="stu-alert stu-alert-error">{error}</div>}
           <label className="stu-field">
             <span>学号 / 账号</span>
@@ -262,7 +211,7 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
           >
             登录
           </button>
-          <p className="stu-login-foot">首次登录需先修改初始密码。</p>
+          <p className="stu-login-foot">如尚无平台账号，请联系任课教师或管理员创建。</p>
         </section>
       </div>
     </div>
@@ -333,6 +282,8 @@ function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState("");
+  const [loginNotice, setLoginNotice] = useState("");
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
   const [assignments, setAssignments] = useState<AssignmentDetail[]>([]);
   const [sessions, setSessions] = useState<Record<string, Session>>({});
   const [gdbFlags, setGdbFlags] = useState<Record<string, boolean>>({});
@@ -376,7 +327,7 @@ function App() {
           const body = await response.json();
           const me = body.user as User;
           setUser(me);
-          if (!me.mustChangePassword) await loadAll(me);
+          await loadAll(me);
         }
       } catch {
         // stay on login
@@ -406,11 +357,12 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (user && !user.mustChangePassword) void loadAll(user);
+    if (user) void loadAll(user);
   }, [user]);
 
   useEffect(() => {
     if (!user) return;
+    if (window.location.pathname === "/join" || window.location.pathname === "/join/") return;
     const staff = user.roles.includes("teacher") || user.roles.includes("admin");
     const adminPath = window.location.pathname.startsWith("/admin");
     if (staff && !adminPath) window.history.replaceState({}, "", "/admin");
@@ -559,15 +511,40 @@ function App() {
     resetAfterLogout();
   };
 
+  const handlePasswordChanged = () => {
+    setPasswordDialogOpen(false);
+    resetAfterLogout();
+    setLoginNotice("密码已修改，请使用新密码重新登录");
+  };
+
   if (booting) return <div className="page"><div className="card">正在加载…</div></div>;
-  if (!user) return <Login onLogin={setUser} />;
-  if (user.mustChangePassword) return <ChangePassword user={user} onChanged={() => setUser(null)} />;
+  if (window.location.pathname === "/join" || window.location.pathname === "/join/") {
+    return <InviteJoinPage user={user} onLoggedIn={setUser} />;
+  }
+  if (!user) {
+    return (
+      <Login
+        notice={loginNotice}
+        onLogin={(next) => {
+          setLoginNotice("");
+          setUser(next);
+        }}
+      />
+    );
+  }
 
   const isTeacher = user.roles.includes("teacher") || user.roles.includes("admin");
   const isStudent = user.roles.includes("student");
 
   if (isTeacher) {
-    return <ConsoleApp user={user} onLogout={logout} onLogoutAll={logoutAll} />;
+    return (
+      <ConsoleApp
+        user={user}
+        onLogout={logout}
+        onLogoutAll={logoutAll}
+        onPasswordChanged={handlePasswordChanged}
+      />
+    );
   }
 
   if (isStudent && activeQuestion) {
@@ -616,6 +593,13 @@ function App() {
             <strong>{user.displayName}</strong>
             <span>{user.username}</span>
           </div>
+          <button
+            type="button"
+            className="stu-btn stu-btn-outline stu-btn-small"
+            onClick={() => setPasswordDialogOpen(true)}
+          >
+            修改密码
+          </button>
           <button type="button" className="stu-btn stu-btn-outline stu-btn-small" onClick={logout}>退出登录</button>
           <button
             type="button"
@@ -627,6 +611,11 @@ function App() {
           </button>
         </div>
       </header>
+      <ChangePasswordDialog
+        open={passwordDialogOpen}
+        onClose={() => setPasswordDialogOpen(false)}
+        onChanged={handlePasswordChanged}
+      />
 
       <main className="stu-main">
         <section className="stu-hero">

@@ -32,7 +32,7 @@ from ...security import (
 from ...services.snapshot_service import capture_snapshot, store_snapshot_blob
 from ...shared.audit import audit
 from ...shared.time import as_utc, iso, now_utc
-from ..assignments.rules import current_aqv
+from ..assignments.rules import assignment_visible_to_student, current_aqv
 from ..courses.service import require_course_activity
 from ..grading.service import build_run_view, create_initial_grade_run, get_latest_run, submission_view
 from .schemas import SubmitRequest
@@ -156,6 +156,27 @@ def submit(
                 return {"submissionId": str(existing.id), "gradeRunId": str(run.id) if run else None, "status": "duplicate"}
         raise HTTPException(status_code=409, detail="idempotency conflict")
     return {"submissionId": str(submission.id), "gradeRunId": str(run.id), "status": "queued"}
+
+
+@router.get("/api/v1/assignment-questions/{aq_id}/submissions")
+def list_my_assignment_question_submissions(
+    aq_id: uuid.UUID,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    aq = db.get(AssignmentQuestion, aq_id)
+    if not aq:
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    assignment = db.get(Assignment, aq.assignment_id)
+    if not assignment or not assignment_visible_to_student(db, user, assignment):
+        raise HTTPException(status_code=404, detail="assignment not found")
+    rows = (
+        db.query(Submission)
+        .filter(Submission.user_id == user.id, Submission.assignment_question_id == aq.id)
+        .order_by(Submission.attempt_no.desc(), Submission.created_at.desc())
+        .all()
+    )
+    return [submission_view(db, submission, False) for submission in rows]
 
 
 @router.get("/api/v1/submissions/{submission_id}")

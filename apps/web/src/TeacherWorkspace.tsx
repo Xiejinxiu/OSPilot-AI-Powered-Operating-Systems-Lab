@@ -602,6 +602,19 @@ export function AssignmentCard({
       return "实验已发布";
     });
 
+  const copyAssignment = () =>
+    runAction("copy", async () => {
+      const created = await apiJson<{ id: string; title: string }>(
+        `/teacher/assignments/${assignment.id}/copy`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+      return `已复制为草稿「${created.title}」`;
+    });
+
   const statusLabel = assignment.status === "draft" ? "草稿" : "已发布";
 
   return (
@@ -618,6 +631,15 @@ export function AssignmentCard({
           </p>
         </div>
         <div className="adm-editor-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            title="复制题目、满分和日程为新的草稿实验"
+            onClick={() => void copyAssignment()}
+          >
+            复制为草稿
+          </button>
           {assignment.status === "draft" && (
             <button disabled={busy || assignment.questions.length === 0} onClick={() => void publish()}>
               发布实验

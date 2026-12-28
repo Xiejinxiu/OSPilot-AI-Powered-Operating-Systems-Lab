@@ -45,6 +45,7 @@ from ..grading.service import get_latest_run
 from ..sessions.service import invalidate_question_sessions
 from .rules import assignment_visible_to_student, current_aqv
 from .schemas import (
+    AssignmentCopyRequest,
     AssignmentCreateRequest,
     AssignmentQuestionAddRequest,
     AssignmentQuestionUpdateRequest,
@@ -340,6 +341,94 @@ def create_assignment(
         "opensAt": iso(assignment.opens_at),
         "dueAt": iso(assignment.due_at),
         "scheduleVersion": assignment.schedule_version,
+    }
+
+
+@router.post("/api/v1/teacher/assignments/{assignment_id}/copy", status_code=201)
+def copy_assignment(
+    assignment_id: uuid.UUID,
+    payload: AssignmentCopyRequest | None = None,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    source = db.get(Assignment, assignment_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    course = db.get(Course, source.course_id)
+    if not course:
+        raise HTTPException(status_code=404, detail="course not found")
+    require_course_content_editable(course)
+    custom_title = payload.title.strip() if payload and payload.title else ""
+    title = (custom_title or f"{source.title}（副本）")[:256]
+    if not title:
+        raise HTTPException(status_code=400, detail="title is required")
+    copy_schedule = payload.copy_schedule if payload else True
+    copied = Assignment(
+        course_id=source.course_id,
+        title=title,
+        status="draft",
+        opens_at=source.opens_at if copy_schedule else None,
+        due_at=source.due_at if copy_schedule else None,
+        created_by=user.id,
+    )
+    db.add(copied)
+    db.flush()
+    source_aqs = (
+        db.query(AssignmentQuestion)
+        .filter(AssignmentQuestion.assignment_id == source.id, AssignmentQuestion.status == "active")
+        .order_by(AssignmentQuestion.ordinal.asc())
+        .all()
+    )
+    question_count = 0
+    for source_aq in source_aqs:
+        source_aqv = current_aqv(db, source_aq)
+        if not source_aqv:
+            continue
+        new_aq = AssignmentQuestion(
+            assignment_id=copied.id,
+            ordinal=source_aq.ordinal,
+            status="active",
+        )
+        db.add(new_aq)
+        db.flush()
+        new_aqv = AssignmentQuestionVersion(
+            assignment_question_id=new_aq.id,
+            version=1,
+            question_version_id=source_aqv.question_version_id,
+            max_score=source_aqv.max_score,
+            rubric_version=source_aqv.rubric_version,
+            status="draft",
+            created_by=user.id,
+            published_at=None,
+        )
+        db.add(new_aqv)
+        db.flush()
+        new_aq.current_version_id = new_aqv.id
+        question_count += 1
+    audit(
+        db,
+        user.id,
+        "assignment.copy",
+        "assignment",
+        str(copied.id),
+        course.id,
+        after={
+            "sourceAssignmentId": str(source.id),
+            "title": title,
+            "questions": question_count,
+            "copySchedule": copy_schedule,
+        },
+    )
+    db.commit()
+    return {
+        "id": str(copied.id),
+        "courseId": str(copied.course_id),
+        "title": copied.title,
+        "status": copied.status,
+        "opensAt": iso(copied.opens_at),
+        "dueAt": iso(copied.due_at),
+        "scheduleVersion": copied.schedule_version,
+        "questionCount": question_count,
     }
 
 

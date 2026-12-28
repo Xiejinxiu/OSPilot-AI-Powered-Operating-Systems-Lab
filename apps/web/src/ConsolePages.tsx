@@ -3795,6 +3795,8 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [copyingId, setCopyingId] = useState("");
 
   const load = async () => {
     setError("");
@@ -3818,6 +3820,28 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
   useEffect(() => {
     void load();
   }, []);
+
+  const copyAssignment = async (assignment: TeacherAssignment) => {
+    setCopyingId(assignment.id);
+    setError("");
+    setNotice("");
+    try {
+      const created = await apiJson<{ id: string; title: string }>(
+        `/teacher/assignments/${assignment.id}/copy`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+      setNotice(`已复制为草稿「${created.title}」`);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setCopyingId("");
+    }
+  };
 
   const courseText = (courseId: string) => {
     const course = courses.find((item) => item.id === courseId);
@@ -3877,6 +3901,7 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
         </div>
       </section>
 
+      {notice && <Alert kind="success">{notice}</Alert>}
       {error && <Alert>{error}</Alert>}
 
       <section className="adm-surface">
@@ -3929,6 +3954,16 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
                     >
                       <Icon name="edit" size={14} />
                       编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="adm-btn-text"
+                      disabled={copyingId === assignment.id}
+                      title="复制题目、满分和日程为新的草稿实验"
+                      onClick={() => void copyAssignment(assignment)}
+                    >
+                      <Icon name="file" size={14} />
+                      {copyingId === assignment.id ? "复制中…" : "复制"}
                     </button>
                   </td>
                 </tr>

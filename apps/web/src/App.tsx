@@ -84,6 +84,7 @@ type Submission = {
   id: string;
   assignmentQuestionId: string;
   attemptNo: number;
+  createdAt?: string;
   run: Run | null;
 };
 
@@ -289,6 +290,8 @@ function App() {
   const [gdbFlags, setGdbFlags] = useState<Record<string, boolean>>({});
   const [sessionModes, setSessionModes] = useState<Record<string, string>>({});
   const [submission, setSubmission] = useState<Submission | null>(null);
+  const [submissionHistories, setSubmissionHistories] = useState<Record<string, Submission[]>>({});
+  const [historyLoadingId, setHistoryLoadingId] = useState("");
   const [grades, setGrades] = useState<MyGrade[]>([]);
   const [eventStatus, setEventStatus] = useState("");
   const [activeQuestion, setActiveQuestion] = useState<{ assignment: AssignmentDetail; question: Question } | null>(null);
@@ -461,20 +464,22 @@ function App() {
     }
   };
 
-  const openLatestSubmission = async (assignmentId: string, aqid: string) => {
+  const openLatestSubmission = async (_assignmentId: string, aqid: string) => {
     setError("");
+    setHistoryLoadingId(aqid);
     try {
-      const progress = await apiJson<{ questions: { assignmentQuestionId: string; latestSubmissionId: string | null }[] }>(
-        `/assignments/${assignmentId}/progress`,
-      );
-      const item = progress.questions.find((row) => row.assignmentQuestionId === aqid);
-      if (!item?.latestSubmissionId) {
-        setError("暂无提交");
-        return;
+      const items = await apiJson<Submission[]>(`/assignment-questions/${aqid}/submissions`);
+      setSubmissionHistories((previous) => ({ ...previous, [aqid]: items }));
+      if (items.length === 0) {
+        setSubmission((previous) => (previous?.assignmentQuestionId === aqid ? null : previous));
+        setError("暂无提交记录");
+      } else {
+        setSubmission(items[0]);
       }
-      await fetchSubmission(item.latestSubmissionId);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setHistoryLoadingId("");
     }
   };
 
@@ -487,6 +492,8 @@ function App() {
     setSessions({});
     setSessionModes({});
     setSubmission(null);
+    setSubmissionHistories({});
+    setHistoryLoadingId("");
     setActiveQuestion(null);
     setCompileResults({});
   };
@@ -697,6 +704,7 @@ function App() {
                     {assignment.questions.map((question, qIndex) => {
                       const activeSubmission =
                         submission && submission.assignmentQuestionId === question.assignmentQuestionId ? submission : null;
+                      const history = submissionHistories[question.assignmentQuestionId] ?? [];
                       return (
                         <div className="stu-question" key={question.assignmentQuestionId}>
                           <div className="stu-question-main">
@@ -722,9 +730,10 @@ function App() {
                               <button
                                 type="button"
                                 className="stu-btn stu-btn-text stu-btn-small"
+                                disabled={historyLoadingId === question.assignmentQuestionId}
                                 onClick={() => void openLatestSubmission(assignment.id, question.assignmentQuestionId)}
                               >
-                                最近提交 / 申诉
+                                {historyLoadingId === question.assignmentQuestionId ? "加载中…" : "提交记录 / 申诉"}
                               </button>
                             </div>
                           )}
@@ -754,6 +763,39 @@ function App() {
                             </div>
                           )}
                           {activeSubmission && <StudentAppealPanel submissionId={activeSubmission.id} />}
+                          {history.length > 0 && (
+                            <div className="stu-history">
+                              <div className="stu-history-head">
+                                <strong>提交历史</strong>
+                                <span>共 {history.length} 次尝试</span>
+                              </div>
+                              <div className="stu-history-list">
+                                {history.map((item) => {
+                                  const run = item.run;
+                                  const selected = activeSubmission?.id === item.id;
+                                  return (
+                                    <button
+                                      type="button"
+                                      key={item.id}
+                                      className={`stu-history-item${selected ? " selected" : ""}`}
+                                      onClick={() => setSubmission(item)}
+                                    >
+                                      <span className="stu-history-attempt">#{item.attemptNo}</span>
+                                      <span className={`stu-history-status stu-history-status-${run?.status ?? "none"}`}>
+                                        {run?.status ?? "无判分"}
+                                      </span>
+                                      <span className="stu-history-score">
+                                        {run && run.score !== null && run.score !== undefined
+                                          ? `${run.score} / ${run.maxScore}`
+                                          : "—"}
+                                      </span>
+                                      <span className="stu-history-time">{formatShortTime(item.createdAt ?? null)}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

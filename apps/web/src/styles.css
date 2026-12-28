@@ -643,3 +643,57 @@ a { color: #1d4ed8; }
 }
 .invite-account-row strong { color: var(--stu-ink); }
 .invite-account-row .stu-mono { margin-left: auto; color: var(--stu-faint); }
+
+
+/* 学生端提交历史 */
+.stu-history {
+  margin: 12px 0 0 21px;
+  padding: 10px 12px;
+  border: 1px dashed var(--stu-rule, #d8d0bf);
+  border-radius: 6px;
+  background: rgba(255, 253, 247, .55);
+}
+.stu-history-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--stu-ink, #1d2430);
+  font-size: 12px;
+}
+.stu-history-head span { color: var(--stu-faint, #766e60); font-size: 11px; }
+.stu-history-list { display: flex; flex-direction: column; gap: 5px; }
+.stu-history-item {
+  display: grid;
+  grid-template-columns: 44px 88px minmax(80px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .7);
+  color: var(--stu-soft, #515b69);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.stu-history-item:hover { border-color: var(--stu-accent, #b4432b); background: #fff; }
+.stu-history-item.selected { border-color: var(--stu-accent, #b4432b); background: #fff; box-shadow: inset 2px 0 0 var(--stu-accent, #b4432b); }
+.stu-history-attempt { font-family: var(--stu-mono, monospace); font-weight: 600; color: var(--stu-ink, #1d2430); }
+.stu-pill, .stu-history-status {
+  font-family: var(--stu-mono, monospace);
+  font-size: 11px;
+}
+.stu-history-status-done { color: #2f7d32; }
+.stu-history-status-error, .stu-history-status-timeout { color: #b42318; }
+.stu-history-status-queued, .stu-history-status-running, .stu-history-status-preparing { color: #b26a00; }
+.stu-history-score { font-family: var(--stu-mono, monospace); }
+.stu-history-time { color: var(--stu-faint, #766e60); font-size: 11px; text-align: right; white-space: nowrap; }
+@media (max-width: 680px) {
+  .stu-history { margin-left: 0; }
+  .stu-history-item { grid-template-columns: 36px 74px minmax(60px, 1fr); }
+  .stu-history-time { display: none; }
+}

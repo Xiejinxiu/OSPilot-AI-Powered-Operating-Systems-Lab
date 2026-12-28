@@ -43,3 +43,9 @@ class AssignmentQuestionAddRequest(BaseModel):
 
 class QuestionRegradeRequest(BaseModel):
     reason: str = Field(default="manual question regrade", max_length=4000)
+
+
+class AssignmentCopyRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=256)
+    copy_schedule: bool = Field(default=True, alias="copySchedule")
+    model_config = ConfigDict(populate_by_name=True)

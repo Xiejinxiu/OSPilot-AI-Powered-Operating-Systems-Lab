@@ -21,6 +21,7 @@ import {
   UsersPage,
 } from "./ConsolePages";
 import { Icon, type IconName } from "./ConsoleUI";
+import ChangePasswordDialog from "./ChangePasswordDialog";
 
 export type ConsoleUser = {
   id: string;
@@ -186,10 +187,12 @@ export default function ConsoleApp({
   user,
   onLogout,
   onLogoutAll,
+  onPasswordChanged,
 }: {
   user: ConsoleUser;
   onLogout: () => void | Promise<void>;
   onLogoutAll?: () => void | Promise<void>;
+  onPasswordChanged: () => void;
 }) {
   const isAdmin = user.roles.includes("admin");
   const [pathname, setPathname] = useState(() =>
@@ -200,6 +203,7 @@ export default function ConsoleApp({
     return key ? { [key]: true } : {};
   });
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
 
   const route = useMemo(() => parseRoute(pathname), [pathname]);
@@ -369,6 +373,16 @@ export default function ConsoleApp({
               <div style={{ padding: "8px 16px 4px", color: "#909399", fontSize: 12 }}>
                 {user.roles.map((role) => ROLE_TEXT[role] ?? role).join(" / ")}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  setPasswordDialogOpen(true);
+                }}
+              >
+                <Icon name="settings" size={14} />
+                修改密码
+              </button>
               <button type="button" onClick={() => void onLogout()}>
                 <Icon name="logout" size={14} />
                 退出当前会话
@@ -388,6 +402,11 @@ export default function ConsoleApp({
         <div className="adm-content-inner">{content}</div>
         <div className="adm-footer">Build Version: 1.5.2</div>
       </main>
+      <ChangePasswordDialog
+        open={passwordDialogOpen}
+        onClose={() => setPasswordDialogOpen(false)}
+        onChanged={onPasswordChanged}
+      />
     </div>
   );
 }

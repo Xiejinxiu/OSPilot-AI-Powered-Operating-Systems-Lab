@@ -455,6 +455,10 @@ def change_password(
         raise HTTPException(status_code=401, detail="access session revoked")
     if not verify_password(payload.old_password, locked.password_hash):
         raise HTTPException(status_code=400, detail="old password incorrect")
+    if not payload.new_password.strip():
+        raise HTTPException(status_code=400, detail="new password must not be blank")
+    if payload.new_password == payload.old_password:
+        raise HTTPException(status_code=400, detail="new password must differ from the old password")
     locked.password_hash = hash_password(payload.new_password)
     locked.must_change_password = False
     locked.updated_at = now_utc()

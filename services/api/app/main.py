@@ -28,6 +28,7 @@ from .modules.auth.router import router as auth_router
 from .modules.courses.router import router as courses_router
 from .modules.exports.router import router as exports_router
 from .modules.grading.router import router as grading_router
+from .modules.invites.router import router as invites_router
 from .modules.questions.router import router as questions_router
 from .modules.sessions.router import router as sessions_router
 from .modules.submissions.router import router as submissions_router
@@ -84,6 +85,7 @@ def healthz(db: Session = Depends(get_db)) -> dict:
 app.include_router(auth_router)
 app.include_router(administration_router)
 app.include_router(courses_router)
+app.include_router(invites_router)
 app.include_router(questions_router)
 app.include_router(assignments_router)
 app.include_router(sessions_router)

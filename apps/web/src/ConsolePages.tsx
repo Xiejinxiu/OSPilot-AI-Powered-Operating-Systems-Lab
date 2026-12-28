@@ -711,7 +711,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           <div className="adm-ledger-figure"><strong>{inactiveUsers}</strong><span>禁止登录</span></div>
         </div>
         <div className="adm-ledger-item">
-          <span className="adm-ledger-label">待修改初始密码</span>
+          <span className="adm-ledger-label">初始密码未修改</span>
           <div className="adm-ledger-figure"><strong>{pendingPassword}</strong><span>下次登录强制改密</span></div>
         </div>
       </section>
@@ -756,7 +756,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                 <th>姓名</th>
                 <th>角色</th>
                 <th>状态</th>
-                <th>首次改密</th>
+                <th>初始密码</th>
                 <th>创建时间</th>
                 <th>操作</th>
               </tr>
@@ -793,7 +793,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                     </div>
                   </td>
                   <td>
-                    {user.mustChangePassword ? <Tag tone="warning">待修改</Tag> : <Tag tone="info">否</Tag>}
+                    {user.mustChangePassword ? <Tag tone="warning">未修改</Tag> : <Tag tone="info">已修改</Tag>}
                   </td>
                   <td>{formatTime(user.createdAt)}</td>
                   <td>
@@ -945,6 +945,61 @@ type CourseTeacher = {
   systemRoles: string[];
 };
 
+type CourseInvite = {
+  id: string;
+  courseId: string;
+  createdByName: string | null;
+  createdAt: string;
+  expiresAt: string;
+  maxUses: number;
+  usedCount: number;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  status: "active" | "revoked" | "expired" | "exhausted";
+  inviteUrl?: string;
+};
+
+function inviteStatusText(status: string): string {
+  const labels: Record<string, string> = {
+    active: "有效",
+    revoked: "已撤销",
+    expired: "已过期",
+    exhausted: "已用完",
+  };
+  return labels[status] ?? status;
+}
+
+function inviteStatusTone(status: string): "info" | "success" | "warning" | "danger" | "primary" {
+  if (status === "active") return "success";
+  if (status === "expired" || status === "exhausted") return "warning";
+  if (status === "revoked") return "danger";
+  return "info";
+}
+
+async function copyText(value: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // fall through to the legacy path
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function rosterConflictText(reason: string): string {
   const labels: Record<string, string> = {
     existing_non_student_account: "账号已是教师/管理员等非学生角色",
@@ -982,6 +1037,11 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
   const [teachers, setTeachers] = useState<CourseTeacher[]>([]);
   const [teacherOptions, setTeacherOptions] = useState<AdminUser[]>([]);
   const [teacherUserId, setTeacherUserId] = useState("");
+  const [invites, setInvites] = useState<CourseInvite[]>([]);
+  const [inviteExpiresDays, setInviteExpiresDays] = useState(7);
+  const [inviteMaxUses, setInviteMaxUses] = useState(100);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [createdInviteUrl, setCreatedInviteUrl] = useState("");
 
   const loadCourses = async (selectId?: string) => {
     try {
@@ -1032,6 +1092,55 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
   }, [courses, keyword]);
   const paged = usePaged(filtered, 10);
   const selectedCourse = courses.find((course) => course.id === selectedId) ?? null;
+  const canManageSelectedCourse = Boolean(selectedCourse?.canImportRoster);
+
+  useEffect(() => {
+    setCreatedInviteUrl("");
+    if (!selectedId || !canManageSelectedCourse) {
+      setInvites([]);
+      return;
+    }
+    void loadInvites(selectedId);
+  }, [selectedId, canManageSelectedCourse]);
+
+  const createInvite = async () => {
+    if (!selectedId) return;
+    setInviteBusy(true);
+    setError("");
+    setNotice("");
+    setCreatedInviteUrl("");
+    try {
+      const created = await apiJson<CourseInvite>(`/courses/${selectedId}/invites`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expiresInDays: inviteExpiresDays, maxUses: inviteMaxUses }),
+      });
+      setCreatedInviteUrl(created.inviteUrl ?? "");
+      setNotice(`已生成课程邀请链接，有效期 ${inviteExpiresDays} 天，最多 ${inviteMaxUses} 人加入`);
+      await loadInvites(selectedId);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const revokeInvite = async (invite: CourseInvite) => {
+    if (!selectedId) return;
+    if (!window.confirm("撤销后该链接将无法继续加入课程，确定撤销？")) return;
+    setInviteBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(`/courses/${selectedId}/invites/${invite.id}/revoke`, { method: "POST" });
+      setNotice("邀请链接已撤销");
+      await loadInvites(selectedId);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setInviteBusy(false);
+    }
+  };
 
   const loadTeachers = async (courseId: string) => {
     if (!isAdmin || !courseId) {
@@ -1042,6 +1151,19 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
       const rows = await apiJson<CourseTeacher[]>(`/courses/${courseId}/teachers`);
       setTeachers(rows);
     } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const loadInvites = async (courseId: string) => {
+    if (!courseId) {
+      setInvites([]);
+      return;
+    }
+    try {
+      setInvites(await apiJson<CourseInvite[]>(`/courses/${courseId}/invites`));
+    } catch (e) {
+      setInvites([]);
       setError(errorText(e));
     }
   };
@@ -1394,7 +1516,7 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
                   <th>学号 / 用户名</th>
                   <th>姓名</th>
                   <th>课程角色</th>
-                  <th>首次改密</th>
+                  <th>初始密码</th>
                 </tr>
               </thead>
               <tbody>
@@ -1404,7 +1526,7 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
                     <td className="adm-mono">{row.username}</td>
                     <td>{row.displayName}</td>
                     <td><Tag tone="primary">{row.role === "student" ? "学生" : row.role}</Tag></td>
-                    <td>{row.mustChangePassword ? <Tag tone="warning">待修改</Tag> : <Tag tone="info">否</Tag>}</td>
+                    <td>{row.mustChangePassword ? <Tag tone="warning">未修改</Tag> : <Tag tone="info">已修改</Tag>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1415,6 +1537,123 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
           </div>
         </section>
       </div>
+
+      {selectedCourse && selectedCourse.canImportRoster && (
+        <section className="adm-surface">
+          <div className="adm-surface-head">
+            <div>
+              <h2>课程邀请 · {selectedCourse.code}</h2>
+              <span className="adm-surface-kicker">INVITES · 仅已有平台账号的学生可加入</span>
+            </div>
+          </div>
+          <div className="adm-surface-body">
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+                有效期
+                <select
+                  value={inviteExpiresDays}
+                  disabled={inviteBusy}
+                  onChange={(event) => setInviteExpiresDays(Number(event.target.value))}
+                >
+                  <option value={1}>1 天</option>
+                  <option value={3}>3 天</option>
+                  <option value={7}>7 天</option>
+                  <option value={14}>14 天</option>
+                  <option value={30}>30 天</option>
+                </select>
+              </label>
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+                最多加入人数
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={inviteMaxUses}
+                  disabled={inviteBusy}
+                  style={{ width: 84 }}
+                  onChange={(event) =>
+                    setInviteMaxUses(Math.max(1, Math.min(1000, Number(event.target.value) || 1)))
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                disabled={inviteBusy || selectedCourse.status !== "active"}
+                onClick={() => void createInvite()}
+              >
+                {inviteBusy ? "处理中…" : "生成邀请链接"}
+              </button>
+              {selectedCourse.status !== "active" && (
+                <span className="adm-subtle">课程启用后才能生成邀请链接</span>
+              )}
+            </div>
+            <p className="adm-subtle" style={{ marginTop: 0 }}>
+              学生打开链接后需要使用已有平台账号登录再加入课程；没有账号的学生会被拒绝，请先由管理员创建账号或通过名单导入。
+            </p>
+            {createdInviteUrl && (
+              <div className="adm-alert adm-alert-success" style={{ marginBottom: 12 }}>
+                <div style={{ marginBottom: 6 }}>
+                  邀请链接仅展示一次，请立即复制。拿到链接的学生登录后即可加入本课程。
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <code style={{ wordBreak: "break-all" }}>{createdInviteUrl}</code>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyText(createdInviteUrl);
+                      if (ok) setNotice("邀请链接已复制");
+                      else setError("复制失败，请手动选中链接复制");
+                    }}
+                  >
+                    复制链接
+                  </button>
+                </div>
+              </div>
+            )}
+            {invites.length === 0 ? (
+              <div className="adm-empty">该课程还没有邀请链接</div>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>状态</th>
+                    <th>使用人数</th>
+                    <th>有效期至</th>
+                    <th>创建人</th>
+                    <th>创建时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invites.map((invite) => (
+                    <tr key={invite.id}>
+                      <td><Tag tone={inviteStatusTone(invite.status)}>{inviteStatusText(invite.status)}</Tag></td>
+                      <td>{invite.usedCount} / {invite.maxUses}</td>
+                      <td>{formatTime(invite.expiresAt)}</td>
+                      <td>{invite.createdByName ?? "—"}</td>
+                      <td>{formatTime(invite.createdAt)}</td>
+                      <td>
+                        {invite.status === "active" ? (
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={inviteBusy}
+                            onClick={() => void revokeInvite(invite)}
+                          >
+                            撤销
+                          </button>
+                        ) : (
+                          <span className="adm-subtle">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+      )}
 
       {isAdmin && selectedCourse && (
         <section className="adm-surface">

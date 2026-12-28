@@ -482,7 +482,7 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
         assert existing.display_name == "Old Name"
         assert existing.must_change_password is False
 
-    # The first login with the generated password still forces a password change.
+    # The generated initial password is flagged as advisory, not a login wall.
     first_login = login(env, "S001", initial_password)
     assert first_login.status_code == 200
     assert first_login.json()["user"]["mustChangePassword"] is True
@@ -491,7 +491,7 @@ def test_roster_import_is_idempotent_and_links_existing_accounts(m02_env):
             "/api/v1/courses",
             headers=bearer(first_login.json()["accessToken"]),
         ).status_code
-        == 403
+        == 200
     )
 
     # Re-importing the same CSV creates no accounts, roles or enrollments.

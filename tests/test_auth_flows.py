@@ -653,7 +653,7 @@ def test_terminal_authorization_is_bound_to_current_auth_session(auth_env, monke
     assert enter.status_code == 401
 
 
-def test_forced_password_change_then_change_password_flow(auth_env):
+def test_initial_password_is_advisory_and_self_change_password_flow(auth_env):
     make_user(auth_env, "student1", must_change=True)
     first = login(auth_env, "student1")
     assert first.status_code == 200
@@ -661,11 +661,11 @@ def test_forced_password_change_then_change_password_flow(auth_env):
     access0 = first.json()["accessToken"]
     refresh0 = refresh_cookie(auth_env)
 
-    blocked = auth_env.client.get(
+    # Initial-password accounts are reminded in the UI but never blocked.
+    allowed = auth_env.client.get(
         "/api/v1/courses", headers={"Authorization": f"Bearer {access0}"}
     )
-    assert blocked.status_code == 403
-    assert blocked.json()["detail"] == "password_change_required"
+    assert allowed.status_code == 200
     assert get_me(auth_env, access0).status_code == 200
 
     wrong_old = auth_env.client.post(
@@ -681,6 +681,20 @@ def test_forced_password_change_then_change_password_flow(auth_env):
         json={"oldPassword": PASSWORD, "newPassword": "short"},
     )
     assert too_short.status_code == 400
+
+    unchanged = auth_env.client.post(
+        "/api/v1/auth/change-password",
+        headers={"Authorization": f"Bearer {access0}"},
+        json={"oldPassword": PASSWORD, "newPassword": PASSWORD},
+    )
+    assert unchanged.status_code == 400
+
+    blank = auth_env.client.post(
+        "/api/v1/auth/change-password",
+        headers={"Authorization": f"Bearer {access0}"},
+        json={"oldPassword": PASSWORD, "newPassword": " " * 8},
+    )
+    assert blank.status_code == 400
 
     changed = auth_env.client.post(
         "/api/v1/auth/change-password",

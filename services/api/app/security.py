@@ -191,12 +191,9 @@ def get_current_user(
     # Session routes bind terminal tickets/cookies to the browser AuthSession.
     request.state.access_jti = str(jti)
     request.state.auth_session_id = getattr(session, "id", None)
-    if user.must_change_password and request.url.path not in {
-        "/api/v1/me",
-        "/api/v1/auth/change-password",
-        "/api/v1/auth/logout",
-    }:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="password_change_required")
+    # ``must_change_password`` is advisory only: accounts created or reset by
+    # staff are reminded to change their initial password, but are not blocked
+    # from using the platform.
     return user
 
 

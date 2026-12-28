@@ -3,6 +3,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import jwt
 from argon2 import PasswordHasher
@@ -18,6 +19,9 @@ from .models import AuthSession, Role, User, UserRole
 settings = get_settings()
 ph = PasswordHasher()
 bearer = HTTPBearer(auto_error=False)
+# Verified for unknown usernames so the login endpoint performs the same
+# expensive password check whether the account exists or not.
+DUMMY_PASSWORD_HASH = ph.hash(secrets.token_urlsafe(24))
 
 
 def hash_password(password: str) -> str:
@@ -81,26 +85,43 @@ def require_trusted_browser_origin(request: Request) -> None:
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="untrusted origin")
 
 
-def create_access_token(user_id: str, roles: list[str], jti: str | None = None) -> str:
-    now = datetime.now(timezone.utc)
+def create_access_token(
+    user_id: str,
+    roles: list[str],
+    jti: str | None = None,
+    issued_at: datetime | None = None,
+    expires_at: datetime | None = None,
+) -> str:
+    now = issued_at or datetime.now(timezone.utc)
+    expires = expires_at or (now + timedelta(minutes=settings.access_token_minutes))
     payload = {
         "sub": user_id,
         "roles": roles,
         "type": "access",
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=settings.access_token_minutes)).timestamp()),
+        "exp": int(expires.timestamp()),
         "jti": jti or secrets.token_urlsafe(16),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def create_terminal_cookie(session_id: str, user_id: str, generation: int, session_epoch: int = 0) -> str:
+def create_terminal_cookie(
+    session_id: str,
+    user_id: str,
+    generation: int,
+    session_epoch: int = 0,
+    *,
+    auth_jti: str,
+) -> str:
+    if not auth_jti:
+        raise ValueError("auth_jti is required")
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "sid": session_id,
         "gen": generation,
         "epoch": int(session_epoch),
+        "ajti": auth_jti,
         "type": "terminal",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=8)).timestamp()),
@@ -143,7 +164,13 @@ def get_current_user(
     payload = decode_jwt(credentials.credentials)
     if payload.get("type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token type")
-    user = db.get(User, payload.get("sub"))
+    try:
+        subject = UUID(str(payload.get("sub")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token subject"
+        ) from exc
+    user = db.get(User, subject)
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user inactive")
     jti = payload.get("jti")
@@ -161,6 +188,9 @@ def get_current_user(
     )
     if session is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="access session revoked")
+    # Session routes bind terminal tickets/cookies to the browser AuthSession.
+    request.state.access_jti = str(jti)
+    request.state.auth_session_id = getattr(session, "id", None)
     if user.must_change_password and request.url.path not in {
         "/api/v1/me",
         "/api/v1/auth/change-password",
@@ -168,6 +198,42 @@ def get_current_user(
     }:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="password_change_required")
     return user
+
+
+def lock_user(db: Session, user_id) -> User | None:
+    """Lock one user's auth-state row first and return fresh committed state.
+
+    Login, reset-password and admin user updates already take the same
+    ``users`` row lock.  Refresh, logout, logout-all, change-password and
+    terminal launch use this helper so every mutation that can change a
+    user's authentication state is serialized per account before it touches
+    refresh tokens / AuthSessions.  The lock is what makes the 15-second
+    grace period, full revocation and epoch bump atomic.
+    """
+
+    return db.get(User, user_id, with_for_update=True, populate_existing=True)
+
+
+def get_active_auth_session(
+    db: Session,
+    user_id,
+    jti: str,
+    *,
+    now: datetime | None = None,
+) -> AuthSession | None:
+    """Return an unrevoked, unexpired AuthSession for this user and jti."""
+
+    current = now or datetime.now(timezone.utc)
+    return (
+        db.query(AuthSession)
+        .filter(
+            AuthSession.jti == str(jti),
+            AuthSession.user_id == user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > current,
+        )
+        .first()
+    )
 
 
 def require_roles(*allowed: str):

@@ -66,6 +66,10 @@ def _replace_user_roles(db: Session, user: User, codes: set[str]) -> None:
             db.delete(row)
     for role_id in role_ids - existing_ids:
         db.add(UserRole(user_id=user.id, role_id=role_id))
+    # Sessions run with autoflush disabled.  Flush here so callers that build
+    # the response or audit diff immediately after a role update see the new
+    # relation instead of the pre-update snapshot.
+    db.flush()
 
 
 def _env_profile_view(profile: EnvironmentProfile) -> dict:

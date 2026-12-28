@@ -78,6 +78,21 @@ def stop_sandbox(session_id: str, node_id: str = "A") -> dict:
     return _request("POST", f"/v1/sandboxes/{session_id}/stop", timeout=60.0, node_id=node_id)
 
 
+def disconnect_sandbox(
+    session_id: str, node_id: str = "A", auth_jti: str | None = None
+) -> dict:
+    payload: dict = {}
+    if auth_jti:
+        payload["auth_jti"] = auth_jti
+    return _request(
+        "POST",
+        f"/v1/sandboxes/{session_id}/disconnect",
+        json=payload,
+        timeout=30.0,
+        node_id=node_id,
+    )
+
+
 def health_sandbox(session_id: str, node_id: str = "A") -> dict:
     return _request("GET", f"/v1/sandboxes/{session_id}/health", timeout=15.0, node_id=node_id)
 

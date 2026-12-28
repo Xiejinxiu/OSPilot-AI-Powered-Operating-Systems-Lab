@@ -64,6 +64,9 @@ class _LoginQuery:
     def filter(self, *args, **kwargs):
         return self
 
+    def with_for_update(self):
+        return self
+
     def first(self):
         return self.user
 

@@ -40,7 +40,7 @@ from ...shared.audit import audit
 from ...shared.time import iso, now_utc
 from ...state_rules import run_belongs_to_current_version
 from ..assignments.rules import build_rubric_snapshot
-from ..courses.service import course_roles
+from ..courses.service import can_student_access_course
 from .schemas import GradeAdjustmentCreateRequest, ManualRegradeRequest
 from .service import (
     build_course_gradebook,
@@ -338,7 +338,7 @@ def my_course_grade(
     course = db.get(Course, course_id)
     if not course:
         raise HTTPException(status_code=404, detail="course not found")
-    if not course_roles(db, user.id, course.id):
+    if not can_student_access_course(db, user, course):
         raise HTTPException(status_code=403, detail="not enrolled")
     book = build_course_gradebook(db, course.id, only_user_id=user.id, student_visible=True)
     if not book["students"]:

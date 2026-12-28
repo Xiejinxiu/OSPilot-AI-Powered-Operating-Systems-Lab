@@ -51,7 +51,7 @@ type PageKey =
 
 type ConsoleRoute = { page: PageKey; id?: string; path: string };
 
-type MenuItem = { page: PageKey; path: string; label: string };
+type MenuItem = { page: PageKey; path: string; label: string; adminOnly?: boolean };
 type MenuGroup = {
   key: string;
   title: string;
@@ -60,20 +60,19 @@ type MenuGroup = {
   items: MenuItem[];
 };
 
-const ADMIN_PAGES = new Set<PageKey>(["users", "courses", "config", "profiles", "nodes"]);
+const ADMIN_PAGES = new Set<PageKey>(["users", "config", "profiles", "nodes"]);
 
 const MENU_GROUPS: MenuGroup[] = [
   {
     key: "general",
     title: "常用设置",
     icon: "settings",
-    adminOnly: true,
     items: [
-      { page: "users", path: "/admin/users", label: "用户管理" },
+      { page: "users", path: "/admin/users", label: "用户管理", adminOnly: true },
       { page: "courses", path: "/admin/courses", label: "课程管理" },
-      { page: "config", path: "/admin/config", label: "系统配置" },
-      { page: "profiles", path: "/admin/profiles", label: "环境档案" },
-      { page: "nodes", path: "/admin/nodes", label: "判题服务器" },
+      { page: "config", path: "/admin/config", label: "系统配置", adminOnly: true },
+      { page: "profiles", path: "/admin/profiles", label: "环境档案", adminOnly: true },
+      { page: "nodes", path: "/admin/nodes", label: "判题服务器", adminOnly: true },
     ],
   },
   {
@@ -265,7 +264,7 @@ export default function ConsoleApp({
       case "users":
         return <UsersPage currentUserId={user.id} />;
       case "courses":
-        return <CoursesPage />;
+        return <CoursesPage isAdmin={isAdmin} />;
       case "config":
         return <ConfigPage />;
       case "profiles":
@@ -334,16 +333,18 @@ export default function ConsoleApp({
                 />
               </button>
               {openGroups[group.key] &&
-                group.items.map((item) => (
-                  <button
-                    type="button"
-                    key={item.path}
-                    className={`adm-menu-item sub${activePage === item.page ? " active" : ""}`}
-                    onClick={() => navigate(item.path)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+                group.items
+                  .filter((item) => !item.adminOnly || isAdmin)
+                  .map((item) => (
+                    <button
+                      type="button"
+                      key={item.path}
+                      className={`adm-menu-item sub${activePage === item.page ? " active" : ""}`}
+                      onClick={() => navigate(item.path)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
             </div>
           ))}
         </nav>

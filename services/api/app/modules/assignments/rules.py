@@ -9,17 +9,19 @@ from ...models import (
     Assignment,
     AssignmentQuestion,
     AssignmentQuestionVersion,
+    Course,
     QuestionVersion,
     User,
 )
 from ...shared.time import as_utc, now_utc
-from ..courses.service import course_roles
+from ..courses.service import can_student_access_course
 
 
 def assignment_visible_to_student(db: Session, user: User, assignment: Assignment) -> bool:
     if assignment.status != "published":
         return False
-    if not course_roles(db, user.id, assignment.course_id):
+    course = db.get(Course, assignment.course_id)
+    if not course or not can_student_access_course(db, user, course):
         return False
     now = now_utc()
     if assignment.opens_at and now < as_utc(assignment.opens_at):

@@ -24,6 +24,7 @@ from docker.errors import DockerException, NotFound
 
 from capacity import build_capacity_payload
 from snapshot import InvalidSnapshotError, capture_snapshot_window
+from ws_registry import WebSocketRegistry
 from docker.types import Ulimit
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
@@ -81,6 +82,7 @@ UUID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
 IMAGE_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 IDE_LOCK = threading.Lock()
 SNAPSHOT_LOCK = threading.Lock()
+WS_REGISTRY = WebSocketRegistry()
 
 
 def normalize_image_digest(value: str) -> str:
@@ -144,6 +146,12 @@ class GoldenRequest(BaseModel):
     max_score: int = 100
     params_seed: str = ""
     toolchain_image: str = ""
+
+
+class DisconnectRequest(BaseModel):
+    # Empty/omitted means every proxied socket of the sandbox (logout-all,
+    # password reset, node teardown).  A jti limits it to one AuthSession.
+    auth_jti: Optional[str] = Field(default=None, max_length=128)
 
 
 def require_token(x_agent_token: Optional[str] = Header(default=None, alias="X-Agent-Token")):
@@ -896,6 +904,15 @@ def stop_sandbox(session_id: str) -> dict:
     return {"status": "stopped"}
 
 
+@app.post("/v1/sandboxes/{session_id}/disconnect", dependencies=[Depends(require_token)])
+async def disconnect_sandbox(session_id: str, payload: DisconnectRequest | None = None) -> dict:
+    """Close active proxied WebSockets for a sandbox (optionally one AuthSession)."""
+    sid = validate_uuid(session_id, "session_id")
+    auth_jti = ((payload.auth_jti if payload is not None else None) or "").strip() or None
+    closed = await WS_REGISTRY.disconnect(sid, auth_jti)
+    return {"closed": closed}
+
+
 @app.get("/v1/sandboxes/{session_id}/health", dependencies=[Depends(require_token)])
 def sandbox_health(session_id: str) -> dict:
     sid = validate_uuid(session_id, "session_id")
@@ -939,6 +956,7 @@ async def terminal_http(session_id: str, request: Request, path: str = ""):
         "authorization",
         "cookie",
         "accept-encoding",
+        "x-auth-session-jti",
     }
     for key, value in request.headers.items():
         if key.lower() not in skip:
@@ -990,6 +1008,10 @@ async def terminal_ws(websocket: WebSocket, session_id: str):
     except HTTPException:
         await websocket.close(code=1011)
         return
+    auth_jti = (websocket.headers.get("x-auth-session-jti") or "").strip()
+    if not auth_jti:
+        await websocket.close(code=1008)
+        return
     mark_activity(sid)
     container = get_sandbox_container(sid)
     if container is None:
@@ -1004,6 +1026,7 @@ async def terminal_ws(websocket: WebSocket, session_id: str):
     target = f"ws://{host_ip}:{host_port}{websocket.url.path}"
     if websocket.url.query:
         target += "?" + websocket.url.query
+    WS_REGISTRY.register(sid, auth_jti, websocket)
     try:
         async with websockets.connect(target, subprotocols=requested or None, max_size=None) as upstream:
             await websocket.accept(subprotocol=upstream.subprotocol)
@@ -1044,6 +1067,8 @@ async def terminal_ws(websocket: WebSocket, session_id: str):
             await websocket.close(code=1011)
         except Exception:
             pass
+    finally:
+        WS_REGISTRY.unregister(sid, auth_jti, websocket)
 
 
 def _run_grade_container(
@@ -1367,6 +1392,7 @@ async def ide_http(session_id: str, request: Request, path: str = ""):
         # code-server process.  The terminal proxy strips them as well.
         "cookie",
         "authorization",
+        "x-auth-session-jti",
     }
     for key, value in request.headers.items():
         if key.lower() not in skip:
@@ -1417,6 +1443,10 @@ async def ide_ws(websocket: WebSocket, session_id: str, path: str = ""):
     except HTTPException:
         await websocket.close(code=1011)
         return
+    auth_jti = (websocket.headers.get("x-auth-session-jti") or "").strip()
+    if not auth_jti:
+        await websocket.close(code=1008)
+        return
     mark_activity(sid)
     container = get_sandbox_container(sid)
     if container is None:
@@ -1437,6 +1467,7 @@ async def ide_ws(websocket: WebSocket, session_id: str, path: str = ""):
     target = f"ws://{host_ip}:{host_port}{upstream_path}"
     if websocket.url.query:
         target += "?" + websocket.url.query
+    WS_REGISTRY.register(sid, auth_jti, websocket)
     try:
         async with websockets.connect(target, subprotocols=requested or None, max_size=None) as upstream:
             await websocket.accept(subprotocol=upstream.subprotocol)
@@ -1477,3 +1508,5 @@ async def ide_ws(websocket: WebSocket, session_id: str, path: str = ""):
             await websocket.close(code=1011)
         except Exception:
             pass
+    finally:
+        WS_REGISTRY.unregister(sid, auth_jti, websocket)

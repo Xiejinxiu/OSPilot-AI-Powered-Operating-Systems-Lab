@@ -25,6 +25,38 @@ jobs:
         working-directory: apps/web
         run: npm ci && npm run build
 
+  postgres-concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+        env:
+          POSTGRES_USER: ospilot
+          POSTGRES_PASSWORD: ospilot
+          POSTGRES_DB: ospilot_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ospilot -d ospilot_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg2://ospilot:ospilot@127.0.0.1:5432/ospilot_test
+      # A missing/unreachable PostgreSQL must fail this job, never silently
+      # skip the concurrency coverage.
+      REQUIRE_POSTGRES_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python deps
+        run: python -m pip install -r services/api/requirements.txt -r services/agent/requirements.txt -r requirements-dev.txt
+      - name: Run PostgreSQL concurrency tests
+        run: pytest -q -m postgres
+
   grader-container:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -26,6 +26,8 @@ from ...infrastructure.agent_client import (
 from ...models import (
     Assignment,
     AssignmentQuestion,
+    AuthSession,
+    Course,
     LabSession,
     SessionProcess,
     User,
@@ -42,7 +44,7 @@ from ...security import (
 from ...shared.audit import audit
 from ...shared.time import as_utc, iso, now_utc
 from ..assignments.rules import current_aqv
-from ..courses.service import course_roles
+from ..courses.service import require_course_activity
 from .constants import TERMINAL_READY_STATES
 from .schemas import SessionRequest, WorkspaceFileWriteRequest, WorkspaceRunRequest
 from .service import launch_or_resume_session, session_view
@@ -52,9 +54,17 @@ settings = get_settings()
 router = APIRouter()
 
 
+def _request_auth_jti(request: Request) -> str:
+    jti = getattr(request.state, "access_jti", None)
+    if not jti:
+        raise HTTPException(status_code=401, detail="authentication required")
+    return str(jti)
+
+
 @router.post("/api/v1/assignment-questions/{aq_id}/sessions")
 def create_session(
     aq_id: uuid.UUID,
+    request: Request,
     payload: SessionRequest | None = None,
     user: User = Depends(require_roles("student")),
     db: Session = Depends(get_db),
@@ -66,12 +76,13 @@ def create_session(
     a = db.get(Assignment, aq.assignment_id)
     if not a or a.status != "published":
         raise HTTPException(status_code=404, detail="assignment not found")
-    if not course_roles(db, user.id, a.course_id):
-        raise HTTPException(status_code=403, detail="not enrolled")
+    require_course_activity(db, user, db.get(Course, a.course_id))
     aqv = current_aqv(db, aq)
     if not aqv:
         raise HTTPException(status_code=409, detail="assignment question has no published version")
-    return launch_or_resume_session(db, user, aq, aqv, a, payload.mode, payload.gdb)
+    return launch_or_resume_session(
+        db, user, aq, aqv, a, payload.mode, payload.gdb, auth_jti=_request_auth_jti(request)
+    )
 
 
 @router.get("/api/v1/sessions/{session_id}")
@@ -271,6 +282,7 @@ def list_session_processes(
 @router.post("/api/v1/sessions/{session_id}/resume")
 def resume_session(
     session_id: uuid.UUID,
+    request: Request,
     user: User = Depends(require_roles("student")),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -283,10 +295,20 @@ def resume_session(
     a = db.get(Assignment, session.assignment_id)
     if not aq or not a or a.status != "published":
         raise HTTPException(status_code=404, detail="assignment not found")
+    require_course_activity(db, user, db.get(Course, a.course_id))
     aqv = current_aqv(db, aq)
     if not aqv:
         raise HTTPException(status_code=409, detail="assignment question has no published version")
-    return launch_or_resume_session(db, user, aq, aqv, a, session.mode, session.gdb_enabled)
+    return launch_or_resume_session(
+        db,
+        user,
+        aq,
+        aqv,
+        a,
+        session.mode,
+        session.gdb_enabled,
+        auth_jti=_request_auth_jti(request),
+    )
 
 
 @router.delete("/api/v1/sessions/{session_id}")
@@ -327,8 +349,28 @@ def enter_terminal(sessionId: uuid.UUID, ticket: str, db: Session = Depends(get_
     user = db.get(User, session.user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="user inactive")
-    if not ticket.startswith(f"{int(user.session_epoch or 0)}."):
+    parts = ticket.split(".", 2)
+    if len(parts) != 3 or parts[1] == "":
         raise HTTPException(status_code=401, detail="ticket revoked")
+    if parts[0] != str(int(user.session_epoch or 0)):
+        raise HTTPException(status_code=401, detail="ticket revoked")
+    auth_jti = parts[1]
+    auth_session = (
+        db.query(AuthSession)
+        .filter(
+            AuthSession.jti == auth_jti,
+            AuthSession.user_id == session.user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > now,
+        )
+        .first()
+    )
+    if (
+        auth_session is None
+        or auth_session.revoked_at is not None
+        or as_utc(auth_session.expires_at) <= now
+    ):
+        raise HTTPException(status_code=401, detail="ticket auth session revoked")
     session.terminal_ticket_consumed_at = now
     session.updated_at = now
     db.commit()
@@ -337,7 +379,11 @@ def enter_terminal(sessionId: uuid.UUID, ticket: str, db: Session = Depends(get_
     response.set_cookie(
         key=settings.terminal_cookie_name,
         value=create_terminal_cookie(
-            str(session.id), str(session.user_id), session.generation, int(user.session_epoch or 0)
+            str(session.id),
+            str(session.user_id),
+            session.generation,
+            int(user.session_epoch or 0),
+            auth_jti=auth_jti,
         ),
         httponly=True,
         secure=settings.cookie_secure,
@@ -374,7 +420,11 @@ def terminal_auth(
     sid_text = original_uri.split(marker, 1)[1].split("/", 1)[0]
     if sid_text != payload.get("sid"):
         return JSONResponse(status_code=401, content={"detail": "session mismatch"})
-    session = db.get(LabSession, payload.get("sid"))
+    try:
+        session_id = uuid.UUID(str(payload.get("sid")))
+    except (TypeError, ValueError):
+        return JSONResponse(status_code=401, content={"detail": "invalid session id"})
+    session = db.get(LabSession, session_id)
     if not session or session.status not in TERMINAL_READY_STATES or str(session.user_id) != payload.get("sub"):
         return JSONResponse(status_code=401, content={"detail": "session unavailable"})
     if session.mode != expected_mode:
@@ -386,11 +436,33 @@ def terminal_auth(
         return JSONResponse(status_code=401, content={"detail": "user inactive"})
     if int(payload.get("epoch", 0)) != int(user.session_epoch or 0):
         return JSONResponse(status_code=401, content={"detail": "session epoch revoked"})
+    auth_jti = payload.get("ajti")
+    if not auth_jti:
+        return JSONResponse(status_code=401, content={"detail": "terminal session not bound"})
     now = now_utc()
+    auth_session = (
+        db.query(AuthSession)
+        .filter(
+            AuthSession.jti == str(auth_jti),
+            AuthSession.user_id == session.user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > now,
+        )
+        .first()
+    )
+    if (
+        auth_session is None
+        or auth_session.revoked_at is not None
+        or as_utc(auth_session.expires_at) <= now
+    ):
+        return JSONResponse(status_code=401, content={"detail": "terminal auth session revoked"})
     if not session.updated_at or now - as_utc(session.updated_at) >= timedelta(seconds=60):
         session.updated_at = now
         db.commit()
     upstream = settings.agent_upstream_a
     if session.node_id == "B" and settings.agent_upstream_b:
         upstream = settings.agent_upstream_b
-    return Response(status_code=204, headers={"X-Agent-Upstream": upstream})
+    return Response(
+        status_code=204,
+        headers={"X-Agent-Upstream": upstream, "X-Auth-Session-Jti": str(auth_jti)},
+    )

@@ -39,11 +39,15 @@ def ensure_user(db, username: str, display_name: str, password: str, must_change
 def ensure_role_for_user(db, user: User, role: Role) -> None:
     if not db.query(UserRole).filter(UserRole.user_id == user.id, UserRole.role_id == role.id).first():
         db.add(UserRole(user_id=user.id, role_id=role.id))
+        # Autoflush is disabled; persist the relation before another bootstrap
+        # helper checks for the same (user, role) pair in this transaction.
+        db.flush()
 
 
 def ensure_enrollment(db, course: Course, user: User, role: str) -> None:
     if not db.query(Enrollment).filter(Enrollment.course_id == course.id, Enrollment.user_id == user.id).first():
         db.add(Enrollment(course_id=course.id, user_id=user.id, role=role))
+        db.flush()
 
 
 def main() -> None:
@@ -70,7 +74,7 @@ def main() -> None:
 
         course = db.query(Course).filter(Course.code == course_code).first()
         if course is None:
-            course = Course(code=course_code, title=course_title)
+            course = Course(code=course_code, title=course_title, status="draft")
             db.add(course)
             db.flush()
         ensure_enrollment(db, course, teacher, "teacher")

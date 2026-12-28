@@ -35,7 +35,12 @@ from ...shared.time import (
     normalize_dt,
     now_utc,
 )
-from ..courses.service import can_view_course_data, course_roles
+from ..courses.service import (
+    can_student_access_course,
+    can_view_course_data,
+    course_roles,
+    require_course_content_editable,
+)
 from ..grading.service import get_latest_run
 from ..sessions.service import invalidate_question_sessions
 from .rules import assignment_visible_to_student, current_aqv
@@ -63,13 +68,17 @@ def list_assignments(user: User = Depends(get_current_user), db: Session = Depen
         .all()
     )
     out = []
+    roles = current_role_set(db, user.id)
     for a in rows:
-        if "student" in current_role_set(db, user.id):
-            if not course_roles(db, user.id, a.course_id):
+        if roles & {"teacher", "admin"}:
+            pass
+        elif "student" in roles:
+            course = db.get(Course, a.course_id)
+            if not course or not can_student_access_course(db, user, course):
                 continue
             if a.opens_at and now < as_utc(a.opens_at):
                 continue
-        elif not (current_role_set(db, user.id) & {"teacher", "admin"}):
+        else:
             continue
         out.append(
             {
@@ -95,10 +104,12 @@ def assignment_detail(
     if not a:
         raise HTTPException(status_code=404, detail="assignment not found")
     roles = current_role_set(db, user.id)
-    if "student" in roles:
+    if roles & {"teacher", "admin"}:
+        pass
+    elif "student" in roles:
         if not assignment_visible_to_student(db, user, a):
             raise HTTPException(status_code=403, detail="assignment not visible")
-    elif not (roles & {"teacher", "admin"}):
+    else:
         raise HTTPException(status_code=403, detail="forbidden")
     aqs = (
         db.query(AssignmentQuestion)
@@ -293,6 +304,7 @@ def create_assignment(
     course = db.get(Course, payload.course_id)
     if not course:
         raise HTTPException(status_code=404, detail="course not found")
+    require_course_content_editable(course)
     title = payload.title.strip()
     if not title or len(title) > 256:
         raise HTTPException(status_code=400, detail="title is required and must be <= 256 chars")
@@ -389,6 +401,10 @@ def update_assignment_schedule(
     assignment = db.get(Assignment, assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="assignment not found")
+    course = db.get(Course, assignment.course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    require_course_content_editable(course)
     provided = payload.model_fields_set & {"opens_at", "due_at"}
     if not provided:
         raise HTTPException(status_code=400, detail="opensAt or dueAt is required")
@@ -438,6 +454,10 @@ def update_assignment_question(
     assignment = db.get(Assignment, assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="assignment not found")
+    course = db.get(Course, assignment.course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    require_course_content_editable(course)
     if assignment.status not in ("draft", "published"):
         raise HTTPException(status_code=409, detail="assignment is not editable")
     # Serialize with worker result commits: a run of an old version must not
@@ -719,6 +739,10 @@ def add_assignment_question(
     assignment = db.get(Assignment, assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="assignment not found")
+    course = db.get(Course, assignment.course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    require_course_content_editable(course)
     if assignment.status not in ("draft", "published"):
         raise HTTPException(status_code=409, detail="assignment is not editable")
     if payload.question_id is None and payload.question_version_id is None:
@@ -819,6 +843,10 @@ def archive_assignment_question(
     assignment = db.get(Assignment, assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="assignment not found")
+    course = db.get(Course, assignment.course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    require_course_content_editable(course)
     aq = db.get(AssignmentQuestion, aq_id)
     if not aq or aq.assignment_id != assignment.id:
         raise HTTPException(status_code=404, detail="assignment question not found")
@@ -850,6 +878,10 @@ def publish_assignment(
     assignment = db.get(Assignment, assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="assignment not found")
+    course = db.get(Course, assignment.course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="course not found")
+    require_course_content_editable(course)
     if assignment.status == "published":
         return teacher_assignment_detail(assignment_id, user, db)
     if assignment.status != "draft":

@@ -72,6 +72,14 @@ class QuestionMetadataUpdateRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class QuestionBulkMetadataRequest(BaseModel):
+    question_ids: list[uuid.UUID] = Field(alias="questionIds", min_length=1, max_length=500)
+    category_id: Optional[uuid.UUID] = Field(default=None, alias="categoryId")
+    tags: Optional[list[str]] = None
+    tag_mode: str = Field(default="add", alias="tagMode", pattern="^(add|remove|replace)$")
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class QuestionCategoryCreateRequest(BaseModel):
     code: Optional[str] = Field(default=None, pattern="^[a-z0-9][a-z0-9_-]{0,63}$")
     name: str = Field(min_length=1, max_length=128)

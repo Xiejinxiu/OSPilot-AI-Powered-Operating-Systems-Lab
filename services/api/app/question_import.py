@@ -541,6 +541,80 @@ def _set_question_tags(db: Session, question: Question, tags: list[tuple[str, st
             db.add(QuestionTagLink(question_id=question.id, tag_id=tag.id))
 
 
+def preview_question_batch(db: Session, content: bytes, replace_draft: bool = False) -> dict:
+    """Validate an uploaded zip and report what importing it would do.
+
+    Performs the same zip/schema/conflict checks as ``import_question_batch``
+    without writing to the database or copying any files.
+    """
+    if not content:
+        raise HTTPException(status_code=400, detail="uploaded file is empty")
+    if len(content) > MAX_IMPORT_BYTES:
+        raise HTTPException(status_code=413, detail="uploaded file is too large")
+    data_root = Path(settings.data_root)
+    imports_root = data_root / "imports"
+    imports_root.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix="preview-", dir=str(imports_root)))
+    labs_root = Path(settings.labs_root)
+    try:
+        _extract_zip(content, staging)
+        package_roots = _discover_packages(staging)
+        profile_map = active_profile_map(db)
+        allowed_profiles = set(profile_map)
+        seen_packages: set[tuple[str, int]] = set()
+        packages: list[dict] = []
+        summary = {"total": 0, "create": 0, "replaceDraft": 0, "exists": 0, "conflict": 0, "error": 0}
+        for package_root in package_roots:
+            rel = package_root.relative_to(staging).as_posix() or "."
+            summary["total"] += 1
+            try:
+                item = _prepare_package(package_root, allowed_env_profiles=allowed_profiles)
+            except HTTPException as exc:
+                summary["error"] += 1
+                packages.append({"package": rel, "action": "error", "error": str(exc.detail)})
+                continue
+            key = (item["question_id"], item["version"])
+            base = {
+                "package": rel,
+                "question": item["question_id"],
+                "version": item["version"],
+                "title": item["title"],
+                "maxScore": item["max_score"],
+                "category": item["category_code"],
+                "categoryName": item["category_name"],
+                "tags": [name for _code, name in item.get("tags", [])],
+                "sampleCount": len(item["samples"]),
+                "validationCount": len(item["validations"]),
+                "contentHash": item["package_hash"],
+            }
+            if key in seen_packages:
+                summary["error"] += 1
+                packages.append({**base, "action": "error", "error": f"duplicate package in batch: {key[0]} v{key[1]}"})
+                continue
+            seen_packages.add(key)
+            question = db.query(Question).filter(Question.slug == item["question_id"]).first()
+            existing = _existing_version(db, question, item["version"])
+            if existing is None:
+                summary["create"] += 1
+                packages.append({**base, "action": "create", "status": "draft", "message": "将新建草稿版本"})
+                continue
+            existing_lab = Path(existing.package_path) if existing.package_path else labs_root / str(existing.id)
+            different = not existing_lab.is_dir() or _package_hash(existing_lab) != item["package_hash"]
+            if not different:
+                summary["exists"] += 1
+                packages.append({**base, "action": "exists", "status": existing.status, "questionId": str(question.id) if question else None, "questionVersionId": str(existing.id), "message": "相同版本已存在，将幂等跳过"})
+            elif replace_draft and existing.status == "draft":
+                summary["replaceDraft"] += 1
+                packages.append({**base, "action": "replace_draft", "status": existing.status, "questionId": str(question.id) if question else None, "questionVersionId": str(existing.id), "message": "将覆盖同名草稿版本"})
+            else:
+                summary["conflict"] += 1
+                packages.append({**base, "action": "conflict", "status": existing.status, "questionId": str(question.id) if question else None, "questionVersionId": str(existing.id), "error": f"题目 {key[0]} v{key[1]} 已存在且内容不同；只有草稿可在勾选“覆盖同版本草稿”时替换"})
+        valid = summary["conflict"] == 0 and summary["error"] == 0
+        return {"valid": valid, "packages": packages, "summary": summary}
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def import_question_batch(
     db: Session, actor_id: uuid.UUID, content: bytes, publish: bool = True, replace_draft: bool = False
 ) -> list[dict]:

@@ -1965,6 +1965,13 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkCategoryId, setBulkCategoryId] = useState("");
+  const [bulkTagMode, setBulkTagMode] = useState<"add" | "remove" | "replace">("add");
+  const [bulkTagCodes, setBulkTagCodes] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState("");
+  const [bulkNotice, setBulkNotice] = useState("");
 
   const load = async () => {
     setError("");
@@ -2070,6 +2077,72 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
   }, [questions]);
 
   const hasFilter = Boolean(selectedCategory || selectedTag);
+  const pageIds = paged.pageRows.map((question) => question.id);
+  const pageAllSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+
+  const toggleQuestionSelection = (questionId: string) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(questionId)) next.delete(questionId);
+      else next.add(questionId);
+      return next;
+    });
+  };
+
+  const togglePageSelection = () => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (pageAllSelected) pageIds.forEach((id) => next.delete(id));
+      else pageIds.forEach((id) => next.add(id));
+      return next;
+    });
+  };
+
+  const selectAllFiltered = () => {
+    setSelectedIds(new Set(filtered.map((question) => question.id)));
+  };
+
+  const clearSelection = () => setSelectedIds(new Set());
+
+  const toggleBulkTag = (code: string) => {
+    setBulkTagCodes((previous) =>
+      previous.includes(code) ? previous.filter((item) => item !== code) : [...previous, code],
+    );
+  };
+
+  const applyBulkMetadata = async () => {
+    if (selectedIds.size === 0) return;
+    if (!bulkCategoryId && bulkTagCodes.length === 0) {
+      setBulkError("请选择要修改的目录或标签");
+      return;
+    }
+    setBulkBusy(true);
+    setBulkError("");
+    setBulkNotice("");
+    setError("");
+    try {
+      const result = await apiJson<{ updated: number }>("/teacher/questions/bulk-metadata", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionIds: Array.from(selectedIds),
+          categoryId: bulkCategoryId || undefined,
+          tags: bulkTagCodes.length > 0 ? bulkTagCodes : undefined,
+          tagMode: bulkTagMode,
+        }),
+      });
+      clearSelection();
+      setBulkCategoryId("");
+      setBulkTagCodes([]);
+      setBulkTagMode("add");
+      setBulkNotice(`已批量更新 ${result.updated} 道题目的目录/标签`);
+      await load();
+    } catch (e) {
+      setBulkError(errorText(e));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   return (
     <div className="adm-bank-page">
@@ -2237,6 +2310,73 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
             </div>
           </div>
 
+          {bulkNotice && <Alert kind="success">{bulkNotice}</Alert>}
+          {selectedIds.size > 0 && (
+            <section className="adm-bank-bulkbar" aria-label="批量设置">
+              <div className="adm-bank-bulkhead">
+                <strong>已选 {selectedIds.size} 道题目</strong>
+                {filtered.length > selectedIds.size && (
+                  <button type="button" className="adm-bank-clear" onClick={selectAllFiltered}>
+                    全选当前筛选结果（{filtered.length}）
+                  </button>
+                )}
+                <button type="button" className="adm-bank-clear" onClick={clearSelection}>
+                  取消选择
+                </button>
+              </div>
+              <div className="adm-bank-bulkcontrols">
+                <label>
+                  <span>修改目录</span>
+                  <select value={bulkCategoryId} onChange={(event) => setBulkCategoryId(event.target.value)}>
+                    <option value="">不修改目录</option>
+                    {categoryTree.map(({ category, depth }) => (
+                      <option key={category.id} value={category.id}>
+                        {"　".repeat(depth)}
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>标签操作</span>
+                  <select
+                    value={bulkTagMode}
+                    onChange={(event) => setBulkTagMode(event.target.value as "add" | "remove" | "replace")}
+                  >
+                    <option value="add">追加标签</option>
+                    <option value="remove">移除标签</option>
+                    <option value="replace">替换为所选标签</option>
+                  </select>
+                </label>
+                <div className="adm-bank-bulktags">
+                  <span>选择标签</span>
+                  <div className="adm-bank-bulktaglist">
+                    {tags.length === 0 && <span className="adm-subtle">暂无标签</span>}
+                    {tags.map((tag) => (
+                      <button
+                        type="button"
+                        key={tag.id}
+                        className={`adm-bank-tagchip${bulkTagCodes.includes(tag.code) ? " active" : ""}`}
+                        onClick={() => toggleBulkTag(tag.code)}
+                      >
+                        #{tag.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="adm-bank-primary-btn"
+                  disabled={bulkBusy || (!bulkCategoryId && bulkTagCodes.length === 0)}
+                  onClick={() => void applyBulkMetadata()}
+                >
+                  {bulkBusy ? "应用中…" : "应用到所选题目"}
+                </button>
+              </div>
+              {bulkError && <div className="error">{bulkError}</div>}
+            </section>
+          )}
+
           {loading ? (
             <div className="adm-bank-state">
               <Empty text="正在加载题库…" />
@@ -2248,6 +2388,14 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
           ) : (
             <div className="adm-bank-table">
               <div className="adm-bank-thead" aria-hidden="true">
+                <span className="adm-bank-check">
+                  <input
+                    type="checkbox"
+                    checked={pageAllSelected}
+                    onChange={togglePageSelection}
+                    aria-label="全选当前页"
+                  />
+                </span>
                 <span>#</span>
                 <span>题目 / 标识</span>
                 <span>版本</span>
@@ -2268,7 +2416,18 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
                   latest?.goldenStatus === "passed" ? "通过" : latest?.goldenStatus === "failed" ? "失败" : "未运行";
                 const goldenMark = latest?.goldenStatus === "passed" ? "✓" : latest?.goldenStatus === "failed" ? "×" : "–";
                 return (
-                  <article key={question.id} className="adm-bank-row">
+                  <article
+                    key={question.id}
+                    className={`adm-bank-row${selectedIds.has(question.id) ? " selected" : ""}`}
+                  >
+                    <div className="adm-bank-check">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(question.id)}
+                        onChange={() => toggleQuestionSelection(question.id)}
+                        aria-label={`选择题目 ${question.title}`}
+                      />
+                    </div>
                     <div className="adm-bank-ordinal">{String((paged.page - 1) * 10 + index + 1).padStart(2, "0")}</div>
                     <div className="adm-bank-row-main">
                       <button

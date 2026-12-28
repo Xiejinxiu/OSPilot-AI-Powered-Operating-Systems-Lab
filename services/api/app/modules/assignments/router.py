@@ -14,6 +14,7 @@ from ...models import (
     AssignmentQuestion,
     AssignmentQuestionVersion,
     Course,
+    GradeRun,
     Question,
     QuestionCase,
     QuestionVersion,
@@ -563,6 +564,91 @@ def update_assignment_question(
         "regradeStatus": batch.status,
         "totalSubmissions": batch.total_submissions,
         "invalidatedSessions": invalidated,
+    }
+
+
+@router.get("/api/v1/teacher/assignments/{assignment_id}/questions/{aq_id}/regrades/preview")
+def preview_regrade_assignment_question(
+    assignment_id: uuid.UUID,
+    aq_id: uuid.UUID,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail="assignment not found")
+    aq = db.query(AssignmentQuestion).filter(
+        AssignmentQuestion.id == aq_id, AssignmentQuestion.assignment_id == assignment.id
+    ).first()
+    if not aq:
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    if aq.status != "active":
+        raise HTTPException(status_code=409, detail="assignment question is archived")
+    current = current_aqv(db, aq)
+    if not current:
+        raise HTTPException(status_code=409, detail="assignment question has no active version")
+    current_qv = db.get(QuestionVersion, current.question_version_id)
+    if not current_qv:
+        raise HTTPException(status_code=409, detail="question version unavailable")
+    question = db.get(Question, current_qv.question_id)
+    rows = (
+        db.query(Submission, User)
+        .join(User, User.id == Submission.user_id)
+        .filter(Submission.assignment_question_id == aq.id)
+        .order_by(Submission.created_at.asc())
+        .all()
+    )
+    distribution: dict[str, dict] = {}
+    students: dict[uuid.UUID, dict] = {}
+    scored = 0
+    total_score = 0
+    active_runs = 0
+    for submission, student in rows:
+        run = get_latest_run(db, submission)
+        score = run.score if run is not None and run.status == "done" and run.score is not None else None
+        status = run.status if run is not None else "none"
+        if run is not None and run.status in {"queued", "preparing", "running"}:
+            active_runs += 1
+        bucket_key = str(score) if score is not None else "none"
+        if bucket_key not in distribution:
+            distribution[bucket_key] = {"score": score, "count": 0}
+        distribution[bucket_key]["count"] += 1
+        if score is not None:
+            scored += 1
+            total_score += score
+        entry = students.setdefault(
+            student.id,
+            {
+                "username": student.username,
+                "displayName": student.display_name,
+                "submissionCount": 0,
+                "latestScore": None,
+                "latestStatus": None,
+            },
+        )
+        entry["submissionCount"] += 1
+        entry["latestScore"] = score
+        entry["latestStatus"] = status
+    dist_rows = sorted(
+        distribution.values(),
+        key=lambda item: (item["score"] is None, -(item["score"] or 0)),
+    )
+    return {
+        "assignmentId": str(assignment.id),
+        "assignmentTitle": assignment.title,
+        "assignmentQuestionId": str(aq.id),
+        "questionTitle": question.title if question else "",
+        "questionVersionId": str(current_qv.id),
+        "questionVersion": current_qv.version,
+        "maxScore": current.max_score,
+        "totalSubmissions": len(rows),
+        "studentCount": len(students),
+        "scoredSubmissions": scored,
+        "unscoredSubmissions": len(rows) - scored,
+        "activeRuns": active_runs,
+        "averageScore": round(total_score / scored, 2) if scored else None,
+        "scoreDistribution": dist_rows,
+        "students": list(students.values())[:200],
     }
 
 

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 
 import { apiJson, authFetch } from "./api";
-import { SearchInput } from "./ConsoleUI";
+import { Dialog, SearchInput } from "./ConsoleUI";
 import { AppealsPanel, ExportsPanel, GradesPanel } from "./TeacherGovernance";
 
 type Course = {
@@ -49,6 +49,46 @@ export type QuestionTag = {
   code: string;
   name: string;
   questionCount?: number;
+};
+
+type ImportPreviewPackage = {
+  package: string;
+  action: "create" | "replace_draft" | "exists" | "conflict" | "error" | string;
+  question?: string;
+  version?: number;
+  title?: string;
+  maxScore?: number;
+  category?: string;
+  categoryName?: string;
+  tags?: string[];
+  sampleCount?: number;
+  validationCount?: number;
+  status?: string;
+  questionId?: string | null;
+  questionVersionId?: string | null;
+  message?: string;
+  error?: string;
+};
+
+type ImportPreview = {
+  valid: boolean;
+  packages: ImportPreviewPackage[];
+  summary: {
+    total: number;
+    create: number;
+    replaceDraft: number;
+    exists: number;
+    conflict: number;
+    error: number;
+  };
+};
+
+const IMPORT_ACTION_LABELS: Record<string, string> = {
+  create: "新建草稿",
+  replace_draft: "覆盖草稿",
+  exists: "已存在",
+  conflict: "冲突",
+  error: "校验失败",
 };
 
 type BankCase = {
@@ -193,6 +233,30 @@ type RegradeBatch = {
   runs: RegradeRun[];
 };
 
+type RegradePreview = {
+  assignmentId: string;
+  assignmentTitle: string;
+  assignmentQuestionId: string;
+  questionTitle: string;
+  questionVersionId: string;
+  questionVersion: number;
+  maxScore: number;
+  totalSubmissions: number;
+  studentCount: number;
+  scoredSubmissions: number;
+  unscoredSubmissions: number;
+  activeRuns: number;
+  averageScore: number | null;
+  scoreDistribution: { score: number | null; count: number }[];
+  students: {
+    username: string;
+    displayName: string;
+    submissionCount: number;
+    latestScore: number | null;
+    latestStatus: string | null;
+  }[];
+};
+
 const TERMINAL_BATCH_STATES = new Set(["done", "failed", "partial_failed"]);
 
 function pad(value: number): string {
@@ -317,6 +381,8 @@ export function AssignmentCard({
   const [addVersionId, setAddVersionId] = useState("");
   const [addMaxScore, setAddMaxScore] = useState("");
   const [batchId, setBatchId] = useState("");
+  const [regradePreview, setRegradePreview] = useState<{ question: TeacherQuestion; preview: RegradePreview } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -400,13 +466,29 @@ export function AssignmentCard({
       return "草稿修改已保存（未生成重判批次）";
     });
 
-  const rerunQuestion = (question: TeacherQuestion) =>
-    runAction("rerun", async () => {
-      if (!window.confirm(`确认重跑「${question.title}」全部已接受提交？会为每条提交创建新的判分 run，成功后才替换当前成绩。`)) {
-        return null;
-      }
+  const rerunQuestion = async (question: TeacherQuestion) => {
+    setPreviewLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const preview = await apiJson<RegradePreview>(
+        `/teacher/assignments/${assignment.id}/questions/${question.assignmentQuestionId}/regrades/preview`,
+      );
+      setRegradePreview({ question, preview });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const confirmRerunQuestion = () => {
+    const target = regradePreview;
+    if (!target) return;
+    setRegradePreview(null);
+    void runAction("rerun", async () => {
       const result = await apiJson<{ regradeBatchId: string; totalSubmissions: number }>(
-        `/teacher/assignments/${assignment.id}/questions/${question.assignmentQuestionId}/regrades`,
+        `/teacher/assignments/${assignment.id}/questions/${target.question.assignmentQuestionId}/regrades`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -416,6 +498,7 @@ export function AssignmentCard({
       setBatchId(result.regradeBatchId);
       return `已创建本题重判批次（共 ${result.totalSubmissions} 条提交）`;
     });
+  };
 
   const archiveQuestion = (question: TeacherQuestion) =>
     runAction("archive", async () => {
@@ -556,11 +639,11 @@ export function AssignmentCard({
                           </button>
                           <button
                             className="secondary"
-                            disabled={busy}
-                            title="对本题当前版本的全部已接受提交重新判分"
+                            disabled={busy || previewLoading}
+                            title="对本题当前版本的全部已接受提交重新判分（先预览影响范围）"
                             onClick={() => void rerunQuestion(question)}
                           >
-                            重跑本题
+                            {previewLoading ? "加载预览…" : "重跑本题"}
                           </button>
                         </div>
                       </div>
@@ -570,6 +653,89 @@ export function AssignmentCard({
               </div>
             )}
           </section>
+
+          {regradePreview && (
+            <Dialog
+              open={Boolean(regradePreview)}
+              title="重判影响预览"
+              onClose={() => setRegradePreview(null)}
+              width={640}
+              footer={
+                <>
+                  <button type="button" className="secondary" onClick={() => setRegradePreview(null)}>
+                    取消
+                  </button>
+                  <button type="button" disabled={busy} onClick={confirmRerunQuestion}>
+                    {busy ? "提交中…" : "确认重跑"}
+                  </button>
+                </>
+              }
+            >
+              <div className="regrade-preview">
+                <div className="regrade-preview-title">
+                  {regradePreview.question.title}
+                  <span className="adm-subtle"> · 题包 v{regradePreview.preview.questionVersion}</span>
+                </div>
+                <div className="regrade-preview-stats">
+                  <div>
+                    <span>影响提交</span>
+                    <strong>{regradePreview.preview.totalSubmissions}</strong>
+                  </div>
+                  <div>
+                    <span>涉及学生</span>
+                    <strong>{regradePreview.preview.studentCount}</strong>
+                  </div>
+                  <div>
+                    <span>已出分</span>
+                    <strong>{regradePreview.preview.scoredSubmissions}</strong>
+                  </div>
+                  <div>
+                    <span>未出分</span>
+                    <strong>{regradePreview.preview.unscoredSubmissions}</strong>
+                  </div>
+                  <div>
+                    <span>平均分</span>
+                    <strong>
+                      {regradePreview.preview.averageScore ?? "—"}
+                      {regradePreview.preview.averageScore !== null ? ` / ${regradePreview.preview.maxScore}` : ""}
+                    </strong>
+                  </div>
+                </div>
+                <div className="regrade-preview-section-title">当前分数分布</div>
+                {regradePreview.preview.scoreDistribution.length === 0 ? (
+                  <div className="adm-subtle">暂无已接受提交，重跑不会创建判分任务。</div>
+                ) : (
+                  <div className="regrade-preview-dist">
+                    {regradePreview.preview.scoreDistribution.map((item, index) => {
+                      const maxCount = Math.max(
+                        1,
+                        ...regradePreview.preview.scoreDistribution.map((row) => row.count),
+                      );
+                      return (
+                        <div className="regrade-preview-distrow" key={`${item.score ?? "none"}-${index}`}>
+                          <span className="regrade-preview-score">
+                            {item.score === null ? "未评分" : `${item.score} / ${regradePreview.preview.maxScore}`}
+                          </span>
+                          <div className="regrade-preview-bar">
+                            <i style={{ width: `${Math.max(4, (item.count / maxCount) * 100)}%` }} />
+                          </div>
+                          <span className="regrade-preview-count">{item.count} 条</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {regradePreview.preview.activeRuns > 0 && (
+                  <div className="regrade-preview-warn">
+                    本题当前还有 {regradePreview.preview.activeRuns} 个排队/运行中的判分任务，重跑会在其后加入新任务。
+                  </div>
+                )}
+                <p className="adm-subtle regrade-preview-note">
+                  确认后会为每条已接受提交创建新的判分 run；只有新 run 成功后才会替换当前成绩，失败时保留旧成绩并可重试。
+                </p>
+              </div>
+            </Dialog>
+          )}
 
           {batchId && (
             <section className="adm-surface">
@@ -779,6 +945,8 @@ export function QuestionBankPanel({
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [replaceDraft, setReplaceDraft] = useState(false);
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [caseSaving, setCaseSaving] = useState(false);
   const [versionBusy, setVersionBusy] = useState("");
   const [caseDetail, setCaseDetail] = useState<(BankVersionDetail & { questionId: string }) | null>(null);
@@ -815,9 +983,46 @@ export function QuestionBankPanel({
     setCaseDetail((previous) => (previous ? { ...previous, ...patch } : previous));
   };
 
+  const previewImport = async () => {
+    if (!file) {
+      setError("请选择题目包 zip 文件");
+      return;
+    }
+    setPreviewBusy(true);
+    setError("");
+    setNotice("");
+    setImportPreview(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("replaceDraft", replaceDraft ? "true" : "false");
+      const response = await authFetch("/questions/import/preview", { method: "POST", body: form });
+      if (!response.ok) throw new Error(await responseError(response));
+      const body = (await response.json()) as ImportPreview;
+      setImportPreview(body);
+      if (body.valid) {
+        setNotice(
+          `预览完成：共 ${body.summary.total} 个题包，新建 ${body.summary.create}，覆盖草稿 ${body.summary.replaceDraft}，已存在 ${body.summary.exists}；确认后可导入`,
+        );
+      } else {
+        setError(
+          `预览发现问题：冲突 ${body.summary.conflict}，校验失败 ${body.summary.error}，请先处理后再导入`,
+        );
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
   const importQuestions = async () => {
     if (!file) {
       setError("请选择题目包 zip 文件");
+      return;
+    }
+    if (importPreview && !importPreview.valid) {
+      setError("预览存在问题，请先处理后再导入");
       return;
     }
     setBusy(true);
@@ -838,6 +1043,7 @@ export function QuestionBankPanel({
         .join("，");
       setNotice(`导入完成：${summary}`);
       setFile(null);
+      setImportPreview(null);
       await onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -1205,21 +1411,78 @@ export function QuestionBankPanel({
             <input
               type="file"
               accept=".zip,application/zip"
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+                setImportPreview(null);
+                setError("");
+                setNotice("");
+              }}
             />
           </label>
           <label className="import-check" title="仅允许覆盖同 id/version 的草稿版本；已发布版本不可覆盖">
             <input
               type="checkbox"
               checked={replaceDraft}
-              onChange={(event) => setReplaceDraft(event.target.checked)}
+              onChange={(event) => {
+                setReplaceDraft(event.target.checked);
+                setImportPreview(null);
+              }}
             />
             覆盖同版本草稿
           </label>
-          <button type="button" disabled={busy || !file} onClick={() => void importQuestions()}>
-            {busy ? "导入中…" : "导入题目包"}
+          <button type="button" className="secondary" disabled={busy || previewBusy || !file} onClick={() => void previewImport()}>
+            {previewBusy ? "预览中…" : "预览导入"}
+          </button>
+          <button
+            type="button"
+            disabled={busy || previewBusy || !file || !importPreview || !importPreview.valid}
+            onClick={() => void importQuestions()}
+          >
+            {busy ? "导入中…" : "确认导入"}
           </button>
         </div>
+        {importPreview && (
+          <div className={`import-preview${importPreview.valid ? "" : " invalid"}`}>
+            <div className="import-preview-summary">
+              <strong>导入预览</strong>
+              <span>共 {importPreview.summary.total} 个题包</span>
+              <span className="import-preview-pill create">新建 {importPreview.summary.create}</span>
+              <span className="import-preview-pill replace">覆盖草稿 {importPreview.summary.replaceDraft}</span>
+              <span className="import-preview-pill exists">已存在 {importPreview.summary.exists}</span>
+              {(importPreview.summary.conflict > 0 || importPreview.summary.error > 0) && (
+                <span className="import-preview-pill bad">
+                  问题 {importPreview.summary.conflict + importPreview.summary.error}
+                </span>
+              )}
+              <span className={importPreview.valid ? "import-preview-ok" : "import-preview-bad"}>
+                {importPreview.valid ? "校验通过，可确认导入" : "存在问题，请修正后再导入"}
+              </span>
+            </div>
+            <div className="import-preview-list">
+              {importPreview.packages.map((pkg, index) => (
+                <div
+                  key={`${pkg.package}-${pkg.question ?? index}`}
+                  className={`import-preview-row import-preview-${pkg.action}`}
+                >
+                  <span className="import-preview-badge">{IMPORT_ACTION_LABELS[pkg.action] ?? pkg.action}</span>
+                  <div className="import-preview-main">
+                    <strong>{pkg.title ?? pkg.package}</strong>
+                    <div className="adm-subtle">
+                      {pkg.question
+                        ? `${pkg.question} v${pkg.version} · 满分 ${pkg.maxScore} · ${pkg.categoryName ?? pkg.category ?? "未分类"} · 样例 ${pkg.sampleCount ?? 0} · 验证 ${pkg.validationCount ?? 0}`
+                        : pkg.package}
+                      {(pkg.tags ?? []).length > 0
+                        ? ` · 标签 ${(pkg.tags ?? []).map((tag) => `#${tag}`).join(" ")}`
+                        : ""}
+                    </div>
+                    {pkg.message && !pkg.error && <div className="import-preview-msg">{pkg.message}</div>}
+                    {pkg.error && <div className="import-preview-error">{pkg.error}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="import-note">
           已发布版本只读；要修改题面或用例，请先新建草稿版本。草稿必须先通过校验，并运行 golden-run 取得参考解满分后才能发布。
         </p>

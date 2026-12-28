@@ -35,7 +35,7 @@ from ...models import (
     QuestionVersion,
     User,
 )
-from ...question_import import _package_hash, import_question_batch
+from ...question_import import _package_hash, import_question_batch, preview_question_batch
 from ...security import get_current_user, get_db, require_roles
 from ...services.node_scheduler import node_healthy
 from ...shared.audit import audit
@@ -44,6 +44,7 @@ from .schemas import (
     QuestionCasePointsRequest,
     QuestionCaseWriteRequest,
     QuestionCategoryCreateRequest,
+    QuestionBulkMetadataRequest,
     QuestionCategoryUpdateRequest,
     QuestionMetadataUpdateRequest,
     QuestionRubricRequest,
@@ -334,6 +335,96 @@ def list_questions(
             }
         )
     return out
+
+
+@router.post("/api/v1/teacher/questions/bulk-metadata")
+def bulk_update_question_metadata(
+    payload: QuestionBulkMetadataRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question_ids = list(dict.fromkeys(payload.question_ids))
+    questions = db.query(Question).filter(Question.id.in_(question_ids)).all()
+    found_ids = {question.id for question in questions}
+    missing = [str(qid) for qid in question_ids if qid not in found_ids]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"questions not found: {', '.join(missing[:10])}")
+    provided = payload.model_fields_set
+    category = None
+    if "category_id" in provided and payload.category_id is not None:
+        category = db.get(QuestionCategory, payload.category_id)
+        if category is None:
+            raise HTTPException(status_code=404, detail="category not found")
+    tag_ids: list[uuid.UUID] | None = None
+    if "tags" in provided and payload.tags is not None:
+        tag_ids = []
+        for raw in payload.tags:
+            key = str(raw).strip()
+            if not key:
+                continue
+            tag = db.query(QuestionTag).filter((QuestionTag.code == key) | (QuestionTag.name == key)).first()
+            if tag is None:
+                raise HTTPException(status_code=400, detail=f"unknown tag: {key}")
+            if tag.id not in tag_ids:
+                tag_ids.append(tag.id)
+        if payload.tag_mode == "remove":
+            tag_ids = []
+    if category is None and ("tags" not in provided or tag_ids is None):
+        raise HTTPException(status_code=400, detail="categoryId or tags is required")
+    if "tags" in provided and payload.tags is not None:
+        for question in questions:
+            current_ids = {
+                row[0]
+                for row in db.query(QuestionTagLink.tag_id)
+                .filter(QuestionTagLink.question_id == question.id)
+                .all()
+            }
+            if payload.tag_mode == "add":
+                final_ids = current_ids | set(tag_ids or [])
+            elif payload.tag_mode == "replace":
+                final_ids = set(tag_ids or [])
+            else:
+                # remove: resolve tags to remove from the requested names/codes
+                remove_ids = []
+                for raw in payload.tags:
+                    key = str(raw).strip()
+                    if not key:
+                        continue
+                    tag = db.query(QuestionTag).filter((QuestionTag.code == key) | (QuestionTag.name == key)).first()
+                    if tag is not None:
+                        remove_ids.append(tag.id)
+                final_ids = current_ids - set(remove_ids)
+            for tag_id in current_ids - final_ids:
+                db.query(QuestionTagLink).filter(
+                    QuestionTagLink.question_id == question.id, QuestionTagLink.tag_id == tag_id
+                ).delete(synchronize_session=False)
+            for tag_id in final_ids - current_ids:
+                db.add(QuestionTagLink(question_id=question.id, tag_id=tag_id))
+    for question in questions:
+        if category is not None:
+            question.category_id = category.id
+    audit(
+        db,
+        user.id,
+        "question.bulk_metadata",
+        "question",
+        "bulk",
+        before={"questionCount": len(questions)},
+        after={
+            "questionIds": [str(qid) for qid in question_ids],
+            "categoryId": str(category.id) if category is not None else None,
+            "tags": payload.tags if "tags" in provided else None,
+            "tagMode": payload.tag_mode if "tags" in provided else None,
+        },
+    )
+    db.commit()
+    return {
+        "updated": len(questions),
+        "questionIds": [str(q.id) for q in questions],
+        "categoryId": str(category.id) if category is not None else None,
+        "tags": payload.tags if "tags" in provided else None,
+        "tagMode": payload.tag_mode if "tags" in provided else None,
+    }
 
 
 @router.patch("/api/v1/teacher/questions/{question_id}")
@@ -642,6 +733,17 @@ async def import_questions(
     content = await file.read()
     imported = import_question_batch(db, user.id, content, publish=False, replace_draft=replace_draft)
     return {"imported": imported}
+
+
+@router.post("/api/v1/questions/import/preview")
+async def preview_questions_import(
+    file: UploadFile = File(...),
+    replace_draft: bool = Form(False, alias="replaceDraft"),
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    content = await file.read()
+    return preview_question_batch(db, content, replace_draft=replace_draft)
 
 
 @router.get("/api/v1/teacher/questions/{question_id}/versions/{version}/export")

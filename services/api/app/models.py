@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -114,6 +115,10 @@ class NodeFence(Base):
     __tablename__ = "node_fences"
     node_id = Column(String(32), primary_key=True)
     fenced = Column(Boolean, nullable=False, default=False, server_default="false")
+    # Monotonic node-isolation epoch.  Bumped in the same transaction as a
+    # successful fence; never reset by unfence so pre-fence work cannot become
+    # valid again.
+    generation = Column(BigInteger, nullable=False, default=0, server_default="0")
     reason = Column(String(512), nullable=True)
     updated_by = Column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
@@ -406,13 +411,20 @@ class Submission(Base):
 
 class GradeRun(Base):
     __tablename__ = "grade_runs"
-    __table_args__ = (Index("ix_grade_runs_status_queued", "status", "queued_at"),)
+    __table_args__ = (
+        Index("ix_grade_runs_status_queued", "status", "queued_at"),
+        Index("ix_grade_runs_node_status", "node_id", "status"),
+    )
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     submission_id = Column(PGUUID(as_uuid=True), ForeignKey("submissions.id", ondelete="CASCADE"), nullable=False)
     kind = Column(String(16), nullable=False, default="initial")
     status = Column(String(16), nullable=False, default="queued")
     worker_id = Column(String(128), nullable=True)
     node_id = Column(String(64), nullable=True)
+    # Node fence generation captured when this run was claimed.  NULL means a
+    # legacy/pre-migration row with unknown validity; it must never be treated
+    # as the current node generation.
+    node_generation = Column(BigInteger, nullable=True)
     lease_token = Column(String(128), nullable=True)
     lease_expires_at = Column(DateTime(timezone=True), nullable=True)
     attempts = Column(Integer, nullable=False, default=0)

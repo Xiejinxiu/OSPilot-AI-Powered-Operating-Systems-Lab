@@ -14,6 +14,7 @@ from .db import SessionLocal
 from .env_profiles import resolve_profile_snapshot, selected_image
 from .exports import process_export_job
 from .state_rules import run_belongs_to_current_version
+from .services.node_scheduler import lock_node_fence
 from .models import (
     AssignmentQuestion,
     AuditLog,
@@ -211,12 +212,158 @@ def node_is_fenced(db: Session, node_id: str) -> bool:
     return bool(row and row.fenced)
 
 
+def _lock_run_fresh(db: Session, run_id) -> Optional[GradeRun]:
+    """Lock and refresh a GradeRun regardless of the identity-map cache."""
+    return (
+        db.query(GradeRun)
+        .filter(GradeRun.id == run_id)
+        .populate_existing()
+        .with_for_update()
+        .one_or_none()
+    )
+
+
+def _lease_is_valid(run: GradeRun, now: datetime) -> bool:
+    return run.lease_expires_at is not None and as_utc(run.lease_expires_at) > now
+
+
+def _finish_run_without_result(
+    db: Session,
+    run: GradeRun,
+    *,
+    status: str,
+    error_code: str,
+    message: str,
+    now: datetime,
+) -> None:
+    """Record a safe terminal state without score/TestResult/current pointer."""
+    run.status = status
+    run.error_code = error_code
+    run.finished_at = now
+    run.lease_token = None
+    run.lease_expires_at = None
+    add_event(
+        db,
+        run.id,
+        "error",
+        {"runId": str(run.id), "errorKind": error_code, "message": message},
+    )
+    db.commit()
+
+
+def _lock_claimed_run(db: Session, run_id, lease_token: str) -> Optional[GradeRun]:
+    """Enter process_run: lock NodeFence then GradeRun and validate ownership.
+
+    Lock order is always NodeFence -> GradeRun (same as Fence and final commit).
+    Returns a fresh, locked row only when the run is still owned and its node
+    generation/lease are valid.  Lost ownership rolls back without writing;
+    owned-but-invalid work records a safe terminal state and commits.
+    """
+    now = utcnow()
+    fence = lock_node_fence(db, WORKER_NODE)
+    run = _lock_run_fresh(db, run_id)
+    if run is None or run.lease_token != lease_token or run.status not in {"preparing", "running"}:
+        db.rollback()
+        return None
+    if fence.fenced or run.node_generation is None or run.node_generation != fence.generation:
+        if run.node_generation is None:
+            _finish_run_without_result(
+                db,
+                run,
+                status="cancelled",
+                error_code="node_generation_missing",
+                message="node generation is missing for legacy work",
+                now=now,
+            )
+        else:
+            _finish_run_without_result(
+                db,
+                run,
+                status="cancelled",
+                error_code="node_fenced",
+                message="node fenced before grading started",
+                now=now,
+            )
+        return None
+    if not _lease_is_valid(run, now):
+        _finish_run_without_result(
+            db,
+            run,
+            status="error",
+            error_code="lease_expired",
+            message="grade lease expired before grading started",
+            now=now,
+        )
+        return None
+    return run
+
+
+def _lock_valid_running_run(db: Session, run_id, lease_token: str) -> Optional[GradeRun]:
+    """Lock NodeFence then GradeRun for an agent result/final commit.
+
+    Every post-agent state transition (timeout, error, retry, final result)
+    must go through this fresh locked validation, never through the
+    identity-mapped object loaded before the agent call.
+    """
+    now = utcnow()
+    fence = lock_node_fence(db, WORKER_NODE)
+    run = _lock_run_fresh(db, run_id)
+    if run is None or run.lease_token != lease_token or run.status != "running":
+        db.rollback()
+        return None
+    if run.node_id != WORKER_NODE:
+        _finish_run_without_result(
+            db,
+            run,
+            status="error",
+            error_code="worker_node_mismatch",
+            message="run no longer belongs to this worker node",
+            now=now,
+        )
+        return None
+    if fence.fenced or run.node_generation is None or run.node_generation != fence.generation:
+        if run.node_generation is None:
+            _finish_run_without_result(
+                db,
+                run,
+                status="cancelled",
+                error_code="node_generation_missing",
+                message="node generation is missing for legacy work",
+                now=now,
+            )
+        else:
+            _finish_run_without_result(
+                db,
+                run,
+                status="cancelled",
+                error_code="node_fenced",
+                message="node fenced before result commit",
+                now=now,
+            )
+        return None
+    if not _lease_is_valid(run, now):
+        _finish_run_without_result(
+            db,
+            run,
+            status="error",
+            error_code="lease_expired",
+            message="grade lease expired before result commit",
+            now=now,
+        )
+        return None
+    return run
+
+
 def claim_run() -> Optional[tuple]:
     db = SessionLocal()
     try:
-        if node_is_fenced(db, WORKER_NODE):
+        # Fence, claim and Worker final commit all serialize on the NodeFence
+        # row first; GradeRun locks are always acquired afterwards.
+        fence = lock_node_fence(db, WORKER_NODE)
+        if fence.fenced:
             db.rollback()
             return None
+        node_generation = int(fence.generation or 0)
         now = utcnow()
         run = (
             db.query(GradeRun)
@@ -244,6 +391,7 @@ def claim_run() -> Optional[tuple]:
         run.node_id = WORKER_NODE
         run.lease_token = token
         run.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
+        run.node_generation = node_generation
         run.attempts = (run.attempts or 0) + 1
         run.started_at = run.started_at or now
         add_event(
@@ -277,14 +425,19 @@ def parse_result(agent_result: dict) -> dict:
 def process_run(run_id: str, lease_token: str) -> None:
     db = SessionLocal()
     try:
-        run = db.get(GradeRun, run_id)
-        if not run or run.lease_token != lease_token:
+        # Lock NodeFence -> GradeRun before touching any run state.  This
+        # transaction is committed for the running transition before the slow
+        # Agent call, then a new transaction is opened for the final result.
+        run = _lock_claimed_run(db, run_id, lease_token)
+        if run is None:
             return
         submission = db.get(Submission, run.submission_id)
         if not submission:
             run.status = "error"
             run.error_code = "submission_missing"
             run.finished_at = utcnow()
+            run.lease_token = None
+            run.lease_expires_at = None
             add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "submission_missing", "message": "submission missing"})
             db.commit()
             return
@@ -294,6 +447,8 @@ def process_run(run_id: str, lease_token: str) -> None:
             run.status = "error"
             run.error_code = "snapshot_missing"
             run.finished_at = utcnow()
+            run.lease_token = None
+            run.lease_expires_at = None
             add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "snapshot_missing", "message": "snapshot missing"})
             db.commit()
             return
@@ -343,31 +498,35 @@ def process_run(run_id: str, lease_token: str) -> None:
                 node_id=WORKER_NODE,
             )
         except Exception as exc:
-            run = db.get(GradeRun, run.id)
+            run = _lock_valid_running_run(db, run.id, lease_token)
+            if run is None:
+                return
             detail = str(getattr(exc, "detail", exc))
             status_code = getattr(exc, "status_code", None)
-            if run and run.lease_token == lease_token and run.status not in {"done", "error", "timeout", "cancelled"}:
-                # Question packages are created on the control node and
-                # replicated to execution nodes on a timer.  A run can be
-                # claimed before the new package reaches this node, so wait
-                # briefly and requeue instead of failing the regrade.
-                if (
-                    status_code == 404
-                    and "question package not found" in detail
-                    and (run.attempts or 0) < PACKAGE_SYNC_RETRIES
-                ):
-                    run.status = "queued"
-                    run.worker_id = None
-                    run.lease_token = None
-                    run.lease_expires_at = None
-                    db.commit()
-                    time.sleep(PACKAGE_SYNC_RETRY_SECONDS)
-                    return
-                run.status = "error"
-                run.error_code = "agent_error"
-                run.finished_at = utcnow()
-                add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "agent_error", "message": str(exc)[:500]})
+            # Question packages are created on the control node and
+            # replicated to execution nodes on a timer.  A run can be
+            # claimed before the new package reaches this node, so wait
+            # briefly and requeue instead of failing the regrade.
+            if (
+                status_code == 404
+                and "question package not found" in detail
+                and (run.attempts or 0) < PACKAGE_SYNC_RETRIES
+            ):
+                run.status = "queued"
+                run.worker_id = None
+                run.lease_token = None
+                run.lease_expires_at = None
+                run.node_generation = None
                 db.commit()
+                time.sleep(PACKAGE_SYNC_RETRY_SECONDS)
+                return
+            run.status = "error"
+            run.error_code = "agent_error"
+            run.finished_at = utcnow()
+            run.lease_token = None
+            run.lease_expires_at = None
+            add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "agent_error", "message": str(exc)[:500]})
+            db.commit()
             return
         image_digest = str(agent_result.get("image_digest") or "")[:128]
         digest_mismatch = bool(agent_result.get("image_digest_mismatch"))
@@ -390,28 +549,34 @@ def process_run(run_id: str, lease_token: str) -> None:
                 },
             )
         if agent_result.get("timed_out"):
-            run = db.get(GradeRun, run.id)
-            if run and run.lease_token == lease_token and run.status not in {"done", "error", "timeout", "cancelled"}:
-                run.status = "timeout"
-                run.error_code = "run_timeout"
-                run.finished_at = utcnow()
-                if image_digest:
-                    run.image_digest = image_digest
-                add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "run_timeout", "message": "grader timed out"})
-                db.commit()
+            run = _lock_valid_running_run(db, run.id, lease_token)
+            if run is None:
+                return
+            run.status = "timeout"
+            run.error_code = "run_timeout"
+            run.finished_at = utcnow()
+            run.lease_token = None
+            run.lease_expires_at = None
+            if image_digest:
+                run.image_digest = image_digest
+            add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "run_timeout", "message": "grader timed out"})
+            db.commit()
             return
         result = parse_result(agent_result)
         status_value = result.get("status", "error")
         if status_value != "done":
-            run = db.get(GradeRun, run.id)
-            if run and run.lease_token == lease_token and run.status not in {"done", "error", "timeout", "cancelled"}:
-                run.status = "error"
-                run.error_code = str(result.get("error_kind") or "grader_error")
-                run.finished_at = utcnow()
-                if image_digest:
-                    run.image_digest = image_digest
-                add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": run.error_code, "message": str(result.get("error_kind") or "grader error")})
-                db.commit()
+            run = _lock_valid_running_run(db, run.id, lease_token)
+            if run is None:
+                return
+            run.status = "error"
+            run.error_code = str(result.get("error_kind") or "grader_error")
+            run.finished_at = utcnow()
+            run.lease_token = None
+            run.lease_expires_at = None
+            if image_digest:
+                run.image_digest = image_digest
+            add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": run.error_code, "message": str(result.get("error_kind") or "grader error")})
+            db.commit()
             return
         tests = result.get("tests") or []
         if not isinstance(tests, list):
@@ -426,12 +591,13 @@ def process_run(run_id: str, lease_token: str) -> None:
             total_score += points
             layer = str(t.get("layer", "L0"))
             by_layer[layer] = by_layer.get(layer, 0) + points
+        # All final validation happens in this one locked transaction BEFORE
+        # any TestResult/score/current pointer is written.
+        run = _lock_valid_running_run(db, run.id, lease_token)
+        if run is None:
+            return
         if total_score > run.max_score:
             raise ValueError("score exceeds max_score")
-        run = db.get(GradeRun, run.id)
-        if not run or run.lease_token != lease_token or run.status in {"done", "error", "timeout", "cancelled"}:
-            db.rollback()
-            return
         if image_digest:
             run.image_digest = image_digest
         db.query(TestResult).filter(TestResult.grade_run_id == run.id).delete()
@@ -465,23 +631,11 @@ def process_run(run_id: str, lease_token: str) -> None:
                     "progress",
                     {"runId": str(run.id), "done": progress_done, "total": total_validation},
                 )
-        if node_is_fenced(db, WORKER_NODE):
-            run.status = "cancelled"
-            run.error_code = "node_fenced"
-            run.finished_at = utcnow()
-            run.lease_expires_at = None
-            add_event(
-                db,
-                run.id,
-                "error",
-                {"runId": str(run.id), "errorKind": "node_fenced", "message": "node fenced before result commit"},
-            )
-            db.commit()
-            return
         run.status = "done"
         run.score = total_score
         run.by_layer = by_layer
         run.finished_at = utcnow()
+        run.lease_token = None
         run.lease_expires_at = None
 
         # A run may finish after the teacher has applied a newer assignment
@@ -545,11 +699,13 @@ def process_run(run_id: str, lease_token: str) -> None:
     except Exception as exc:
         db.rollback()
         try:
-            run = db.get(GradeRun, run_id)
-            if run and run.lease_token == lease_token and run.status not in {"done", "error", "timeout", "cancelled"}:
+            run = _lock_valid_running_run(db, run_id, lease_token)
+            if run is not None:
                 run.status = "error"
                 run.error_code = "worker_error"
                 run.finished_at = utcnow()
+                run.lease_token = None
+                run.lease_expires_at = None
                 add_event(db, run.id, "error", {"runId": str(run.id), "errorKind": "worker_error", "message": str(exc)[:500]})
                 db.commit()
         except Exception:

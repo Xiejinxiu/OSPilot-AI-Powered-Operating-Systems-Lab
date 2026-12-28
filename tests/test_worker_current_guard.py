@@ -1,4 +1,5 @@
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +27,9 @@ class FakeQuery:
     def with_for_update(self, *args, **kwargs):
         return self
 
+    def populate_existing(self):
+        return self
+
     def delete(self):
         return 0
 
@@ -33,6 +37,9 @@ class FakeQuery:
         return self.value
 
     def first(self):
+        return self.value
+
+    def one(self):
         return self.value
 
     def scalar(self):
@@ -48,6 +55,11 @@ class FakeDB:
         self.aq = aq
         self.current = current
         self.commits = 0
+        self.node_fence = SimpleNamespace(
+            node_id=worker.WORKER_NODE,
+            fenced=False,
+            generation=0,
+        )
 
     def get(self, model, ident):
         if model is GradeRun:
@@ -65,13 +77,22 @@ class FakeDB:
         if model is AssignmentQuestion:
             return self.aq
         if model is NodeFence:
-            return None
+            return self.node_fence
         return None
 
     def query(self, *args, **kwargs):
+        if args and args[0] is GradeRun:
+            return FakeQuery(self.run)
+        if args and args[0] is NodeFence:
+            return FakeQuery(self.node_fence)
         if args and args[0] is AssignmentQuestion:
             return FakeQuery(self.aq)
         return FakeQuery(None)
+
+    def execute(self, *args, **kwargs):
+        # lock_node_fence issues INSERT ... ON CONFLICT before its ORM SELECT;
+        # this in-memory fake already exposes the node row via query(NodeFence).
+        return None
 
     def add(self, obj):
         return None
@@ -94,7 +115,9 @@ def make_case(current_version_id, existing_current_id):
         status="running",
         started_at=None,
         finished_at=None,
-        lease_expires_at=None,
+        lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        node_id=worker.WORKER_NODE,
+        node_generation=0,
         max_score=100,
         assignment_question_version_id="aqv-v1",
         question_version_id="qv-v1",

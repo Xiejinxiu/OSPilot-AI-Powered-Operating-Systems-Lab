@@ -4,7 +4,7 @@ import threading
 import time
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -44,6 +44,30 @@ def node_healthy(node_id: str) -> bool:
     ok = agent_health(node_id)
     _NODE_HEALTH_CACHE[node_id] = (now, ok)
     return ok
+
+
+def lock_node_fence(db: Session, node_id: str) -> NodeFence:
+    """Ensure a node fence row exists and lock it for this transaction.
+
+    The INSERT ... ON CONFLICT makes first use race-free; the following
+    SELECT ... FOR UPDATE is the single serialization point shared by fence,
+    claim and Worker final-commit transactions.  Callers must keep the
+    surrounding transaction open until their state change commits.
+    """
+    db.execute(
+        text(
+            "INSERT INTO node_fences (node_id, fenced, generation) "
+            "VALUES (:node_id, false, 0) ON CONFLICT (node_id) DO NOTHING"
+        ),
+        {"node_id": node_id},
+    )
+    return (
+        db.query(NodeFence)
+        .filter(NodeFence.node_id == node_id)
+        .populate_existing()
+        .with_for_update()
+        .one()
+    )
 
 
 def choose_workspace_node(db: Session, mode: str) -> str:
@@ -119,10 +143,12 @@ def release_workspace_node(node_id: str, mode: str) -> None:
 def set_node_fence(db: Session, node_id: str, fenced: bool, reason: str, user: User) -> dict:
     if node_id not in {"A", "B"}:
         raise HTTPException(status_code=400, detail="invalid node id")
-    row = db.get(NodeFence, node_id)
-    if row is None:
-        row = NodeFence(node_id=node_id, fenced=False)
-        db.add(row)
+    row = lock_node_fence(db, node_id)
+    if fenced:
+        # Every successful fence starts a new isolation epoch.  Unfence never
+        # resets or decrements it, so pre-fence work can never become valid
+        # again after a later unfence.
+        row.generation = int(row.generation or 0) + 1
     row.fenced = fenced
     row.reason = reason.strip()[:512]
     row.updated_by = user.id
@@ -157,19 +183,27 @@ def set_node_fence(db: Session, node_id: str, fenced: bool, reason: str, user: U
         for instance in instances:
             instance.status = "stopped"
             instance.updated_at = now
-        # Grade runs that were queued for this node can never be claimed: the
-        # worker only picks up runs whose node_id matches its own node, and a
-        # fenced node stops claiming.  Leave them queued and the student waits
-        # forever, so cancel them explicitly and let the teacher retry.
+        # Every non-terminal run on this node loses its node generation when
+        # the fence commits.  Lock rows in a stable order and clear the old
+        # lease so queued, preparing and running work are all invalidated, not
+        # only queued work.  GradeRun is always locked after NodeFence, the
+        # same order used by Worker claim/final commit.
         orphaned = (
             db.query(GradeRun)
-            .filter(GradeRun.node_id == node_id, GradeRun.status == "queued")
+            .filter(
+                GradeRun.node_id == node_id,
+                GradeRun.status.in_(("queued", "preparing", "running")),
+            )
+            .order_by(GradeRun.id.asc())
+            .with_for_update()
+            .populate_existing()
             .all()
         )
         for run in orphaned:
             run.status = "cancelled"
             run.error_code = "node_fenced"
             run.finished_at = now
+            run.lease_token = None
             run.lease_expires_at = None
             cancelled += 1
     audit(
@@ -180,6 +214,7 @@ def set_node_fence(db: Session, node_id: str, fenced: bool, reason: str, user: U
         node_id,
         after={
             "fenced": fenced,
+            "generation": int(row.generation or 0),
             "reason": row.reason,
             "terminatedSessions": terminated,
             "stoppedContainers": stopped,
@@ -190,6 +225,7 @@ def set_node_fence(db: Session, node_id: str, fenced: bool, reason: str, user: U
     return {
         "nodeId": node_id,
         "fenced": fenced,
+        "generation": int(row.generation or 0),
         "terminatedSessions": terminated,
         "cancelledRuns": cancelled,
     }

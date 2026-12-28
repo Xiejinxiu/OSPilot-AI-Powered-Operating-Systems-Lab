@@ -2313,7 +2313,7 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
     const categoryFilter = selectedCategory ? collectDescendants(selectedCategory) : null;
     return questions.filter((question) => {
       if (categoryFilter && !(question.category?.id && categoryFilter.has(question.category.id))) return false;
-      if (selectedTag && !(question.tags ?? []).some((tag) => tag.code === selectedTag || tag.name === selectedTag)) {
+      if (selectedTag && !(question.tags ?? []).some((tag) => tag.code === selectedTag)) {
         return false;
       }
       if (!kw) return true;
@@ -2699,11 +2699,13 @@ function TaxonomyManager({
 
   const saveCategory = (category: QuestionCategory) =>
     run(async () => {
+      const name = categoryDraft.name.trim();
+      if (!name) throw new Error("请输入目录名称");
       await apiJson(`/admin/question-categories/${category.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: categoryDraft.name.trim() || category.name,
+          name,
           parentId: categoryDraft.parentId || null,
           sortOrder: Number(categoryDraft.sortOrder) || 0,
         }),
@@ -2734,10 +2736,12 @@ function TaxonomyManager({
 
   const saveTag = (tag: QuestionTag) =>
     run(async () => {
+      const name = tagDraft.trim();
+      if (!name) throw new Error("请输入标签名称");
       await apiJson(`/admin/question-tags/${tag.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: tagDraft.trim() || tag.name }),
+        body: JSON.stringify({ name }),
       });
       setEditingTag(null);
       return "标签已更新";
@@ -2745,7 +2749,12 @@ function TaxonomyManager({
 
   const deleteTag = (tag: QuestionTag) =>
     run(async () => {
-      if (!window.confirm(`确认删除标签「${tag.name}」？`)) return "";
+      const questionCount = tag.questionCount ?? 0;
+      const message =
+        questionCount > 0
+          ? `标签「${tag.name}」当前关联 ${questionCount} 道题。删除后将解除这些题目的该标签关联，确认删除？`
+          : `确认删除标签「${tag.name}」？`;
+      if (!window.confirm(message)) return "";
       await apiJson(`/admin/question-tags/${tag.id}`, { method: "DELETE" });
       return "标签已删除";
     });
@@ -2754,6 +2763,24 @@ function TaxonomyManager({
     categories
       .filter((item) => (item.parentId ?? null) === parentId)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+
+  const blockedParentIds = useMemo(() => {
+    const result = new Set<string>();
+    if (!editingCategory) return result;
+    const children = new Map<string, string[]>();
+    for (const item of categories) {
+      if (!item.parentId) continue;
+      children.set(item.parentId, [...(children.get(item.parentId) ?? []), item.id]);
+    }
+    const stack = [editingCategory];
+    while (stack.length) {
+      const current = stack.pop() as string;
+      if (result.has(current)) continue;
+      result.add(current);
+      stack.push(...(children.get(current) ?? []));
+    }
+    return result;
+  }, [categories, editingCategory]);
 
   const renderCategoryRows = (parentId: string | null, depth: number): ReactNode =>
     childrenByParent(parentId).map((category) => (
@@ -2772,7 +2799,7 @@ function TaxonomyManager({
               >
                 <option value="">顶级目录</option>
                 {categories
-                  .filter((item) => item.id !== category.id)
+                  .filter((item) => !blockedParentIds.has(item.id))
                   .map((item) => (
                     <option key={item.id} value={item.id}>{item.name}</option>
                   ))}

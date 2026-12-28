@@ -530,8 +530,6 @@ def _set_question_tags(db: Session, question: Question, tags: list[tuple[str, st
             tag = QuestionTag(code=code, name=name)
             db.add(tag)
             db.flush()
-        elif tag.name != name:
-            tag.name = name
         existing = (
             db.query(QuestionTagLink)
             .filter(QuestionTagLink.question_id == question.id, QuestionTagLink.tag_id == tag.id)

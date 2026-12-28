@@ -687,14 +687,18 @@ export function QuestionMetaEditor({
   }, [question]);
 
   const save = async () => {
-    setBusy(true);
     setError("");
     setNotice("");
+    if (!categoryId) {
+      setError("请选择目录");
+      return;
+    }
+    setBusy(true);
     try {
       await apiJson(`/teacher/questions/${question.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ categoryId: categoryId || null, tags: selectedTags }),
+        body: JSON.stringify({ categoryId, tags: selectedTags }),
       });
       await onRefresh();
       setNotice("分类与标签已保存");
@@ -720,7 +724,6 @@ export function QuestionMetaEditor({
             <label className="exp-field">
               <span>目录</span>
               <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
-                <option value="">未分类</option>
                 {categories.map((category) => (
                   <option key={category.id} value={category.id}>{category.name}</option>
                 ))}

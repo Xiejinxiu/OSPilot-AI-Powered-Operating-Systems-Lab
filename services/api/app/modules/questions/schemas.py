@@ -1,9 +1,15 @@
 """Request models for the question bank."""
 
 import uuid
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+
+TaxonomyName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=128),
+]
 
 
 class QuestionCasePoints(BaseModel):
@@ -74,14 +80,14 @@ class QuestionMetadataUpdateRequest(BaseModel):
 
 class QuestionCategoryCreateRequest(BaseModel):
     code: Optional[str] = Field(default=None, pattern="^[a-z0-9][a-z0-9_-]{0,63}$")
-    name: str = Field(min_length=1, max_length=128)
+    name: TaxonomyName
     parent_id: Optional[uuid.UUID] = Field(default=None, alias="parentId")
     sort_order: int = Field(default=0, alias="sortOrder")
     model_config = ConfigDict(populate_by_name=True)
 
 
 class QuestionCategoryUpdateRequest(BaseModel):
-    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    name: Optional[TaxonomyName] = None
     parent_id: Optional[uuid.UUID] = Field(default=None, alias="parentId")
     sort_order: Optional[int] = Field(default=None, alias="sortOrder")
     model_config = ConfigDict(populate_by_name=True)
@@ -89,9 +95,9 @@ class QuestionCategoryUpdateRequest(BaseModel):
 
 class QuestionTagCreateRequest(BaseModel):
     code: Optional[str] = Field(default=None, pattern="^[a-z0-9][a-z0-9_-]{0,63}$")
-    name: str = Field(min_length=1, max_length=128)
+    name: TaxonomyName
     model_config = ConfigDict(populate_by_name=True)
 
 
 class QuestionTagUpdateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=128)
+    name: TaxonomyName

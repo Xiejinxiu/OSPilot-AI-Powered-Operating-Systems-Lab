@@ -18,7 +18,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import FileResponse
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from ... import question_versions
@@ -63,6 +63,17 @@ settings = get_settings()
 
 router = APIRouter()
 
+CATEGORY_TREE_LOCK_KEY = "question_categories:tree"
+
+
+def _lock_category_tree(db: Session) -> None:
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": CATEGORY_TREE_LOCK_KEY},
+    )
+
 
 def _category_dict(category: QuestionCategory, question_count: int = 0) -> dict:
     return {
@@ -106,6 +117,47 @@ def _category_descendant_ids(db: Session, root_id: uuid.UUID) -> set[uuid.UUID]:
     return result
 
 
+def _category_subtree_question_counts(
+    categories: list[QuestionCategory], direct_counts: dict[uuid.UUID, int]
+) -> dict[uuid.UUID, int]:
+    children: dict[uuid.UUID | None, list[uuid.UUID]] = {}
+    for category in categories:
+        children.setdefault(category.parent_id, []).append(category.id)
+    result: dict[uuid.UUID, int] = {}
+    for category in categories:
+        seen: set[uuid.UUID] = set()
+        stack = [category.id]
+        total = 0
+        while stack:
+            current = stack.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            total += int(direct_counts.get(current, 0))
+            stack.extend(children.get(current, []))
+        result[category.id] = total
+    return result
+
+
+def _tag_ids_for_filter(db: Session, key: str) -> list[uuid.UUID]:
+    exact = db.query(QuestionTag.id).filter(QuestionTag.code == key).first()
+    if exact is not None:
+        return [exact[0]]
+    return [row[0] for row in db.query(QuestionTag.id).filter(QuestionTag.name == key).all()]
+
+
+def _tag_for_metadata(db: Session, key: str) -> QuestionTag:
+    tag = db.query(QuestionTag).filter(QuestionTag.code == key).first()
+    if tag is not None:
+        return tag
+    matches = db.query(QuestionTag).filter(QuestionTag.name == key).limit(2).all()
+    if not matches:
+        raise HTTPException(status_code=400, detail=f"unknown tag: {key}")
+    if len(matches) > 1:
+        raise HTTPException(status_code=400, detail=f"ambiguous tag name, use code: {key}")
+    return matches[0]
+
+
 @router.get("/api/v1/question-categories")
 def question_categories(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
     counts = dict(
@@ -116,7 +168,8 @@ def question_categories(user: User = Depends(get_current_user), db: Session = De
         .order_by(QuestionCategory.sort_order.asc(), QuestionCategory.code.asc())
         .all()
     )
-    return [_category_dict(category, int(counts.get(category.id, 0))) for category in rows]
+    subtree_counts = _category_subtree_question_counts(rows, counts)
+    return [_category_dict(category, subtree_counts.get(category.id, 0)) for category in rows]
 
 
 @router.post("/api/v1/admin/question-categories", status_code=201)
@@ -150,6 +203,7 @@ def update_question_category(
     user: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ) -> dict:
+    _lock_category_tree(db)
     category = db.get(QuestionCategory, category_id)
     if category is None:
         raise HTTPException(status_code=404, detail="category not found")
@@ -284,10 +338,10 @@ def list_questions(
     tag_codes = [item.strip() for item in (tag or []) if item and item.strip()]
     if tag_codes:
         for tag_code in tag_codes:
-            tag_row = db.query(QuestionTag).filter((QuestionTag.code == tag_code) | (QuestionTag.name == tag_code)).first()
-            if tag_row is None:
+            tag_ids = _tag_ids_for_filter(db, tag_code)
+            if not tag_ids:
                 return []
-            tagged_ids = db.query(QuestionTagLink.question_id).filter(QuestionTagLink.tag_id == tag_row.id)
+            tagged_ids = db.query(QuestionTagLink.question_id).filter(QuestionTagLink.tag_id.in_(tag_ids))
             query = query.filter(Question.id.in_(tagged_ids))
     rows = query.order_by(Question.slug.asc()).all()
     tag_map = _question_tag_map(db, [row.id for row in rows])
@@ -347,6 +401,8 @@ def update_question_metadata(
     if question is None:
         raise HTTPException(status_code=404, detail="question not found")
     provided = payload.model_fields_set
+    if "category_id" in provided and payload.category_id is None:
+        raise HTTPException(status_code=400, detail="categoryId cannot be null")
     before = {"title": question.title, "categoryId": str(question.category_id)}
     if payload.title is not None:
         question.title = payload.title.strip()
@@ -361,9 +417,7 @@ def update_question_metadata(
             key = str(raw).strip()
             if not key:
                 continue
-            tag = db.query(QuestionTag).filter((QuestionTag.code == key) | (QuestionTag.name == key)).first()
-            if tag is None:
-                raise HTTPException(status_code=400, detail=f"unknown tag: {key}")
+            tag = _tag_for_metadata(db, key)
             if tag.id not in tag_ids:
                 tag_ids.append(tag.id)
         db.query(QuestionTagLink).filter(QuestionTagLink.question_id == question.id).delete(synchronize_session=False)

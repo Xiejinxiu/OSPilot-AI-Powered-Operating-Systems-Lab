@@ -1,5 +1,6 @@
 """HTTP routes for the question bank and question-version governance."""
 
+import difflib
 import os
 import tempfile
 import uuid
@@ -472,6 +473,208 @@ def update_question_metadata(
     )
     db.commit()
     return {"id": str(question.id), "slug": question.slug, "title": question.title, "categoryId": str(question.category_id)}
+
+
+def _asset_text(base: Path, key: str | None) -> str | None:
+    if not key:
+        return None
+    try:
+        path = (base / key).resolve()
+        root = base.resolve()
+        path.relative_to(root)
+    except (ValueError, OSError):
+        return None
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _case_diff_fields(case: QuestionCase) -> dict:
+    return {
+        "kind": case.kind,
+        "points": case.points,
+        "layer": case.layer,
+        "validator": case.validator,
+        "config": case.config or {},
+        "inputKey": case.input_key,
+        "expectedKey": case.expected_key,
+        "timeoutMs": case.timeout_ms,
+        "dependencies": case.dependencies or [],
+    }
+
+
+@router.get("/api/v1/teacher/questions/{question_id}/version-diff")
+def question_version_diff(
+    question_id: uuid.UUID,
+    from_version: int = Query(alias="fromVersion"),
+    to_version: int = Query(alias="toVersion"),
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question = db.get(Question, question_id)
+    if question is None:
+        raise HTTPException(status_code=404, detail="question not found")
+    from_qv = (
+        db.query(QuestionVersion)
+        .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == from_version)
+        .first()
+    )
+    to_qv = (
+        db.query(QuestionVersion)
+        .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == to_version)
+        .first()
+    )
+    if from_qv is None or to_qv is None:
+        raise HTTPException(status_code=404, detail="question version not found")
+    fields = []
+    base_fields = [
+        ("title", from_qv.title, to_qv.title),
+        ("maxScore", from_qv.max_score, to_qv.max_score),
+        ("envProfile", from_qv.env_profile, to_qv.env_profile),
+        ("gdbRequired", from_qv.gdb_required, to_qv.gdb_required),
+        ("partialCredit", bool((from_qv.rubric or {}).get("partial_credit", True)), bool((to_qv.rubric or {}).get("partial_credit", True))),
+        ("rubricVersion", from_qv.rubric_version, to_qv.rubric_version),
+        ("rubric", from_qv.rubric or {}, to_qv.rubric or {}),
+    ]
+    for name, before, after in base_fields:
+        fields.append({"field": name, "before": before, "after": after, "changed": before != after})
+    from_root = question_versions.lab_dir(from_qv)
+    to_root = question_versions.lab_dir(to_qv)
+    from_readme = _asset_text(from_root, "public/README.md") or ""
+    to_readme = _asset_text(to_root, "public/README.md") or ""
+    readme_changed = from_readme != to_readme
+    readme_diff = ""
+    if readme_changed:
+        readme_diff = "\n".join(
+            difflib.unified_diff(
+                from_readme.splitlines(),
+                to_readme.splitlines(),
+                fromfile=f"v{from_version}/public/README.md",
+                tofile=f"v{to_version}/public/README.md",
+                lineterm="",
+            )
+        )[:50000]
+    from_cases = {
+        case.test_id: case
+        for case in db.query(QuestionCase).filter(QuestionCase.question_version_id == from_qv.id).all()
+    }
+    to_cases = {
+        case.test_id: case
+        for case in db.query(QuestionCase).filter(QuestionCase.question_version_id == to_qv.id).all()
+    }
+    added = [_case_diff_fields(case) | {"testId": case.test_id} for tid, case in to_cases.items() if tid not in from_cases]
+    removed = [_case_diff_fields(case) | {"testId": case.test_id} for tid, case in from_cases.items() if tid not in to_cases]
+    changed_cases = []
+    unchanged_count = 0
+    for test_id, from_case in from_cases.items():
+        to_case = to_cases.get(test_id)
+        if to_case is None:
+            continue
+        before_fields = _case_diff_fields(from_case)
+        after_fields = _case_diff_fields(to_case)
+        changes = [
+            {"field": key, "before": before_fields[key], "after": after_fields[key]}
+            for key in before_fields
+            if before_fields[key] != after_fields[key]
+        ]
+        from_base = from_root / ("public" if from_case.kind == "sample" else "private")
+        to_base = to_root / ("public" if to_case.kind == "sample" else "private")
+        content_diffs = []
+        for label, before_key, after_key in (
+            ("input", from_case.input_key, to_case.input_key),
+            ("expected", from_case.expected_key, to_case.expected_key),
+        ):
+            before_text = _asset_text(from_base, before_key)
+            after_text = _asset_text(to_base, after_key)
+            if before_text != after_text:
+                diff_text = ""
+                if before_text is not None or after_text is not None:
+                    diff_text = "\n".join(
+                        difflib.unified_diff(
+                            (before_text or "").splitlines(),
+                            (after_text or "").splitlines(),
+                            fromfile=f"v{from_version}:{before_key or label}",
+                            tofile=f"v{to_version}:{after_key or label}",
+                            lineterm="",
+                        )
+                    )[:20000]
+                content_diffs.append({"file": label, "diff": diff_text})
+        if changes or content_diffs:
+            changed_cases.append({"testId": test_id, "changes": changes, "contentDiffs": content_diffs})
+        else:
+            unchanged_count += 1
+    changed = (
+        any(item["changed"] for item in fields)
+        or readme_changed
+        or bool(added)
+        or bool(removed)
+        or bool(changed_cases)
+    )
+    audit(
+        db,
+        user.id,
+        "question.version_diff",
+        "question",
+        str(question.id),
+        after={"question": question.slug, "fromVersion": from_version, "toVersion": to_version},
+    )
+    db.commit()
+    return {
+        "questionId": str(question.id),
+        "slug": question.slug,
+        "fromVersion": from_version,
+        "toVersion": to_version,
+        "changed": changed,
+        "fields": fields,
+        "readme": {"changed": readme_changed, "diff": readme_diff},
+        "cases": {
+            "added": added,
+            "removed": removed,
+            "changed": changed_cases,
+            "unchanged": unchanged_count,
+        },
+    }
+
+
+@router.get("/api/v1/questions/{question_id}/versions/{version}/cases/{test_id}/content")
+@router.get("/api/v1/teacher/questions/{question_id}/versions/{version}/cases/{test_id}/content")
+def get_question_case_content(
+    question_id: uuid.UUID,
+    version: int,
+    test_id: str,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question, qv = _require_question_version(db, question_id, version)
+    case = (
+        db.query(QuestionCase)
+        .filter(QuestionCase.question_version_id == qv.id, QuestionCase.test_id == test_id)
+        .first()
+    )
+    if case is None:
+        raise HTTPException(status_code=404, detail="case not found")
+    input_content, expected_content = question_versions.read_case_content(qv, case)
+    audit(
+        db,
+        user.id,
+        "question.case_content.view",
+        "question_version",
+        str(qv.id),
+        after={"question": question.slug, "version": qv.version, "testId": test_id, "teacherView": True},
+    )
+    db.commit()
+    return {
+        "testId": case.test_id,
+        "kind": case.kind,
+        "inputKey": case.input_key,
+        "expectedKey": case.expected_key,
+        "inputContent": input_content,
+        "expectedContent": expected_content,
+        "readOnly": qv.status != "draft",
+    }
 
 
 @router.get("/api/v1/questions/{question_id}/versions/{version}")

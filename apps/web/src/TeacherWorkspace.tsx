@@ -83,6 +83,71 @@ type ImportPreview = {
   };
 };
 
+type CaseContent = {
+  testId: string;
+  kind: string;
+  inputKey: string | null;
+  expectedKey: string | null;
+  inputContent: string | null;
+  expectedContent: string | null;
+  readOnly: boolean;
+};
+
+type VersionDiffField = {
+  field: string;
+  before: unknown;
+  after: unknown;
+  changed: boolean;
+};
+
+type VersionDiffCaseChange = {
+  testId: string;
+  changes: { field: string; before: unknown; after: unknown }[];
+  contentDiffs: { file: string; diff: string }[];
+};
+
+type VersionDiff = {
+  questionId: string;
+  slug: string;
+  fromVersion: number;
+  toVersion: number;
+  changed: boolean;
+  fields: VersionDiffField[];
+  readme: { changed: boolean; diff: string };
+  cases: {
+    added: Record<string, unknown>[];
+    removed: Record<string, unknown>[];
+    changed: VersionDiffCaseChange[];
+    unchanged: number;
+  };
+};
+
+const DIFF_FIELD_LABELS: Record<string, string> = {
+  title: "标题",
+  maxScore: "满分",
+  envProfile: "环境档案",
+  gdbRequired: "需要 gdb",
+  partialCredit: "部分分",
+  rubricVersion: "rubric 版本",
+  rubric: "rubric",
+  kind: "类型",
+  points: "分值",
+  layer: "层级",
+  validator: "validator",
+  config: "config",
+  inputKey: "input 路径",
+  expectedKey: "expected 路径",
+  timeoutMs: "超时(ms)",
+  dependencies: "依赖",
+};
+
+function formatDiffValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value;
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return JSON.stringify(value, null, 2);
+}
+
 const IMPORT_ACTION_LABELS: Record<string, string> = {
   create: "新建草稿",
   replace_draft: "覆盖草稿",
@@ -957,6 +1022,21 @@ export function QuestionBankPanel({
   const [draftSaving, setDraftSaving] = useState(false);
   const [caseForm, setCaseForm] = useState<CaseForm | null>(null);
   const [caseEditTarget, setCaseEditTarget] = useState<string | null>(null);
+  const [caseContent, setCaseContent] = useState<{
+    testId: string;
+    inputContent: string | null;
+    expectedContent: string | null;
+  } | null>(null);
+  const [caseViewer, setCaseViewer] = useState<CaseContent | null>(null);
+  const [caseViewerLoading, setCaseViewerLoading] = useState(false);
+  const [diffState, setDiffState] = useState<{
+    question: BankQuestion;
+    fromVersion: number;
+    toVersion: number;
+    data: VersionDiff | null;
+    loading: boolean;
+    error: string;
+  } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -977,6 +1057,7 @@ export function QuestionBankPanel({
     setRubricText(JSON.stringify(detail.rubric ?? {}, null, 2));
     setCaseForm(null);
     setCaseEditTarget(null);
+    setCaseContent(null);
   };
 
   const patchDetail = (patch: Partial<BankVersionDetail>) => {
@@ -1264,8 +1345,12 @@ export function QuestionBankPanel({
     setCaseForm(emptyCaseForm());
   };
 
-  const openEditCase = (item: BankCase) => {
+  const openEditCase = async (item: BankCase) => {
+    if (!caseDetail) return;
+    const questionId = caseDetail.questionId;
+    const version = caseDetail.version;
     setCaseEditTarget(item.testId);
+    setCaseContent(null);
     setCaseForm({
       testId: item.testId,
       kind: item.kind,
@@ -1280,6 +1365,76 @@ export function QuestionBankPanel({
       inputContent: "",
       expectedContent: "",
     });
+    try {
+      const content = await apiJson<CaseContent>(
+        `/teacher/questions/${questionId}/versions/${version}/cases/${encodeURIComponent(item.testId)}/content`,
+      );
+      setCaseContent({
+        testId: item.testId,
+        inputContent: content.inputContent,
+        expectedContent: content.expectedContent,
+      });
+      setCaseForm((previous) =>
+        previous && previous.testId === item.testId
+          ? {
+              ...previous,
+              inputContent: content.inputContent ?? "",
+              expectedContent: content.expectedContent ?? "",
+            }
+          : previous,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const openCaseViewer = async (item: BankCase) => {
+    if (!caseDetail) return;
+    setCaseViewerLoading(true);
+    setError("");
+    try {
+      const content = await apiJson<CaseContent>(
+        `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases/${encodeURIComponent(item.testId)}/content`,
+      );
+      setCaseViewer(content);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCaseViewerLoading(false);
+    }
+  };
+
+  const loadVersionDiff = async (question: BankQuestion, fromVersion: number, toVersion: number) => {
+    setDiffState({
+      question,
+      fromVersion,
+      toVersion,
+      data: null,
+      loading: true,
+      error: "",
+    });
+    try {
+      const data = await apiJson<VersionDiff>(
+        `/teacher/questions/${question.id}/version-diff?fromVersion=${fromVersion}&toVersion=${toVersion}`,
+      );
+      setDiffState((previous) =>
+        previous && previous.question.id === question.id
+          ? { ...previous, data, loading: false, error: "" }
+          : previous,
+      );
+    } catch (e) {
+      setDiffState((previous) =>
+        previous && previous.question.id === question.id
+          ? { ...previous, loading: false, error: e instanceof Error ? e.message : String(e) }
+          : previous,
+      );
+    }
+  };
+
+  const openVersionDiff = (question: BankQuestion) => {
+    const sorted = [...question.versions].sort((a, b) => a.version - b.version);
+    if (sorted.length < 2) return;
+    void loadVersionDiff(question, sorted[0].version, sorted[sorted.length - 1].version);
   };
 
   const saveCase = async () => {
@@ -1308,8 +1463,16 @@ export function QuestionBankPanel({
       };
       if (caseForm.input.trim()) payload.input = caseForm.input.trim();
       if (caseForm.expected.trim()) payload.expected = caseForm.expected.trim();
-      if (caseForm.inputContent) payload.inputContent = caseForm.inputContent;
-      if (caseForm.expectedContent) payload.expectedContent = caseForm.expectedContent;
+      const existingHasInput =
+        Boolean(caseEditTarget) &&
+        caseContent?.testId === caseEditTarget &&
+        caseContent.inputContent !== null;
+      const existingHasExpected =
+        Boolean(caseEditTarget) &&
+        caseContent?.testId === caseEditTarget &&
+        caseContent.expectedContent !== null;
+      if (caseForm.inputContent !== "" || existingHasInput) payload.inputContent = caseForm.inputContent;
+      if (caseForm.expectedContent !== "" || existingHasExpected) payload.expectedContent = caseForm.expectedContent;
       const detail = await apiJson<BankVersionDetail>(
         caseEditTarget
           ? `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases/${encodeURIComponent(caseEditTarget)}`
@@ -1321,6 +1484,7 @@ export function QuestionBankPanel({
         },
       );
       applyDetail(detail, caseDetail.questionId);
+      setCaseContent(null);
       setNotice(caseEditTarget ? `用例 ${caseForm.testId} 已更新` : `用例 ${caseForm.testId} 已创建`);
       await onRefresh();
     } catch (e) {
@@ -1538,6 +1702,15 @@ export function QuestionBankPanel({
                 tags={allTags}
                 onRefresh={onRefresh}
               />
+              {question.versions.length >= 2 && (
+                <button
+                  type="button"
+                  className="secondary adm-btn-small"
+                  onClick={() => openVersionDiff(question)}
+                >
+                  版本对比
+                </button>
+              )}
               <button
                 type="button"
                 className="secondary adm-btn-small"
@@ -1873,9 +2046,15 @@ export function QuestionBankPanel({
                         <td>{item.expectedKey ?? "—"}</td>
                         <td>{(item.dependencies ?? []).join(", ") || "—"}</td>
                         <td>
-                          {caseDetail.status === "draft" && (
+                          {caseDetail.status === "draft" ? (
                             <div className="qedit-case-actions">
-                              <button type="button" className="secondary adm-btn-small" onClick={() => openEditCase(item)}>编辑</button>
+                              <button
+                                type="button"
+                                className="secondary adm-btn-small"
+                                onClick={() => void openEditCase(item)}
+                              >
+                                编辑
+                              </button>
                               <button
                                 type="button"
                                 className="adm-btn-danger-text adm-btn-small"
@@ -1883,6 +2062,17 @@ export function QuestionBankPanel({
                                 onClick={() => void deleteCase(item.testId)}
                               >
                                 删除
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="qedit-case-actions">
+                              <button
+                                type="button"
+                                className="secondary adm-btn-small"
+                                disabled={caseViewerLoading}
+                                onClick={() => void openCaseViewer(item)}
+                              >
+                                查看内容
                               </button>
                             </div>
                           )}
@@ -2004,6 +2194,7 @@ export function QuestionBankPanel({
                         onClick={() => {
                           setCaseForm(null);
                           setCaseEditTarget(null);
+                          setCaseContent(null);
                         }}
                       >
                         取消
@@ -2021,6 +2212,182 @@ export function QuestionBankPanel({
           )}
         </div>
       ))}
+
+      {caseViewer && (
+        <Dialog
+          open={Boolean(caseViewer)}
+          title={`用例内容 · ${caseViewer.testId}`}
+          onClose={() => setCaseViewer(null)}
+          width={760}
+        >
+          <div className="qedit-case-viewer">
+            <div className="adm-subtle">
+              {caseViewer.kind} · input: {caseViewer.inputKey ?? "—"} · expected: {caseViewer.expectedKey ?? "—"}
+            </div>
+            <div className="qdiff-section">
+              <h4>input 文件内容</h4>
+              <pre className="qdiff-pre">{caseViewer.inputContent ?? "（无 input 文件）"}</pre>
+            </div>
+            <div className="qdiff-section">
+              <h4>expected 文件内容</h4>
+              <pre className="qdiff-pre">{caseViewer.expectedContent ?? "（无 expected 文件）"}</pre>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {diffState && (
+        <Dialog
+          open={Boolean(diffState)}
+          title={`版本对比 · ${diffState.question.title}`}
+          onClose={() => setDiffState(null)}
+          width={860}
+        >
+          <div className="qdiff">
+            <div className="qdiff-controls">
+              <label>
+                <span>从版本</span>
+                <select
+                  value={diffState.fromVersion}
+                  onChange={(event) =>
+                    setDiffState((previous) =>
+                      previous ? { ...previous, fromVersion: Number(event.target.value) } : previous,
+                    )
+                  }
+                >
+                  {[...diffState.question.versions]
+                    .sort((a, b) => a.version - b.version)
+                    .map((version) => (
+                      <option key={version.id} value={version.version}>
+                        v{version.version}（{version.status}）
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                <span>到版本</span>
+                <select
+                  value={diffState.toVersion}
+                  onChange={(event) =>
+                    setDiffState((previous) =>
+                      previous ? { ...previous, toVersion: Number(event.target.value) } : previous,
+                    )
+                  }
+                >
+                  {[...diffState.question.versions]
+                    .sort((a, b) => a.version - b.version)
+                    .map((version) => (
+                      <option key={version.id} value={version.version}>
+                        v{version.version}（{version.status}）
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={diffState.loading}
+                onClick={() => void loadVersionDiff(diffState.question, diffState.fromVersion, diffState.toVersion)}
+              >
+                {diffState.loading ? "对比中…" : "开始对比"}
+              </button>
+            </div>
+            {diffState.error && <div className="error">{diffState.error}</div>}
+            {diffState.loading && <div className="adm-subtle">正在计算版本差异…</div>}
+            {diffState.data && !diffState.data.changed && (
+              <div className="adm-subtle">v{diffState.fromVersion} 与 v{diffState.toVersion} 内容一致。</div>
+            )}
+            {diffState.data && diffState.data.changed && (
+              <div className="qdiff-results">
+                {diffState.data.fields.some((item) => item.changed) && (
+                  <div className="qdiff-section">
+                    <h4>基础信息</h4>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>字段</th>
+                          <th>v{diffState.data.fromVersion}</th>
+                          <th>v{diffState.data.toVersion}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {diffState.data.fields
+                          .filter((item) => item.changed)
+                          .map((item) => (
+                            <tr key={item.field}>
+                              <td>{DIFF_FIELD_LABELS[item.field] ?? item.field}</td>
+                              <td><pre className="qdiff-inline-pre">{formatDiffValue(item.before)}</pre></td>
+                              <td><pre className="qdiff-inline-pre">{formatDiffValue(item.after)}</pre></td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {diffState.data.readme.changed && (
+                  <div className="qdiff-section">
+                    <h4>题面 README.md</h4>
+                    <pre className="qdiff-pre">{diffState.data.readme.diff || "（无文本差异）"}</pre>
+                  </div>
+                )}
+                {(diffState.data.cases.added.length > 0 ||
+                  diffState.data.cases.removed.length > 0 ||
+                  diffState.data.cases.changed.length > 0) && (
+                  <div className="qdiff-section">
+                    <h4>测试用例</h4>
+                    {diffState.data.cases.added.length > 0 && (
+                      <div className="qdiff-case-group">
+                        <strong>新增用例（{diffState.data.cases.added.length}）</strong>
+                        {diffState.data.cases.added.map((item) => (
+                          <div key={`added-${String(item.testId)}`} className="qdiff-case-line">
+                            + {String(item.testId)} · {String(item.kind ?? "validation")} · {String(item.points ?? 0)} 分 · {String(item.layer ?? "L0")} · {String(item.validator ?? "stdout")}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {diffState.data.cases.removed.length > 0 && (
+                      <div className="qdiff-case-group">
+                        <strong>删除用例（{diffState.data.cases.removed.length}）</strong>
+                        {diffState.data.cases.removed.map((item) => (
+                          <div key={`removed-${String(item.testId)}`} className="qdiff-case-line">
+                            - {String(item.testId)} · {String(item.kind ?? "validation")} · {String(item.points ?? 0)} 分 · {String(item.layer ?? "L0")} · {String(item.validator ?? "stdout")}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {diffState.data.cases.changed.length > 0 && (
+                      <div className="qdiff-case-group">
+                        <strong>修改用例（{diffState.data.cases.changed.length}）</strong>
+                        {diffState.data.cases.changed.map((item) => (
+                          <div key={`changed-${item.testId}`} className="qdiff-changed-case">
+                            <div className="qdiff-case-name">{item.testId}</div>
+                            {item.changes.map((change) => (
+                              <div key={change.field} className="qdiff-change-line">
+                                <span>{DIFF_FIELD_LABELS[change.field] ?? change.field}</span>
+                                <code>{formatDiffValue(change.before)}</code>
+                                <span>→</span>
+                                <code>{formatDiffValue(change.after)}</code>
+                              </div>
+                            ))}
+                            {item.contentDiffs.map((contentDiff) => (
+                              <div key={contentDiff.file} className="qdiff-content-diff">
+                                <div className="adm-subtle">{contentDiff.file} 文件差异</div>
+                                <pre className="qdiff-pre">{contentDiff.diff || "（内容已变化）"}</pre>
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="adm-subtle">
+                      未变化用例 {diffState.data.cases.unchanged} 个
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }

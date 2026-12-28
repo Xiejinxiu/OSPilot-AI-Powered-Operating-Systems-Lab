@@ -28,6 +28,11 @@ def _role_codes(db: Session) -> set[str]:
     return {row[0] for row in db.query(Role.code).all()}
 
 
+def lock_admin_role(db: Session) -> Role | None:
+    """Serialize every transaction that can change the active-admin set."""
+    return db.query(Role).filter(Role.code == "admin").with_for_update().first()
+
+
 def _admin_user_view(db: Session, user: User) -> dict:
     return {
         "id": str(user.id),

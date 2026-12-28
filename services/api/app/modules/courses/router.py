@@ -41,6 +41,7 @@ from .service import (
     COURSE_STATUS_ARCHIVED,
     COURSE_STATUS_DRAFT,
     course_view,
+    count_effective_course_teachers,
     courses_for_user,
     require_course_roster_import,
 )
@@ -212,15 +213,17 @@ def add_course_teacher(
     user: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ) -> dict:
-    # Lock the course row so concurrent last-teacher checks serialize.
+    # Unified lock order: target User first, then the Course row.
+    account = db.query(User).filter(User.id == payload.user_id).with_for_update().first()
+    if account is None:
+        raise HTTPException(status_code=404, detail="user not found")
     course = db.query(Course).filter(Course.id == course_id).with_for_update().first()
     if course is None:
         raise HTTPException(status_code=404, detail="course not found")
     if course.status == COURSE_STATUS_ARCHIVED:
         raise HTTPException(status_code=409, detail="course is archived")
-    account = db.get(User, payload.user_id)
-    if account is None:
-        raise HTTPException(status_code=404, detail="user not found")
+    if not account.is_active:
+        raise HTTPException(status_code=400, detail="target user is inactive")
     if "teacher" not in user_roles(db, account.id):
         raise HTTPException(status_code=400, detail="target user must have the teacher role")
     enrollment = (
@@ -260,6 +263,8 @@ def remove_course_teacher(
     user: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ) -> dict:
+    # Same lock order as add: target User -> Course -> Enrollment.
+    db.query(User).filter(User.id == teacher_id).with_for_update().first()
     course = db.query(Course).filter(Course.id == course_id).with_for_update().first()
     if course is None:
         raise HTTPException(status_code=404, detail="course not found")
@@ -277,15 +282,12 @@ def remove_course_teacher(
     )
     if enrollment is None:
         raise HTTPException(status_code=404, detail="course teacher not found")
-    teacher_count = (
-        db.query(Enrollment)
-        .filter(
-            Enrollment.course_id == course.id,
-            Enrollment.role == COURSE_ROLE_TEACHER,
-        )
-        .count()
+    other_effective = count_effective_course_teachers(
+        db,
+        course.id,
+        exclude_user_id=teacher_id,
     )
-    last_teacher = teacher_count <= 1
+    last_teacher = other_effective == 0
     if last_teacher and not confirmRemoveLast:
         raise HTTPException(
             status_code=409,

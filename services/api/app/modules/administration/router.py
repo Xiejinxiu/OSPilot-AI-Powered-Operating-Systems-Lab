@@ -13,6 +13,7 @@ from ...models import (
     Assignment,
     AssignmentQuestion,
     Course,
+    Enrollment,
     EnvironmentProfile,
     GradeRun,
     LabSession,
@@ -53,6 +54,7 @@ from .service import (
     _platform_settings_view,
     _replace_user_roles,
     _role_codes,
+    lock_admin_role,
 )
 
 router = APIRouter()
@@ -92,6 +94,8 @@ def admin_create_user(
         must_change_password=True,
         is_active=True,
     )
+    if "admin" in codes:
+        lock_admin_role(db)
     db.add(user)
     try:
         db.flush()
@@ -141,6 +145,26 @@ def admin_update_user(
     new_active = target.is_active if payload.is_active is None else payload.is_active
     if target.id == actor.id and not new_active:
         raise HTTPException(status_code=400, detail="cannot deactivate your own account")
+    if "admin" in before["roles"] or "admin" in new_roles:
+        lock_admin_role(db)
+    removes_teacher = "teacher" in before["roles"] and "teacher" not in new_roles
+    if removes_teacher:
+        teacher_enrollment = (
+            db.query(Enrollment.id)
+            .filter(
+                Enrollment.user_id == target.id,
+                Enrollment.role == "teacher",
+            )
+            .first()
+        )
+        if teacher_enrollment is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "cannot remove the teacher role while the user is assigned as "
+                    "a course teacher; remove all course teacher assignments first"
+                ),
+            )
     loses_admin = "admin" in before["roles"] and "admin" not in new_roles
     deactivates_admin = "admin" in before["roles"] and before["isActive"] and not new_active
     if (loses_admin or deactivates_admin) and target.is_active and _active_admin_count(db) <= 1:

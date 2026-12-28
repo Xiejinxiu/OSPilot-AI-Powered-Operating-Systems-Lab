@@ -3,9 +3,10 @@
 import uuid
 
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ...models import Course, Enrollment, User
+from ...models import Course, Enrollment, Role, User, UserRole
 from ...security import current_role_set
 
 COURSE_STATUS_DRAFT = "draft"
@@ -48,11 +49,42 @@ def course_role(db: Session, user_id: uuid.UUID, course_id: uuid.UUID) -> str | 
 
 
 def is_course_teacher(db: Session, user_id: uuid.UUID, course_id: uuid.UUID) -> bool:
+    """Only an active user with the system teacher role and this course role."""
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        return False
+    if "teacher" not in current_role_set(db, user_id):
+        return False
     return COURSE_ROLE_TEACHER in course_roles(db, user_id, course_id)
 
 
 def is_admin(db: Session, user_id: uuid.UUID) -> bool:
-    return "admin" in current_role_set(db, user_id)
+    user = db.get(User, user_id)
+    return bool(user is not None and user.is_active and "admin" in current_role_set(db, user_id))
+
+
+def count_effective_course_teachers(
+    db: Session,
+    course_id: uuid.UUID,
+    *,
+    exclude_user_id: uuid.UUID | None = None,
+) -> int:
+    """Count active, system-teacher users with a teacher enrollment in the course."""
+    query = (
+        db.query(func.count(func.distinct(User.id)))
+        .join(Enrollment, Enrollment.user_id == User.id)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .filter(
+            Enrollment.course_id == course_id,
+            Enrollment.role == COURSE_ROLE_TEACHER,
+            User.is_active.is_(True),
+            Role.code == "teacher",
+        )
+    )
+    if exclude_user_id is not None:
+        query = query.filter(User.id != exclude_user_id)
+    return int(query.scalar() or 0)
 
 
 def can_manage_roster(db: Session, user: User, course: Course) -> bool:
@@ -67,8 +99,7 @@ def can_manage_roster(db: Session, user: User, course: Course) -> bool:
 
 
 def require_course_roster_import(db: Session, user: User, course: Course) -> None:
-    roles = current_role_set(db, user.id)
-    if "admin" not in roles and not is_course_teacher(db, user.id, course.id):
+    if not is_admin(db, user.id) and not is_course_teacher(db, user.id, course.id):
         raise HTTPException(status_code=403, detail="course roster access denied")
     if course.status == COURSE_STATUS_ARCHIVED:
         raise HTTPException(status_code=409, detail="course is archived")

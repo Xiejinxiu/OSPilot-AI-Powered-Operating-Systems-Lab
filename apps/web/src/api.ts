@@ -152,17 +152,60 @@ export async function authFetch(
   return response;
 }
 
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  retryAfterSeconds: number | null;
+  detail: unknown;
+
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    retryAfterSeconds: number | null,
+    detail: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.detail = detail;
+  }
+}
+
+export function isApiError(error: unknown): error is ApiError {
+  return error instanceof ApiError;
+}
+
 export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await authFetch(path, init);
   if (!response.ok) {
-    let detail = `${response.status}`;
+    let detail: unknown = `${response.status}`;
+    let code = "";
     try {
       const body = await response.json();
       detail = body.detail ?? detail;
+      code = typeof body.code === "string" ? body.code : "";
     } catch {
       // ignore non-json errors
     }
-    throw new Error(String(detail));
+    let retryAfter: number | null = null;
+    const header = response.headers.get("Retry-After");
+    if (header && Number.isFinite(Number(header))) retryAfter = Number(header);
+    if (detail && typeof detail === "object") {
+      const obj = detail as Record<string, unknown>;
+      if (typeof obj.code === "string") code = obj.code;
+      if (typeof obj.retryAfterSeconds === "number") retryAfter = obj.retryAfterSeconds;
+      if (typeof obj.action === "string" && !code) code = obj.action;
+    }
+    const message =
+      typeof detail === "string"
+        ? detail
+        : detail && typeof detail === "object"
+          ? code || `请求失败（${response.status}）`
+          : String(detail);
+    throw new ApiError(message, response.status, code, retryAfter, detail);
   }
   return (await response.json()) as T;
 }

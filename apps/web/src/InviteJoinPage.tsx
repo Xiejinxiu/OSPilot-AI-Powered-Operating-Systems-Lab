@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { API, authFetch, setToken } from "./api";
+import { formatDateTime } from "./format";
 
 type InviteUser = {
   id: string;
@@ -64,20 +65,6 @@ function loginErrorText(response: Response, detail: string): string {
   if (response.status === 429) return "尝试次数过多，请稍后再试";
   if (detail === "invalid credentials") return "账号或密码错误；如尚无平台账号，请联系任课教师或管理员创建";
   return detail || "登录失败";
-}
-
-function formatTime(value?: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
 }
 
 export default function InviteJoinPage({
@@ -223,7 +210,7 @@ export default function InviteJoinPage({
                 <div className="invite-course-meta">
                   {course?.term && <span>学期 {course.term}</span>}
                   {preview.createdByName && <span>邀请人 {preview.createdByName}</span>}
-                  {preview.expiresAt && <span>有效期至 {formatTime(preview.expiresAt)}</span>}
+                  {preview.expiresAt && <span>有效期至 {formatDateTime(preview.expiresAt)}</span>}
                   {typeof preview.remainingUses === "number" && (
                     <span>剩余名额 {preview.remainingUses}</span>
                   )}

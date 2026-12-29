@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 
 import { apiJson, authFetch } from "./api";
+import { formatDateTime } from "./format";
 
 type Course = {
   id: string;
@@ -88,12 +89,6 @@ const APPEAL_TARGET: Record<string, string> = {
   review: "复核",
   regrade: "重判",
 };
-
-function formatTime(value: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
 
 export function AppealsPanel({ courses }: { courses: Course[] }) {
   const [appeals, setAppeals] = useState<Appeal[]>([]);
@@ -242,7 +237,7 @@ export function AppealsPanel({ courses }: { courses: Course[] }) {
                 <div className="appeal-facts">
                   <span>目标：<strong>{APPEAL_TARGET[appeal.target] ?? appeal.target}</strong></span>
                   <span>当前分：<strong>{appeal.currentScore ?? "—"} / {appeal.currentMaxScore ?? "—"}</strong></span>
-                  <span>提交时间：{formatTime(appeal.createdAt)}</span>
+                  <span>提交时间：{formatDateTime(appeal.createdAt)}</span>
                 </div>
 
                 <div className="appeal-reason">
@@ -269,7 +264,7 @@ export function AppealsPanel({ courses }: { courses: Course[] }) {
                   </div>
                 ) : (
                   <div className="appeal-resolution-box">
-                    <div>处理人：{appeal.handlerName ?? "—"} · 处理时间：{formatTime(appeal.resolvedAt)}</div>
+                    <div>处理人：{appeal.handlerName ?? "—"} · 处理时间：{formatDateTime(appeal.resolvedAt)}</div>
                     <div>说明：{appeal.resolutionNote ?? "—"}</div>
                     {appeal.regradeRunId && (
                       <div>重判 run：<code>{appeal.regradeRunId.slice(0, 8)}</code></div>
@@ -509,7 +504,7 @@ export function GradesPanel({ courses }: { courses: Course[] }) {
                                       <tbody>
                                         {student.adjustments.map((item) => (
                                           <tr key={item.id}>
-                                            <td>{formatTime(item.createdAt)}</td>
+                                            <td>{formatDateTime(item.createdAt)}</td>
                                             <td>{item.delta > 0 ? `+${item.delta}` : item.delta}</td>
                                             <td>{item.autoTotal}</td>
                                             <td>{item.adjustmentTotal}</td>
@@ -894,7 +889,7 @@ export function ExportsPanel({ courses }: { courses: Course[] }) {
                       <td className="adm-mono">{job.format}</td>
                       <td><span className={`adm-tag adm-tag-${tone}`}>{EXPORT_STATUS_TEXT[job.status] ?? job.status}</span></td>
                       <td className="adm-mono">{job.rowCount}</td>
-                      <td>{formatTime(job.expiresAt)}</td>
+                      <td>{formatDateTime(job.expiresAt)}</td>
                       <td>
                         {job.status === "done" && job.downloadAvailable && (
                           <button type="button" className="adm-btn-text" onClick={() => void download(job)}>下载</button>

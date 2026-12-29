@@ -1238,20 +1238,21 @@
 /* 后台全局：学院蓝索引统一外壳与基础组件                              */
 /* ------------------------------------------------------------------ */
 .adm-root {
-  --adm-bg: #eef3f8;
-  --adm-paper: #f5f8fc;
-  --adm-surface: #fbfdff;
-  --adm-ink: #1b2a3a;
-  --adm-soft: #4b5f73;
-  --adm-faint: #5f7286;
-  --adm-rule: #d6e0eb;
-  --adm-rule-strong: #a9bccf;
-  --adm-accent: #2f6fad;
-  --adm-accent-deep: #1d4f7a;
-  --adm-danger: #a33a32;
-  --adm-success: #2f6b45;
-  --adm-amber: #96661c;
-  --adm-serif: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --adm-bg: var(--os-color-bg);
+  --adm-paper: var(--os-color-paper);
+  --adm-surface: var(--os-color-surface);
+  --adm-ink: var(--os-color-ink);
+  --adm-soft: var(--os-color-soft);
+  --adm-faint: var(--os-color-faint);
+  --adm-rule: var(--os-color-rule);
+  --adm-rule-strong: var(--os-color-rule-strong);
+  --adm-accent: var(--os-color-accent);
+  --adm-accent-deep: var(--os-color-accent-deep);
+  --adm-danger: var(--os-status-danger);
+  --adm-success: var(--os-status-success);
+  --adm-amber: var(--os-status-warning);
+  --adm-serif: var(--os-font-serif);
+  --adm-mono: var(--os-font-mono);
   background: var(--adm-bg);
   color: var(--adm-ink);
 }
@@ -1420,16 +1421,16 @@
 .adm-panel-head h3 { font-family: var(--adm-serif); font-size: 19px; font-weight: 600; letter-spacing: .03em; color: var(--adm-ink); }
 .adm-panel-body { padding: 18px; }
 .adm-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border-radius: 2px; font-size: 11.5px; }
-.adm-tag-info { background: var(--adm-paper); color: var(--adm-faint); border-color: var(--adm-rule); }
-.adm-tag-success { background: #eef7f1; color: var(--adm-success); border-color: #c9e2d1; }
-.adm-tag-warning { background: #fbf4e8; color: var(--adm-amber); border-color: #ead6b5; }
-.adm-tag-danger { background: #fdf2f1; color: var(--adm-danger); border-color: #e7c1bd; }
-.adm-tag-primary { background: #eef5fc; color: var(--adm-accent); border-color: #c5d9ec; }
-.adm-alert { border-radius: 2px; font-size: 12.5px; }
-.adm-alert-error { background: #fdf2f1; color: var(--adm-danger); border-color: #e7c1bd; }
-.adm-alert-success { background: #eef7f1; color: var(--adm-success); border-color: #c9e2d1; }
-.adm-alert-warning { background: #fbf4e8; color: var(--adm-amber); border-color: #ead6b5; }
-.adm-alert-info { background: var(--adm-paper); color: var(--adm-faint); border-color: var(--adm-rule); }
+.adm-tag-info { background: var(--os-status-info-bg); color: var(--os-status-info); border-color: var(--os-status-info-border); }
+.adm-tag-success { background: var(--os-status-success-bg); color: var(--os-status-success); border-color: var(--os-status-success-border); }
+.adm-tag-warning { background: var(--os-status-warning-bg); color: var(--os-status-warning); border-color: var(--os-status-warning-border); }
+.adm-tag-danger { background: var(--os-status-danger-bg); color: var(--os-status-danger); border-color: var(--os-status-danger-border); }
+.adm-tag-primary { background: var(--os-color-accent-soft); color: var(--os-color-accent); border-color: var(--os-color-accent-border); }
+.adm-alert { border-radius: var(--os-radius-sm); font-size: 12.5px; }
+.adm-alert-error { background: var(--os-status-danger-bg); color: var(--os-status-danger); border-color: var(--os-status-danger-border); }
+.adm-alert-success { background: var(--os-status-success-bg); color: var(--os-status-success); border-color: var(--os-status-success-border); }
+.adm-alert-warning { background: var(--os-status-warning-bg); color: var(--os-status-warning); border-color: var(--os-status-warning-border); }
+.adm-alert-info { background: var(--os-status-info-bg); color: var(--os-status-info); border-color: var(--os-status-info-border); }
 .adm-empty { color: var(--adm-faint); font-size: 12.5px; }
 .adm-dialog { border-radius: 3px; border: 1px solid var(--adm-rule-strong); box-shadow: 0 18px 44px rgba(27, 42, 58, .18); }
 .adm-dialog-head { font-family: var(--adm-serif); font-size: 20px; font-weight: 600; color: var(--adm-ink); }

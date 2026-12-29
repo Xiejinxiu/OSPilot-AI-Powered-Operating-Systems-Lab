@@ -673,7 +673,6 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
 
   const activeUsers = users.filter((user) => user.isActive).length;
   const inactiveUsers = users.length - activeUsers;
-  const pendingPassword = users.filter((user) => user.mustChangePassword).length;
 
   return (
     <div className="adm-page">
@@ -710,10 +709,6 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           <span className="adm-ledger-label">停用账号</span>
           <div className="adm-ledger-figure"><strong>{inactiveUsers}</strong><span>禁止登录</span></div>
         </div>
-        <div className="adm-ledger-item">
-          <span className="adm-ledger-label">初始密码未修改</span>
-          <div className="adm-ledger-figure"><strong>{pendingPassword}</strong><span>下次登录强制改密</span></div>
-        </div>
       </section>
 
       {error && <Alert>{error}</Alert>}
@@ -725,7 +720,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
             {credential.kind === "create" ? "已创建" : "密码已重置"}，临时密码：
             <code>{credential.password}</code>
           </div>
-          <div className="adm-subtle">此密码只显示一次，请转交用户并提醒首次登录修改。</div>
+          <div className="adm-subtle">此密码只显示一次，请安全转交用户。</div>
         </Alert>
       )}
 
@@ -756,7 +751,6 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                 <th>姓名</th>
                 <th>角色</th>
                 <th>状态</th>
-                <th>初始密码</th>
                 <th>创建时间</th>
                 <th>操作</th>
               </tr>
@@ -791,9 +785,6 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                         {user.isActive ? "启用" : "停用"}
                       </span>
                     </div>
-                  </td>
-                  <td>
-                    {user.mustChangePassword ? <Tag tone="warning">未修改</Tag> : <Tag tone="info">已修改</Tag>}
                   </td>
                   <td>{formatTime(user.createdAt)}</td>
                   <td>
@@ -868,7 +859,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                 placeholder="留空则自动生成临时密码"
                 onChange={(event) => setDraft({ ...draft, password: event.target.value })}
               />
-              <span className="adm-field-hint">新账号首次登录必须修改密码。</span>
+              <span className="adm-field-hint">留空时自动生成初始密码，请将密码安全转交用户。</span>
             </label>
           </div>
         )}
@@ -1516,7 +1507,6 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
                   <th>学号 / 用户名</th>
                   <th>姓名</th>
                   <th>课程角色</th>
-                  <th>初始密码</th>
                 </tr>
               </thead>
               <tbody>
@@ -1526,7 +1516,6 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
                     <td className="adm-mono">{row.username}</td>
                     <td>{row.displayName}</td>
                     <td><Tag tone="primary">{row.role === "student" ? "学生" : row.role}</Tag></td>
-                    <td>{row.mustChangePassword ? <Tag tone="warning">未修改</Tag> : <Tag tone="info">已修改</Tag>}</td>
                   </tr>
                 ))}
               </tbody>

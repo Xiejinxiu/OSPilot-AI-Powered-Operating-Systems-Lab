@@ -31,7 +31,9 @@ JSON_TYPES = ("application/json", "application/problem+json")
 _NEVER_CACHED_PATHS = (
     re.compile(r"^/api/v1/users/[^/]+/reset-password$"),
     re.compile(r"^/api/v1/admin/users$"),
+    re.compile(r"^/api/v1/admin/users/import$"),
     re.compile(r"^/api/v1/courses/[^/]+/roster/import$"),
+    re.compile(r"^/api/v1/courses/[^/]+/roster/students$"),
     re.compile(r"^/api/v1/courses/[^/]+/invites$"),
 )
 _SENSITIVE_RESPONSE_KEYS = {

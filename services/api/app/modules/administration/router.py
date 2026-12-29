@@ -3,7 +3,7 @@
 import secrets
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -35,6 +35,11 @@ from ...shared.audit import audit
 from ...shared.db_errors import is_unique_violation
 from ...shared.time import iso, now_utc
 from ..auth.service import bump_session_epoch, revoke_all_auth_sessions, revoke_all_refresh_tokens
+from ..courses.roster import (
+    import_roster_bytes,
+    lock_course_for_roster,
+    roster_template_response,
+)
 from ..sessions.constants import LIVE_SESSION_STATES
 from ..sessions.service import terminate_user_sessions
 from .schemas import (
@@ -62,6 +67,41 @@ router = APIRouter()
 def admin_list_users(actor: User = Depends(require_roles("admin")), db: Session = Depends(get_db)) -> list[dict]:
     users = db.query(User).order_by(User.username.asc()).all()
     return [_admin_user_view(db, user) for user in users]
+
+
+@router.get("/api/v1/admin/users/import/template")
+def admin_users_import_template(
+    actor: User = Depends(require_roles("admin")),
+) -> Response:
+    return roster_template_response()
+
+
+@router.post("/api/v1/admin/users/import")
+async def admin_import_users(
+    file: UploadFile = File(...),
+    mode: str = Form(default="safe"),
+    courseId: str | None = Form(default=None),
+    actor: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    if mode not in {"safe", "update_profile"}:
+        raise HTTPException(status_code=400, detail="mode must be safe or update_profile")
+    course = None
+    if courseId:
+        try:
+            course_uuid = uuid.UUID(courseId)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid courseId") from exc
+        course = lock_course_for_roster(db, course_uuid)
+    raw = await file.read()
+    return import_roster_bytes(
+        db,
+        actor=actor,
+        course=course,
+        raw=raw,
+        mode=mode,
+        audit_scope="users",
+    )
 
 
 @router.post("/api/v1/admin/users", status_code=201)

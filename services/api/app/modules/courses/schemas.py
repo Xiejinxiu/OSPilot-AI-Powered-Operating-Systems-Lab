@@ -14,3 +14,9 @@ class CreateCourseRequest(BaseModel):
 class CourseTeacherRequest(BaseModel):
     user_id: uuid.UUID = Field(alias="userId")
     model_config = ConfigDict(populate_by_name=True)
+
+
+class RosterStudentAddRequest(BaseModel):
+    student_no: str = Field(default="", alias="studentNo")
+    name: str = ""
+    model_config = ConfigDict(populate_by_name=True)

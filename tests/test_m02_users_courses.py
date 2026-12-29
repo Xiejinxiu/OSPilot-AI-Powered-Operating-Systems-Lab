@@ -35,6 +35,7 @@ def _compile_uuid(element, compiler, **kw):
 
 from app import models  # noqa: E402
 import app.modules.courses.router as courses_router  # noqa: E402
+import app.modules.courses.roster as roster_module  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.main import app  # noqa: E402
 from app.security import get_db, hash_password  # noqa: E402
@@ -821,14 +822,14 @@ def test_roster_import_unexpected_error_rolls_back_and_classifies_db_errors(m02_
     course_response = create_course(env, admin_token, "OS101", "Operating Systems")
     course_id = course_response.json()["id"]
 
-    original_audit = courses_router.audit
+    original_audit = roster_module.audit
 
     def failing_audit(db, actor_id, action, resource_type, resource_id, course_id=None, **kwargs):
         if action == "roster.import":
             raise RuntimeError("audit storage unavailable")
         return original_audit(db, actor_id, action, resource_type, resource_id, course_id, **kwargs)
 
-    monkeypatch.setattr(courses_router, "audit", failing_audit)
+    monkeypatch.setattr(roster_module, "audit", failing_audit)
     with pytest.raises(RuntimeError):
         env.client.post(
             f"/api/v1/courses/{course_id}/roster/import",
@@ -1057,3 +1058,302 @@ def test_course_lifecycle_draft_archive_restore_and_student_activity_boundaries(
             .all()
         }
         assert {"course.create", "course.activate", "course.archive"}.issubset(actions)
+
+
+def test_roster_template_and_file_validation(m02_env):
+    env = m02_env
+    ensure_roles(env, ["student", "teacher", "admin"])
+    make_user(env, "admin1", roles=("admin",))
+    teacher_id = make_user(env, "teacher1", roles=("teacher",))
+    student_id = make_user(env, "student1")
+    admin_token = login(env, "admin1").json()["accessToken"]
+    teacher_token = login(env, "teacher1").json()["accessToken"]
+    student_token = login(env, "student1").json()["accessToken"]
+    course_id = create_course(env, admin_token, "OS101", "Operating Systems").json()["id"]
+    enroll(env, course_id, teacher_id, "teacher")
+
+    template = env.client.get(
+        f"/api/v1/courses/{course_id}/roster/template", headers=bearer(teacher_token)
+    )
+    assert template.status_code == 200
+    assert template.content == b"\xef\xbb\xbfstudent_no,name\r\n"
+    assert template.headers["content-type"].startswith("text/csv")
+    assert "roster_template.csv" in template.headers["content-disposition"]
+    assert env.client.get(
+        f"/api/v1/courses/{uuid.uuid4()}/roster/template", headers=bearer(teacher_token)
+    ).status_code == 404
+    assert env.client.get(
+        f"/api/v1/courses/{course_id}/roster/template", headers=bearer(student_token)
+    ).status_code == 403
+
+    admin_template = env.client.get(
+        "/api/v1/admin/users/import/template", headers=bearer(admin_token)
+    )
+    assert admin_template.status_code == 200
+    assert admin_template.content == b"\xef\xbb\xbfstudent_no,name\r\n"
+    assert env.client.get(
+        "/api/v1/admin/users/import/template", headers=bearer(teacher_token)
+    ).status_code == 403
+
+    def import_roster(token, body):
+        return env.client.post(
+            f"/api/v1/courses/{course_id}/roster/import",
+            headers=bearer(token),
+            files={"file": ("roster.csv", body, "text/csv")},
+        )
+
+    # Header-only template imports cleanly as a no-op.
+    header_only = import_roster(teacher_token, b"student_no,name\n")
+    assert header_only.status_code == 200
+    assert header_only.json()["total"] == 0
+    assert header_only.json()["createdCount"] == 0
+
+    # GB18030 (common from Chinese Excel) decodes and imports correctly.
+    gb = import_roster(teacher_token, "student_no,name\nS301,张三\n".encode("gb18030"))
+    assert gb.status_code == 200
+    assert gb.json()["createdCount"] == 1
+
+    bad = import_roster(
+        teacher_token,
+        b"student_no,name\nBAD/1,Bad Slash\nS 2,Space No\nS4,Bad\tName\nS3,Good\n",
+    )
+    assert bad.status_code == 200
+    body = bad.json()
+    assert body["total"] == 4
+    assert body["processed"] == 1
+    assert body["skipped"] == 3
+    reasons = {(item["row"], item["student_no"]): item["reason"] for item in body["conflicts"]}
+    assert reasons[(2, "BAD/1")] == "invalid_student_no"
+    assert reasons[(3, "S 2")] == "invalid_student_no"
+    assert reasons[(4, "S4")] == "invalid_name"
+    # S4's invalid row must not reserve the student number for later rows.
+    retry = import_roster(teacher_token, b"student_no,name\nS4,Fixed Name\n")
+    assert retry.status_code == 200
+    assert retry.json()["createdCount"] == 1
+
+
+def test_roster_import_duplicate_first_valid_row(m02_env):
+    env = m02_env
+    ensure_roles(env, ["student", "teacher", "admin"])
+    make_user(env, "admin1", roles=("admin",))
+    teacher_id = make_user(env, "teacher1", roles=("teacher",))
+    admin_token = login(env, "admin1").json()["accessToken"]
+    teacher_token = login(env, "teacher1").json()["accessToken"]
+    course_id = create_course(env, admin_token, "OS101", "Operating Systems").json()["id"]
+    enroll(env, course_id, teacher_id, "teacher")
+
+    body = (
+        b"student_no,name\n"
+        b"S500,\n"
+        b"S500,Alice\n"
+        b"S501,Bob\n"
+        b"S501,Bob Duplicate\n"
+    )
+    response = env.client.post(
+        f"/api/v1/courses/{course_id}/roster/import",
+        headers=bearer(teacher_token),
+        files={"file": ("roster.csv", body, "text/csv")},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["total"] == 4
+    assert result["processed"] == 2
+    assert result["skipped"] == 2
+    assert [row["username"] for row in result["created"]] == ["S500", "S501"]
+    reasons = [(item["row"], item["student_no"], item["reason"]) for item in result["conflicts"]]
+    assert reasons == [
+        (2, "S500", "missing_name"),
+        (5, "S501", "duplicate_student_no_in_file"),
+    ]
+    with env.Session() as db:
+        s500 = db.query(models.User).filter(models.User.username == "S500").one()
+        assert s500.display_name == "Alice"
+
+
+def test_admin_users_roster_import_platform_and_course(m02_env):
+    env = m02_env
+    ensure_roles(env, ["student", "teacher", "admin"])
+    make_user(env, "admin1", roles=("admin",))
+    make_user(env, "teacher1", roles=("teacher",))
+    existing_id = make_user(env, "S100")
+    with env.Session() as db:
+        db.get(models.User, existing_id).display_name = "Original Name"
+        db.commit()
+    admin_token = login(env, "admin1").json()["accessToken"]
+    teacher_token = login(env, "teacher1").json()["accessToken"]
+    course = create_course(env, admin_token, "OS101", "Operating Systems")
+    course_id = course.json()["id"]
+
+    def admin_import(body, *, mode=None, target=None):
+        data = {}
+        if mode is not None:
+            data["mode"] = mode
+        if target is not None:
+            data["courseId"] = target
+        return env.client.post(
+            "/api/v1/admin/users/import",
+            headers=bearer(admin_token),
+            files={"file": ("roster.csv", body, "text/csv")},
+            data=data,
+        )
+
+    assert (
+        env.client.post(
+            "/api/v1/admin/users/import",
+            headers=bearer(teacher_token),
+            files={"file": ("roster.csv", b"student_no,name\nS900,Teacher\n", "text/csv")},
+        ).status_code
+        == 403
+    )
+
+    # Without a course: create pure student accounts only, no enrollment.
+    first = admin_import(b"student_no,name\nS200,New Student\nS100,Changed Name\nadmin1,Admin Try\n")
+    assert first.status_code == 200
+    first_body = first.json()
+    assert first_body["createdCount"] == 1
+    assert first_body["existing"] == 1
+    assert first_body["enrolled"] == 0
+    assert first_body["updated"] == 0
+    assert first_body["skipped"] == 1
+    assert first_body["conflicts"][0]["reason"] == "existing_non_student_account"
+    with env.Session() as db:
+        s200 = db.query(models.User).filter(models.User.username == "S200").one()
+        assert db.query(models.Enrollment).filter(models.Enrollment.user_id == s200.id).count() == 0
+        assert db.get(models.User, existing_id).display_name == "Original Name"
+        roles = (
+            db.query(models.Role.code)
+            .join(models.UserRole, models.UserRole.role_id == models.Role.id)
+            .filter(models.UserRole.user_id == s200.id)
+            .all()
+        )
+        assert [row[0] for row in roles] == ["student"]
+
+    # update_profile is available to admins for platform-level imports.
+    renamed = admin_import(b"student_no,name\nS100,Renamed Student\n", mode="update_profile")
+    assert renamed.status_code == 200
+    assert renamed.json()["updated"] == 1
+    with env.Session() as db:
+        assert db.get(models.User, existing_id).display_name == "Renamed Student"
+
+    # With a course: creates accounts and enrollments, and enrolls existing students.
+    with_course = admin_import(
+        b"student_no,name\nS300,Course Student\nS100,Already A Student\n",
+        target=course_id,
+    )
+    assert with_course.status_code == 200
+    body = with_course.json()
+    assert body["createdCount"] == 1
+    assert body["existing"] == 1
+    assert body["enrolled"] == 2
+    with env.Session() as db:
+        for username in ("S300", "S100"):
+            account = db.query(models.User).filter(models.User.username == username).one()
+            enrollment = (
+                db.query(models.Enrollment)
+                .filter(
+                    models.Enrollment.course_id == uuid.UUID(course_id),
+                    models.Enrollment.user_id == account.id,
+                )
+                .one()
+            )
+            assert enrollment.role == "student"
+        assert (
+            db.query(models.AuditLog).filter(models.AuditLog.action == "users.roster.import").count()
+            == 3
+        )
+
+    assert admin_import(b"student_no,name\nS310,Bad Course\n", target="not-a-uuid").status_code == 400
+    assert admin_import(b"student_no,name\nS310,Bad Course\n", target=str(uuid.uuid4())).status_code == 404
+    archived = env.client.post(
+        f"/api/v1/courses/{course_id}/archive",
+        headers=bearer(admin_token),
+    )
+    assert archived.status_code == 200
+    assert admin_import(b"student_no,name\nS310,Archived\n", target=course_id).status_code == 409
+
+
+def test_roster_manual_add_student_flow(m02_env):
+    env = m02_env
+    ensure_roles(env, ["student", "teacher", "admin"])
+    make_user(env, "admin1", roles=("admin",))
+    teacher_id = make_user(env, "teacher1", roles=("teacher",))
+    other_teacher_id = make_user(env, "teacher2", roles=("teacher",))
+    existing_id = make_user(env, "S100")
+    with env.Session() as db:
+        db.get(models.User, existing_id).display_name = "Original Name"
+        db.commit()
+    make_user(env, "INACTIVE", active=False)
+    teacher_enrolled_student = make_user(env, "S300")
+    admin_token = login(env, "admin1").json()["accessToken"]
+    teacher_token = login(env, "teacher1").json()["accessToken"]
+    other_teacher_token = login(env, "teacher2").json()["accessToken"]
+    student_token = login(env, "S100").json()["accessToken"]
+    course_id = create_course(env, admin_token, "OS101", "Operating Systems").json()["id"]
+    enroll(env, course_id, teacher_id, "teacher")
+    enroll(env, course_id, teacher_enrolled_student, "teacher")
+
+    def add(token, payload, target=None):
+        return env.client.post(
+            f"/api/v1/courses/{target or course_id}/roster/students",
+            headers={**bearer(token), "Content-Type": "application/json"},
+            json=payload,
+        )
+
+    created = add(teacher_token, {"studentNo": "S700", "name": "张三"})
+    assert created.status_code == 200
+    created_body = created.json()
+    assert created_body["created"] is True
+    assert created_body["enrolled"] is True
+    assert created_body["alreadyEnrolled"] is False
+    assert created_body["displayName"] == "张三"
+    assert len(created_body["initialPassword"]) >= 8
+    assert login(env, "S700", created_body["initialPassword"]).status_code == 200
+    with env.Session() as db:
+        account = db.query(models.User).filter(models.User.username == "S700").one()
+        assert account.must_change_password is True
+        assert (
+            db.query(models.Enrollment)
+            .filter(
+                models.Enrollment.course_id == uuid.UUID(course_id),
+                models.Enrollment.user_id == account.id,
+                models.Enrollment.role == "student",
+            )
+            .count()
+            == 1
+        )
+        assert db.query(models.AuditLog).filter(models.AuditLog.action == "roster.student.add").count() == 1
+
+    # Repeated add is idempotent and writes no extra audit row.
+    again = add(teacher_token, {"studentNo": "S700", "name": "Whatever"})
+    assert again.status_code == 200
+    assert again.json()["alreadyEnrolled"] is True
+    assert again.json()["created"] is False
+    assert "initialPassword" not in again.json()
+    with env.Session() as db:
+        assert db.query(models.AuditLog).filter(models.AuditLog.action == "roster.student.add").count() == 1
+
+    # Existing pure student is enrolled without overwriting the display name.
+    reused = add(teacher_token, {"studentNo": "S100", "name": "New Name"})
+    assert reused.status_code == 200
+    assert reused.json()["created"] is False
+    assert reused.json()["enrolled"] is True
+    assert reused.json()["displayName"] == "Original Name"
+    with env.Session() as db:
+        assert db.get(models.User, existing_id).display_name == "Original Name"
+
+    assert add(teacher_token, {"studentNo": "admin1", "name": "Admin"}).status_code == 409
+    assert add(teacher_token, {"studentNo": "admin1", "name": "Admin"}).json()["detail"] == "existing_non_student_account"
+    assert add(teacher_token, {"studentNo": "INACTIVE", "name": "Inactive"}).status_code == 409
+    assert add(teacher_token, {"studentNo": "INACTIVE", "name": "Inactive"}).json()["detail"] == "account_inactive"
+    assert add(teacher_token, {"studentNo": "S300", "name": "Teacher Role"}).status_code == 409
+    assert add(teacher_token, {"studentNo": "S300", "name": "Teacher Role"}).json()["detail"] == "existing_non_student_enrollment"
+    assert add(teacher_token, {"studentNo": "S/7", "name": "Bad"}).status_code == 400
+    assert add(teacher_token, {"studentNo": "", "name": "Bad"}).json()["detail"] == "missing_student_no"
+    assert add(teacher_token, {"studentNo": "S701", "name": ""}).json()["detail"] == "missing_name"
+    assert add(other_teacher_token, {"studentNo": "S702", "name": "No Access"}).status_code == 403
+    assert add(student_token, {"studentNo": "S703", "name": "Student"}).status_code == 403
+    assert add(admin_token, {"studentNo": "S704", "name": "Missing"}, str(uuid.uuid4())).status_code == 404
+
+    archived = env.client.post(f"/api/v1/courses/{course_id}/archive", headers=bearer(admin_token))
+    assert archived.status_code == 200
+    assert add(admin_token, {"studentNo": "S705", "name": "Archived"}).status_code == 409

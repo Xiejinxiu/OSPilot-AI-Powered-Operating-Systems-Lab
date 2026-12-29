@@ -16,6 +16,7 @@ import {
   formatTime,
   usePaged,
 } from "./ConsoleUI";
+import { RosterAddStudentDialog, RosterImportDialog } from "./RosterImportDialog";
 import { AppealsPanel, ExportsPanel, GradesPanel } from "./TeacherGovernance";
 import {
   AssignmentCard,
@@ -497,6 +498,9 @@ function emptyUserDraft(): UserDraft {
 export function UsersPage({ currentUserId }: { currentUserId: string }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importCourseId, setImportCourseId] = useState("");
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -512,12 +516,14 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
   const load = async () => {
     setError("");
     try {
-      const [userRows, roleRows] = await Promise.all([
+      const [userRows, roleRows, courseRows] = await Promise.all([
         apiJson<AdminUser[]>("/admin/users"),
         apiJson<AdminRole[]>("/admin/roles"),
+        apiJson<Course[]>("/courses"),
       ]);
       setUsers(userRows);
       setRoles(roleRows);
+      setCourses(courseRows);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -688,6 +694,17 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           <button type="button" className="secondary" onClick={() => void load()}>
             <Icon name="refresh" size={14} />
             刷新
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setImportCourseId("");
+              setImportOpen(true);
+            }}
+          >
+            <Icon name="upload" size={14} />
+            批量导入学生
           </button>
           <button type="button" onClick={openCreate}>
             <Icon name="plus" size={14} />
@@ -895,6 +912,31 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           </div>
         )}
       </Dialog>
+
+      <RosterImportDialog
+        open={importOpen}
+        title="批量导入学生"
+        importPath="/admin/users/import"
+        templatePath="/admin/users/import/template"
+        allowModeSelect
+        courseSelector={{
+          value: importCourseId,
+          onChange: setImportCourseId,
+          courses: courses.map((course) => ({
+            id: course.id,
+            code: course.code,
+            title: course.title,
+            status: course.status,
+          })),
+        }}
+        onClose={() => setImportOpen(false)}
+        onImported={(result) => {
+          setNotice(
+            `批量导入完成：新建 ${result.createdCount} 人，复用 ${result.existing} 人，跳过 ${result.skipped} 行`,
+          );
+          void load();
+        }}
+      />
     </div>
   );
 }
@@ -909,23 +951,6 @@ type RosterRow = {
   displayName: string;
   role: string;
   mustChangePassword: boolean;
-};
-
-type RosterImportResult = {
-  total: number;
-  processed: number;
-  created: { username: string; initialPassword: string }[];
-  createdCount: number;
-  existing: number;
-  enrolled: number;
-  updated: number;
-  skipped: number;
-  conflicts: {
-    row: number;
-    student_no: string;
-    reason: string;
-    existingRoles?: string[];
-  }[];
 };
 
 type CourseTeacher = {
@@ -991,19 +1016,6 @@ async function copyText(value: string): Promise<boolean> {
   }
 }
 
-function rosterConflictText(reason: string): string {
-  const labels: Record<string, string> = {
-    existing_non_student_account: "账号已是教师/管理员等非学生角色",
-    account_inactive: "账号已停用",
-    existing_non_student_enrollment: "该账号在本课程中已有非学生身份",
-    duplicate_student_no_in_file: "文件中重复学号",
-    missing_student_no: "缺少学号",
-    missing_name: "缺少姓名",
-    field_too_long: "学号或姓名过长",
-  };
-  return labels[reason] ?? reason;
-}
-
 export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -1019,11 +1031,10 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
   const [courseTerm, setCourseTerm] = useState("2026-2027-1");
   const [dialogError, setDialogError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [rosterFile, setRosterFile] = useState<File | null>(null);
-  const [fileInputKey, setFileInputKey] = useState(0);
-  const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<RosterImportResult | null>(null);
-  const [importMode, setImportMode] = useState<"safe" | "update_profile">("safe");
+  const [importOpen, setImportOpen] = useState(false);
+  const [addStudentOpen, setAddStudentOpen] = useState(false);
+  const [rosterTab, setRosterTab] = useState<"student" | "teacher">("student");
+  const [rosterKeyword, setRosterKeyword] = useState("");
   const [courseBusy, setCourseBusy] = useState(false);
   const [teachers, setTeachers] = useState<CourseTeacher[]>([]);
   const [teacherOptions, setTeacherOptions] = useState<AdminUser[]>([]);
@@ -1160,9 +1171,14 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
   };
 
   useEffect(() => {
+    setRosterTab("student");
+    setRosterKeyword("");
+    setImportOpen(false);
+    setAddStudentOpen(false);
+  }, [selectedId]);
+
+  useEffect(() => {
     void loadTeachers(selectedId);
-    setImportResult(null);
-    setImportMode("safe");
   }, [selectedId, isAdmin]);
 
   useEffect(() => {
@@ -1284,42 +1300,15 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
     }
   };
 
-  const importRoster = async () => {
-    if (!selectedId) {
-      setError("请先选择课程");
-      return;
-    }
-    if (!rosterFile) {
-      setError("请选择 CSV 名册文件");
-      return;
-    }
-    setImporting(true);
-    setError("");
-    setNotice("");
-    setImportResult(null);
-    try {
-      const form = new FormData();
-      form.append("file", rosterFile);
-      form.append("mode", isAdmin ? importMode : "safe");
-      const response = await authFetch(`/courses/${selectedId}/roster/import`, {
-        method: "POST",
-        body: form,
-      });
-      if (!response.ok) throw new Error(await responseError(response));
-      const result = (await response.json()) as RosterImportResult;
-      setImportResult(result);
-      setNotice(
-        `名册导入完成：共 ${result.total} 行，处理 ${result.processed} 行，跳过 ${result.skipped} 行，新建 ${result.createdCount} 人，新选课 ${result.enrolled} 人`,
-      );
-      setRosterFile(null);
-      setFileInputKey((value) => value + 1);
-      await loadRoster(selectedId);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setImporting(false);
-    }
-  };
+  const studentRows = useMemo(() => roster.filter((row) => row.role === "student"), [roster]);
+  const teacherRows = useMemo(() => roster.filter((row) => row.role === "teacher"), [roster]);
+  const visibleRoster = useMemo(() => {
+    const rows = rosterTab === "student" ? studentRows : teacherRows;
+    const kw = rosterKeyword.trim().toLowerCase();
+    return kw
+      ? rows.filter((row) => [row.username, row.displayName].join(" ").toLowerCase().includes(kw))
+      : rows;
+  }, [rosterTab, studentRows, teacherRows, rosterKeyword]);
 
   const activeCourses = courses.filter((course) => course.status === "active").length;
 
@@ -1390,7 +1379,7 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
         </div>
         <div className="adm-ledger-item">
           <span className="adm-ledger-label">名册人数</span>
-          <div className="adm-ledger-figure"><strong>{selectedCourse ? roster.length : "—"}</strong><span>{selectedCourse ? "已选课学生" : "选择课程后显示"}</span></div>
+          <div className="adm-ledger-figure"><strong>{selectedCourse ? studentRows.length : "—"}</strong><span>{selectedCourse ? "已选课学生" : "选择课程后显示"}</span></div>
         </div>
       </section>
 
@@ -1461,27 +1450,14 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
               </span>
             </div>
             {selectedCourse && selectedCourse.canImportRoster && (
-              <div className="course-roster-actions">
-                {isAdmin && (
-                  <select
-                    value={importMode}
-                    title="安全模式只补充选课关系，不覆盖已有学生姓名"
-                    onChange={(event) =>
-                      setImportMode(event.target.value === "update_profile" ? "update_profile" : "safe")
-                    }
-                  >
-                    <option value="safe">安全模式：不覆盖姓名</option>
-                    <option value="update_profile">更新学生姓名</option>
-                  </select>
-                )}
-                <input
-                  key={fileInputKey}
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={(event) => setRosterFile(event.target.files?.[0] ?? null)}
-                />
-                <button type="button" disabled={importing || !rosterFile} onClick={() => void importRoster()}>
-                  {importing ? "导入中…" : "导入名册"}
+              <div className="roster-head-actions">
+                <button type="button" className="secondary" onClick={() => setAddStudentOpen(true)}>
+                  <Icon name="plus" size={14} />
+                  手动添加学生
+                </button>
+                <button type="button" onClick={() => setImportOpen(true)}>
+                  <Icon name="upload" size={14} />
+                  导入名册
                 </button>
               </div>
             )}
@@ -1495,31 +1471,99 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
           </div>
           {!selectedCourse ? (
             <div className="adm-empty">请选择一门课程查看名册</div>
-          ) : rosterLoading ? (
-            <div className="adm-empty">正在加载名册…</div>
-          ) : roster.length === 0 ? (
-            <div className="adm-empty">该课程还没有学生，请导入 CSV 名册</div>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>学号 / 用户名</th>
-                  <th>姓名</th>
-                  <th>课程角色</th>
-                </tr>
-              </thead>
-              <tbody>
-                {roster.map((row, index) => (
-                  <tr key={row.userId}>
-                    <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
-                    <td className="adm-mono">{row.username}</td>
-                    <td>{row.displayName}</td>
-                    <td><Tag tone="primary">{row.role === "student" ? "学生" : row.role}</Tag></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <>
+              <div className="adm-surface-toolbar roster-toolbar">
+                <div className="roster-tabs" role="tablist" aria-label="名册角色">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rosterTab === "student"}
+                    className={`roster-tab${rosterTab === "student" ? " active" : ""}`}
+                    onClick={() => setRosterTab("student")}
+                  >
+                    学生 <span>{studentRows.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rosterTab === "teacher"}
+                    className={`roster-tab${rosterTab === "teacher" ? " active" : ""}`}
+                    onClick={() => setRosterTab("teacher")}
+                  >
+                    教师 <span>{teacherRows.length}</span>
+                  </button>
+                </div>
+                <SearchInput
+                  value={rosterKeyword}
+                  onChange={setRosterKeyword}
+                  placeholder="搜索学号 / 姓名"
+                />
+              </div>
+              {rosterLoading ? (
+                <div className="adm-empty">正在加载名册…</div>
+              ) : visibleRoster.length === 0 ? (
+                <div className="adm-empty">
+                  {rosterKeyword.trim()
+                    ? "没有匹配的成员"
+                    : rosterTab === "student"
+                      ? selectedCourse.canImportRoster
+                        ? "该课程还没有学生，可导入 CSV 名册或手动添加学生"
+                        : "该课程还没有学生"
+                      : "该课程尚未分配负责教师"}
+                </div>
+              ) : rosterTab === "student" ? (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>学号 / 用户名</th>
+                      <th>姓名</th>
+                      <th>账号状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRoster.map((row, index) => (
+                      <tr key={row.userId}>
+                        <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
+                        <td className="adm-mono">{row.username}</td>
+                        <td>{row.displayName}</td>
+                        <td>
+                          {row.mustChangePassword ? (
+                            <Tag tone="warning">待改密</Tag>
+                          ) : (
+                            <Tag tone="success">正常</Tag>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>学号 / 用户名</th>
+                      <th>姓名</th>
+                      <th>课程角色</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRoster.map((row, index) => (
+                      <tr key={row.userId}>
+                        <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
+                        <td className="adm-mono">{row.username}</td>
+                        <td>{row.displayName}</td>
+                        <td>
+                          <Tag tone="primary">教师</Tag>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
           )}
           <div className="course-roster-note">
             CSV 需包含 <code>student_no</code> 和 <code>name</code> 两列；导入会创建不存在的学生账号并生成一次性初始密码。
@@ -1719,65 +1763,40 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
         </section>
       )}
 
-      {importResult && (
-        <section className="adm-surface">
-          <div className="adm-surface-head">
-            <div>
-              <h2>名册导入结果</h2>
-              <span className="adm-surface-kicker">IMPORT RESULT</span>
-            </div>
-            <button type="button" className="secondary adm-btn-small" onClick={() => setImportResult(null)}>
-              关闭
-            </button>
-          </div>
-          <div className="adm-surface-body">
-            <p className="adm-subtle" style={{ marginTop: 0 }}>
-              共 {importResult.total} 行 · 处理 {importResult.processed} 行 · 跳过 {importResult.skipped} 行 · 新建{" "}
-              {importResult.createdCount} 人 · 复用 {importResult.existing} 人 · 新选课 {importResult.enrolled} 人 · 更新姓名{" "}
-              {importResult.updated} 人
-            </p>
-            {importResult.conflicts.length > 0 && (
-              <table>
-                <thead>
-                  <tr>
-                    <th>CSV 行号</th>
-                    <th>学号</th>
-                    <th>跳过原因</th>
-                    <th>现有系统角色</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {importResult.conflicts.map((item, index) => (
-                    <tr key={`${item.row}-${item.student_no}-${index}`}>
-                      <td className="adm-row-no">{item.row}</td>
-                      <td className="adm-mono">{item.student_no || "—"}</td>
-                      <td>{rosterConflictText(item.reason)}</td>
-                      <td>{item.existingRoles?.join(" / ") || "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {importResult.created.length > 0 && (
-              <table>
-                <thead>
-                  <tr>
-                    <th>学号 / 用户名</th>
-                    <th>初始密码</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {importResult.created.map((item) => (
-                    <tr key={item.username}>
-                      <td className="adm-mono">{item.username}</td>
-                      <td><code>{item.initialPassword}</code></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </section>
+      {selectedCourse && (
+        <RosterImportDialog
+          open={importOpen}
+          title={`导入学生名册 · ${selectedCourse.code}`}
+          importPath={`/courses/${selectedCourse.id}/roster/import`}
+          templatePath={`/courses/${selectedCourse.id}/roster/template`}
+          allowModeSelect={isAdmin}
+          onClose={() => setImportOpen(false)}
+          onImported={(result) => {
+            setNotice(
+              `名册导入完成：共 ${result.total} 行，处理 ${result.processed} 行，跳过 ${result.skipped} 行，新建 ${result.createdCount} 人，新选课 ${result.enrolled} 人`,
+            );
+            void loadRoster(selectedCourse.id);
+          }}
+        />
+      )}
+
+      {selectedCourse && (
+        <RosterAddStudentDialog
+          open={addStudentOpen}
+          courseId={selectedCourse.id}
+          courseCode={selectedCourse.code}
+          onClose={() => setAddStudentOpen(false)}
+          onAdded={(result) => {
+            setNotice(
+              result.created
+                ? `已创建学生账号 ${result.username} 并加入课程`
+                : result.alreadyEnrolled
+                  ? `${result.username} 已在课程名册中`
+                  : `已将 ${result.username} 加入课程`,
+            );
+            void loadRoster(selectedCourse.id);
+          }}
+        />
       )}
 
       <Dialog

@@ -2641,3 +2641,224 @@
   .publish-preview-target { align-items: flex-start; flex-direction: column; }
   .publish-preview-target-meta { align-items: flex-start; }
 }
+
+/* ------------------------------------------------------------------ */
+/* 名册导入弹窗 / 模板 / 手动添加 / 名册分栏                            */
+/* ------------------------------------------------------------------ */
+.adm-dialog { max-width: 92vw; }
+.roster-head-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.adm-root .roster-head-actions button { padding: 7px 11px; font-size: 11.5px; }
+.roster-toolbar { gap: 12px; }
+.roster-toolbar .adm-searchbox { flex: none; width: 230px; max-width: 230px; }
+.roster-tabs { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.adm-root button.roster-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: 2px 2px 0 0;
+  color: var(--adm-faint);
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+.adm-root button.roster-tab:hover { background: rgba(47, 111, 173, .06); border-color: transparent; border-bottom-color: var(--adm-rule-strong); color: var(--adm-ink); }
+.adm-root button.roster-tab.active { background: transparent; border-color: transparent; border-bottom-color: var(--adm-accent); color: var(--adm-accent-deep); font-weight: 600; }
+.roster-tab span {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--adm-paper);
+  border: 1px solid var(--adm-rule);
+  color: var(--adm-soft);
+  font-family: var(--adm-mono, monospace);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-align: center;
+}
+.adm-root button.roster-tab.active span { background: #eef5fc; border-color: #c5d9ec; color: var(--adm-accent-deep); }
+
+/* 导入弹窗 */
+.roster-import { display: flex; flex-direction: column; gap: 16px; }
+.roster-import-block { display: flex; flex-direction: column; gap: 8px; }
+.roster-import-block-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.roster-import-step { color: var(--adm-ink); font-family: var(--adm-serif); font-size: 14px; font-weight: 600; letter-spacing: .02em; }
+.roster-import-template-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.adm-root .roster-import-template-actions button { padding: 7px 11px; font-size: 11.5px; }
+.adm-root .roster-import-template-actions button.adm-btn-text { padding: 4px 6px; }
+.roster-template-panel {
+  border: 1px solid var(--adm-rule);
+  border-radius: 3px;
+  background: var(--adm-paper);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.roster-template-table-wrap { overflow-x: auto; border: 1px solid var(--adm-rule); border-radius: 2px; background: #fff; }
+.roster-template-panel table th,
+.roster-template-panel table td { padding: 7px 9px; font-size: 11.5px; vertical-align: top; }
+.roster-template-panel table th { white-space: nowrap; }
+.roster-template-panel code,
+.roster-result code,
+.roster-credential-card code {
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: #f2f6fb;
+  border: 1px solid var(--adm-rule);
+  color: var(--adm-ink);
+  font-family: var(--adm-mono, monospace);
+  font-size: 11.5px;
+}
+.roster-template-sample { display: flex; flex-direction: column; gap: 5px; color: var(--adm-faint); font-size: 11.5px; }
+.roster-template-sample pre {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px dashed var(--adm-rule-strong);
+  border-radius: 2px;
+  background: #fff;
+  color: var(--adm-ink);
+  font-family: var(--adm-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+}
+.roster-template-notes { margin: 0; padding-left: 18px; color: var(--adm-soft); font-size: 11.5px; line-height: 1.75; }
+.roster-template-notes code { padding: 1px 4px; border-radius: 2px; background: #fff; border: 1px solid var(--adm-rule); font-family: var(--adm-mono, monospace); font-size: 11px; }
+
+.roster-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.roster-mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--adm-rule);
+  border-left: 3px solid transparent;
+  border-radius: 2px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.roster-mode-card:hover { border-color: var(--adm-rule-strong); }
+.roster-mode-card.active { border-color: #c5d9ec; border-left-color: var(--adm-accent); background: #f7fbff; }
+.roster-mode-card input[type="radio"] { margin-top: 3px; flex: none; accent-color: var(--adm-accent); }
+.roster-mode-card > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.roster-mode-card strong { color: var(--adm-ink); font-size: 12.5px; font-weight: 600; }
+.roster-mode-card > span > span { color: var(--adm-faint); font-size: 11.5px; line-height: 1.55; }
+
+.adm-root input.roster-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.roster-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 88px;
+  padding: 14px;
+  border: 1px dashed var(--adm-rule-strong);
+  border-radius: 3px;
+  background: var(--adm-paper);
+  transition: border-color .12s, background .12s;
+}
+.roster-dropzone:not(.has-file) { cursor: pointer; }
+.roster-dropzone:not(.has-file):hover,
+.roster-dropzone.is-dragging { border-color: var(--adm-accent); background: #f4f9ff; }
+.roster-dropzone.has-file { justify-content: stretch; padding: 10px; cursor: default; }
+.roster-dropzone-empty { display: flex; align-items: center; gap: 12px; color: var(--adm-faint); }
+.roster-dropzone-empty .adm-icon { color: var(--adm-accent); flex: none; }
+.roster-dropzone-empty > div { display: flex; flex-direction: column; gap: 2px; }
+.roster-dropzone-empty strong { color: var(--adm-ink); font-size: 13px; font-weight: 600; }
+.roster-dropzone-empty span { font-size: 11.5px; }
+.roster-dropzone-empty .adm-btn-text { padding: 0 2px; font-size: 11.5px; }
+.roster-file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--adm-rule);
+  border-left: 3px solid var(--adm-accent);
+  border-radius: 2px;
+  background: #fff;
+}
+.roster-file-icon { display: inline-flex; color: var(--adm-accent); flex: none; }
+.roster-file-meta { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.roster-file-meta strong { color: var(--adm-ink); font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roster-file-meta span { color: var(--adm-faint); font-size: 11px; }
+.adm-root button.roster-file-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: none;
+  color: var(--adm-soft);
+}
+.adm-root button.roster-file-clear:hover { color: var(--adm-danger); border-color: var(--adm-danger); }
+.roster-file-actions { display: flex; justify-content: flex-end; }
+.adm-root .roster-file-actions button { padding: 2px 4px; font-size: 11.5px; }
+.roster-file-error { padding: 8px 10px; border: 1px solid #e7c1bd; border-radius: 2px; background: #fdf2f1; color: var(--adm-danger); font-size: 11.5px; line-height: 1.5; }
+
+/* 导入结果 */
+.roster-result { display: flex; flex-direction: column; gap: 16px; }
+.roster-result-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  border: 1px solid var(--adm-rule);
+  border-radius: 3px;
+  background: var(--adm-paper);
+  overflow: hidden;
+}
+.roster-stat { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-left: 1px solid var(--adm-rule); }
+.roster-stat:first-child { border-left: none; }
+.roster-stat span { color: var(--adm-faint); font-size: 10.5px; font-weight: 600; letter-spacing: .04em; }
+.roster-stat strong { color: var(--adm-ink); font-family: var(--adm-serif); font-size: 21px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.roster-result-section { display: flex; flex-direction: column; gap: 9px; }
+.roster-result-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.roster-result-section-head h3 { margin: 0; color: var(--adm-ink); font-family: var(--adm-serif); font-size: 14px; font-weight: 600; }
+.roster-result-section-head h3 span { margin-left: 6px; color: var(--adm-faint); font-family: var(--adm-mono, monospace); font-size: 10.5px; font-weight: 500; }
+.roster-result-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.adm-root .roster-result-actions button { padding: 6px 9px; font-size: 11px; }
+.roster-result-table-wrap { max-height: 230px; overflow: auto; border: 1px solid var(--adm-rule); border-radius: 2px; background: #fff; }
+.roster-result-table-wrap table { border: none; }
+.roster-result-table-wrap table thead th { position: sticky; top: 0; z-index: 1; background: var(--adm-paper); }
+.roster-result-table-wrap table th,
+.roster-result-table-wrap table td { padding: 7px 10px; font-size: 11.5px; }
+.roster-result-hint { margin: 0; line-height: 1.6; }
+.roster-result .adm-alert { margin: 0; }
+
+/* 手动添加学生 */
+.roster-add-form { display: flex; flex-direction: column; gap: 14px; }
+.roster-add-form .adm-field input { width: 100%; }
+.roster-add-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.roster-add-result { display: flex; flex-direction: column; gap: 12px; }
+.roster-add-result .adm-alert { margin: 0; }
+.roster-add-result p { margin: 0; line-height: 1.6; }
+.roster-credential-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--adm-rule);
+  border-left: 3px solid var(--adm-accent);
+  border-radius: 2px;
+  background: var(--adm-paper);
+}
+.roster-credential-card > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.roster-credential-card span { color: var(--adm-faint); font-size: 10.5px; font-weight: 600; letter-spacing: .04em; }
+.roster-credential-card code { align-self: flex-start; font-size: 13px; }
+
+@media (max-width: 720px) {
+  .roster-mode-options { grid-template-columns: 1fr; }
+  .roster-toolbar { flex-direction: column; align-items: stretch; }
+  .roster-toolbar .adm-searchbox { width: 100%; max-width: none; }
+}

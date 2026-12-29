@@ -128,10 +128,10 @@ export default function StudentExports({ courseId }: { courseId: string }) {
           </select>
         </label>
         <button type="button" className="stu-btn stu-btn-outline stu-btn-small" disabled={busy} onClick={() => void create("gradebook")}>
-          成绩单
+          {busy ? "创建中…" : "成绩单"}
         </button>
         <button type="button" className="stu-btn stu-btn-outline stu-btn-small" disabled={busy} onClick={() => void create("submissions")}>
-          提交明细
+          {busy ? "创建中…" : "提交明细"}
         </button>
       </div>
       {job && (

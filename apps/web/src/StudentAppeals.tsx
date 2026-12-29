@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { apiJson } from "./api";
+import { formatDateTime } from "./format";
 
 type Appeal = {
   id: string;
@@ -27,12 +28,6 @@ const TARGET_TEXT: Record<string, string> = {
   regrade: "重判",
 };
 
-function formatTime(value: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
 export default function StudentAppealPanel({ submissionId }: { submissionId: string }) {
   const [appeals, setAppeals] = useState<Appeal[]>([]);
   const [target, setTarget] = useState("review");
@@ -40,12 +35,16 @@ export default function StudentAppealPanel({ submissionId }: { submissionId: str
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
 
   const load = async () => {
+    setLoading(true);
     try {
       setAppeals(await apiJson<Appeal[]>(`/submissions/${submissionId}/appeals`));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -87,13 +86,19 @@ export default function StudentAppealPanel({ submissionId }: { submissionId: str
         <strong>我的申诉</strong>
         <span>对本次提交提出复核或重判请求</span>
       </div>
+      {loading && appeals.length === 0 && (
+        <div className="stu-side-empty">正在读取申诉记录…</div>
+      )}
+      {!loading && appeals.length === 0 && (
+        <div className="stu-side-empty">暂无申诉记录。</div>
+      )}
       {appeals.length > 0 && (
         <div className="stu-appeal-list">
           {appeals.map((appeal) => (
             <div key={appeal.id} className="stu-appeal-item">
               <div className="stu-appeal-item-head">
                 <span className="stu-pill">{TARGET_TEXT[appeal.target] ?? appeal.target}</span>
-                <span className="stu-mono">{formatTime(appeal.createdAt)}</span>
+                <span className="stu-mono">{formatDateTime(appeal.createdAt)}</span>
                 <span className="stu-pill">{STATUS_TEXT[appeal.status] ?? appeal.status}</span>
               </div>
               <div className="stu-appeal-reason">理由：{appeal.reason}</div>

@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { API, AUTH_EXPIRED_EVENT, apiJson, authFetch, newIdempotencyKey, setToken } from "./api";
-import StudentAppealPanel from "./StudentAppeals";
+import { API, AUTH_EXPIRED_EVENT, apiJson, authFetch, setToken } from "./api";
+import { formatDateTime } from "./format";
 import StudentExports from "./StudentExports";
+import StudentGrades, { type GradeItem, type MyGrade } from "./StudentGrades";
+import QuestionDetailDrawer from "./QuestionDetailDrawer";
 import ConsoleApp from "./ConsoleApp";
 import ExperimentWorkspace from "./ExperimentWorkspace";
 import ChangePasswordDialog from "./ChangePasswordDialog";
@@ -40,54 +42,6 @@ type Question = {
 
 type AssignmentDetail = Assignment & { questions: Question[] };
 
-type Session = {
-  id: string;
-  assignmentQuestionId: string;
-  generation: number;
-  mode: string;
-  gdbEnabled: boolean;
-  status: string;
-  terminalUrl?: string;
-};
-
-type TestResult = {
-  testId: string;
-  status: string;
-  points: number;
-  maxPoints: number;
-  message: string | null;
-};
-
-type Run = {
-  runId: string;
-  status: string;
-  score: number | null;
-  maxScore: number;
-  validationsPassed: number;
-  validationsTotal: number;
-  compileError: string;
-  errorKind: string | null;
-  tests?: TestResult[];
-};
-
-type CompileResult = {
-  id: string;
-  exitCode: number | null;
-  timedOut: boolean;
-  stdout: string;
-  stderr: string;
-  command: string[];
-  truncated: boolean;
-};
-
-type Submission = {
-  id: string;
-  assignmentQuestionId: string;
-  attemptNo: number;
-  createdAt?: string;
-  run: Run | null;
-};
-
 type StudentCourse = {
   id: string;
   code: string;
@@ -97,50 +51,6 @@ type StudentCourse = {
   role?: string;
 };
 
-type GradeAdjustment = {
-  id: string;
-  delta: number;
-  autoTotal: number;
-  adjustmentTotal: number;
-  courseMax: number;
-  finalTotal: number;
-  reason: string;
-  createdAt: string;
-};
-
-type MyGrade = {
-  courseId: string;
-  courseCode: string;
-  courseTitle: string;
-  courseMax: number;
-  questions: unknown[];
-  student: {
-    studentId: string;
-    username: string;
-    displayName: string;
-    autoTotal: number;
-    adjustmentTotal: number;
-    courseMax: number;
-    finalTotal: number;
-    attempts: number;
-    items: unknown[];
-    adjustments: GradeAdjustment[];
-  };
-};
-
-
-function formatShortTime(value: string | null): string {
-  if (!value) return "未设置";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
 
 function assignmentPhase(assignment: Assignment): { label: string; tone: "open" | "upcoming" | "closed" } {
   const now = Date.now();
@@ -151,6 +61,33 @@ function assignmentPhase(assignment: Assignment): { label: string; tone: "open" 
     return { label: "已截止", tone: "closed" };
   }
   return { label: "进行中", tone: "open" };
+}
+
+function findGradeItem(grades: MyGrade[], assignmentQuestionId: string): GradeItem | undefined {
+  for (const grade of grades) {
+    const item = grade.student.items.find((row) => row.assignmentQuestionId === assignmentQuestionId);
+    if (item) return item;
+  }
+  return undefined;
+}
+
+function questionStatus(
+  item: GradeItem | undefined,
+  phaseTone: "open" | "upcoming" | "closed",
+): { label: string; tone: "scored" | "pending" | "failed" | "none" } {
+  if (!item) {
+    return { label: phaseTone === "closed" ? "已截止未提交" : "未提交", tone: "none" };
+  }
+  if (item.hasActiveRun) return { label: "评测中", tone: "pending" };
+  if (item.bestScore !== null && item.bestScore !== undefined) {
+    return { label: `已评分 · 最佳 ${item.bestScore}/${item.maxScore}`, tone: "scored" };
+  }
+  if (item.latestStatus === "error" || item.latestStatus === "timeout" || item.latestStatus === "cancelled") {
+    return { label: "上次评测失败", tone: "failed" };
+  }
+  if (item.latestStatus === "done") return { label: "已完成未计入", tone: "none" };
+  if (item.latestAttemptNo) return { label: "已提交待评分", tone: "pending" };
+  return { label: phaseTone === "closed" ? "已截止未提交" : "未提交", tone: "none" };
 }
 
 function Login({ onLogin, notice }: { onLogin: (user: User) => void; notice?: string }) {
@@ -219,66 +156,6 @@ function Login({ onLogin, notice }: { onLogin: (user: User) => void; notice?: st
   );
 }
 
-async function streamSubmissionEvents(
-  submissionId: string,
-  onEvent: (type: string, payload: Record<string, unknown>, lastId: string) => void,
-  signal: AbortSignal,
-) {
-  let lastId = "";
-  const decoder = new TextDecoder();
-  while (!signal.aborted) {
-    const headers: Record<string, string> = { Accept: "text/event-stream" };
-    if (lastId) headers["Last-Event-ID"] = lastId;
-    let response: Response;
-    try {
-      response = await authFetch(`/submissions/${submissionId}/events`, { headers, signal });
-    } catch {
-      if (signal.aborted) return;
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      continue;
-    }
-    if (!response.ok || !response.body) return;
-    const reader = response.body.getReader();
-    let buffer = "";
-    let terminal = false;
-    try {
-      while (!signal.aborted) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundary = buffer.indexOf("\n\n");
-        while (boundary >= 0) {
-          const block = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          const lines = block.split(/\r?\n/);
-          let eventType = "message";
-          let eventId = "";
-          const dataLines: string[] = [];
-          for (const line of lines) {
-            if (line.startsWith("event:")) eventType = line.slice(6).trim();
-            else if (line.startsWith("id:")) eventId = line.slice(3).trim();
-            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-          }
-          if (eventId) lastId = eventId;
-          if (dataLines.length) {
-            try {
-              onEvent(eventType, JSON.parse(dataLines.join("\n")), eventId);
-            } catch {
-              // ignore malformed event
-            }
-            if (eventType === "done" || eventType === "error") terminal = true;
-          }
-          boundary = buffer.indexOf("\n\n");
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    if (terminal) return;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-  }
-}
-
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
@@ -286,26 +163,20 @@ function App() {
   const [loginNotice, setLoginNotice] = useState("");
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
   const [assignments, setAssignments] = useState<AssignmentDetail[]>([]);
-  const [sessions, setSessions] = useState<Record<string, Session>>({});
-  const [gdbFlags, setGdbFlags] = useState<Record<string, boolean>>({});
-  const [sessionModes, setSessionModes] = useState<Record<string, string>>({});
-  const [submission, setSubmission] = useState<Submission | null>(null);
-  const [submissionHistories, setSubmissionHistories] = useState<Record<string, Submission[]>>({});
-  const [historyLoadingId, setHistoryLoadingId] = useState("");
   const [grades, setGrades] = useState<MyGrade[]>([]);
-  const [eventStatus, setEventStatus] = useState("");
   const [activeQuestion, setActiveQuestion] = useState<{ assignment: AssignmentDetail; question: Question } | null>(null);
-  const [compileResults, setCompileResults] = useState<Record<string, CompileResult>>({});
-  const [compiling, setCompiling] = useState<Record<string, boolean>>({});
-  const streamRef = useRef<AbortController | null>(null);
-  const idemRef = useRef<Record<string, string>>({});
+  const [detailTarget, setDetailTarget] = useState<{ assignment: AssignmentDetail; question: Question } | null>(null);
+  const [studentView, setStudentView] = useState<"experiments" | "grades">("experiments");
+  const [loadingAll, setLoadingAll] = useState(false);
 
   const loadAll = async (currentUser: User) => {
     if (!currentUser.roles.includes("student")) {
       setAssignments([]);
       setGrades([]);
+      setLoadingAll(false);
       return;
     }
+    setLoadingAll(true);
     setError("");
     try {
       const list = await apiJson<Assignment[]>("/assignments");
@@ -318,6 +189,8 @@ function App() {
       setGrades(gradeRows);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingAll(false);
     }
   };
 
@@ -338,21 +211,16 @@ function App() {
         setBooting(false);
       }
     })();
-    return () => streamRef.current?.abort();
   }, []);
 
   useEffect(() => {
     const handleExpired = () => {
       setToken(null);
-      streamRef.current?.abort();
       setUser(null);
       setAssignments([]);
       setGrades([]);
-      setSessions({});
-      setSessionModes({});
-      setSubmission(null);
       setActiveQuestion(null);
-      setCompileResults({});
+      setDetailTarget(null);
       setError("登录已过期，请重新登录");
     };
     window.addEventListener(AUTH_EXPIRED_EVENT, handleExpired);
@@ -372,130 +240,13 @@ function App() {
     if (!staff && adminPath) window.history.replaceState({}, "", "/");
   }, [user]);
 
-  const fetchSubmission = async (id: string) => {
-    try {
-      const data = await apiJson<Submission>(`/submissions/${id}`);
-      setSubmission(data);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const startSession = async (aqid: string, gdb: boolean, mode: string) => {
-    setError("");
-    try {
-      const data = await apiJson<Session>(`/assignment-questions/${aqid}/sessions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, gdb }),
-      });
-      setSessions((prev) => ({ ...prev, [aqid]: data }));
-      setGdbFlags((prev) => ({ ...prev, [aqid]: data.gdbEnabled }));
-      setSessionModes((prev) => ({ ...prev, [aqid]: data.mode }));
-      setCompileResults((prev) => {
-        const next = { ...prev };
-        delete next[aqid];
-        return next;
-      });
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      if (message.includes("IDE_QUOTA_EXHAUSTED")) {
-        setError("IDE 名额已满，请改用终端模式");
-        setSessionModes((prev) => ({ ...prev, [aqid]: "terminal" }));
-      } else {
-        setError(message);
-      }
-    }
-  };
-
-  const compile = async (aqid: string) => {
-    const session = sessions[aqid];
-    if (!session) {
-      setError("请先启动实验会话");
-      return;
-    }
-    setCompiling((previous) => ({ ...previous, [aqid]: true }));
-    setError("");
-    try {
-      const result = await apiJson<CompileResult>(`/sessions/${session.id}/compile`, { method: "POST" });
-      setCompileResults((previous) => ({ ...previous, [aqid]: result }));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setCompiling((previous) => ({ ...previous, [aqid]: false }));
-    }
-  };
-
-  const submit = async (aqid: string) => {
-    const session = sessions[aqid];
-    if (!session) {
-      setError("请先启动实验会话");
-      return;
-    }
-    setError("");
-    streamRef.current?.abort();
-    const key = idemRef.current[aqid] ?? newIdempotencyKey();
-    idemRef.current[aqid] = key;
-    try {
-      const data = await apiJson<{ submissionId: string; gradeRunId: string | null; status: string }>("/submissions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          assignmentQuestionId: aqid,
-          labSessionId: session.id,
-          idempotencyKey: key,
-        }),
-      });
-      delete idemRef.current[aqid];
-      setEventStatus("queued");
-      await fetchSubmission(data.submissionId);
-      const controller = new AbortController();
-      streamRef.current = controller;
-      void streamSubmissionEvents(
-        data.submissionId,
-        (type) => {
-          setEventStatus(type);
-          if (type === "done" || type === "error" || type === "reset") void fetchSubmission(data.submissionId);
-        },
-        controller.signal,
-      );
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const openLatestSubmission = async (_assignmentId: string, aqid: string) => {
-    setError("");
-    setHistoryLoadingId(aqid);
-    try {
-      const items = await apiJson<Submission[]>(`/assignment-questions/${aqid}/submissions`);
-      setSubmissionHistories((previous) => ({ ...previous, [aqid]: items }));
-      if (items.length === 0) {
-        setSubmission((previous) => (previous?.assignmentQuestionId === aqid ? null : previous));
-        setError("暂无提交记录");
-      } else {
-        setSubmission(items[0]);
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setHistoryLoadingId("");
-    }
-  };
-
   const resetAfterLogout = () => {
     setToken(null);
-    streamRef.current?.abort();
     setUser(null);
     setAssignments([]);
     setGrades([]);
-    setSessions({});
-    setSessionModes({});
-    setSubmission(null);
-    setSubmissionHistories({});
-    setHistoryLoadingId("");
     setActiveQuestion(null);
-    setCompileResults({});
+    setDetailTarget(null);
   };
 
   const logout = async () => {
@@ -578,8 +329,6 @@ function App() {
     (sum, item) => sum + item.questions.filter((question) => question.gdbRequired).length,
     0,
   );
-  const totalFinal = grades.reduce((sum, grade) => sum + grade.student.finalTotal, 0);
-  const totalMax = grades.reduce((sum, grade) => sum + grade.courseMax, 0);
 
   return (
     <div className="stu-shell">
@@ -592,30 +341,69 @@ function App() {
           </div>
         </div>
         <nav className="stu-nav" aria-label="学生端导航">
-          <a href="#assignments" className="active">实验</a>
-          <a href="#grades">成绩</a>
+          <button
+            type="button"
+            className={studentView === "experiments" ? "active" : ""}
+            aria-current={studentView === "experiments" ? "page" : undefined}
+            onClick={() => setStudentView("experiments")}
+          >
+            实验
+          </button>
+          <button
+            type="button"
+            className={studentView === "grades" ? "active" : ""}
+            aria-current={studentView === "grades" ? "page" : undefined}
+            onClick={() => setStudentView("grades")}
+          >
+            成绩
+          </button>
         </nav>
         <div className="stu-user">
-          <div className="stu-user-meta">
-            <strong>{user.displayName}</strong>
-            <span>{user.username}</span>
-          </div>
-          <button
-            type="button"
-            className="stu-btn stu-btn-outline stu-btn-small"
-            onClick={() => setPasswordDialogOpen(true)}
-          >
-            修改密码
-          </button>
-          <button type="button" className="stu-btn stu-btn-outline stu-btn-small" onClick={logout}>退出登录</button>
-          <button
-            type="button"
-            className="stu-btn stu-btn-outline stu-btn-small"
-            onClick={logoutAll}
-            title="退出所有已登录设备并停止实验容器"
-          >
-            退出所有设备
-          </button>
+          <details className="stu-usermenu">
+            <summary aria-label="账号菜单">
+              <span className="stu-usermenu-avatar">{Array.from(user.displayName || user.username)[0]}</span>
+              <span className="stu-user-meta">
+                <strong>{user.displayName}</strong>
+                <span>{user.username}</span>
+              </span>
+              <span className="stu-usermenu-caret" aria-hidden="true">▾</span>
+            </summary>
+            <div className="stu-usermenu-pop">
+              <button
+                type="button"
+                className="stu-usermenu-item"
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  setPasswordDialogOpen(true);
+                }}
+              >
+                修改密码
+              </button>
+              <button
+                type="button"
+                className="stu-usermenu-item"
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  void logout();
+                }}
+              >
+                退出登录
+              </button>
+              <button
+                type="button"
+                className="stu-usermenu-item stu-usermenu-danger"
+                title="退出所有已登录设备并停止实验容器"
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  if (window.confirm("将退出所有已登录设备并停止正在运行的实验容器，确定继续吗？")) {
+                    void logoutAll();
+                  }
+                }}
+              >
+                退出所有设备
+              </button>
+            </div>
+          </details>
         </div>
       </header>
       <ChangePasswordDialog
@@ -628,14 +416,29 @@ function App() {
         <section className="stu-hero">
           <div>
             <div className="stu-kicker">OS 课程 · 学生工作台</div>
-            <h1>我的实验</h1>
-            <p>从实验清单进入工作台，完成编码、运行与提交；成绩与导出在右侧随时可查。</p>
+            <h1>{studentView === "grades" ? "我的成绩" : "我的实验"}</h1>
+            <p>
+              {studentView === "grades"
+                ? "查看每道题的最佳成绩、最近一次提交状态和教师人工调整。"
+                : "从实验清单进入工作台，完成编码、运行与提交；成绩与导出可在“成绩”页查看。"}
+            </p>
           </div>
-          <button type="button" className="stu-btn stu-btn-outline" onClick={() => void loadAll(user)}>刷新</button>
+          <button
+            type="button"
+            className="stu-btn stu-btn-outline"
+            disabled={loadingAll}
+            onClick={() => void loadAll(user)}
+          >
+            {loadingAll ? "刷新中…" : "刷新"}
+          </button>
         </section>
 
         {error && <div className="stu-alert stu-alert-error">{error}</div>}
 
+        {studentView === "grades" ? (
+          <StudentGrades grades={grades} loading={loadingAll} onRefresh={() => void loadAll(user)} />
+        ) : (
+        <>
         <section className="stu-ledger" aria-label="学习概览">
           <div className="stu-ledger-item">
             <span className="stu-ledger-label">实验总数</span>
@@ -650,10 +453,10 @@ function App() {
             <div className="stu-ledger-figure"><strong>{totalQuestions}</strong><span>需 gdb {gdbRequiredCount} 道</span></div>
           </div>
           <div className="stu-ledger-item">
-            <span className="stu-ledger-label">课程成绩</span>
+            <span className="stu-ledger-label">我的课程</span>
             <div className="stu-ledger-figure">
-              <strong>{grades.length > 0 ? `${totalFinal}/${totalMax}` : "—"}</strong>
-              <span>{grades.length} 门课程</span>
+              <strong>{grades.length}</strong>
+              <span>门课程 · 成绩见“成绩”页</span>
             </div>
           </div>
         </section>
@@ -689,8 +492,8 @@ function App() {
                           {phase.label}
                         </span>
                         <span className="stu-meta-item">{grade ? `${grade.courseCode} · ${grade.courseTitle}` : "课程实验"}</span>
-                        <span className="stu-meta-item">开放 {formatShortTime(assignment.opensAt)}</span>
-                        <span className="stu-meta-item">截止 {formatShortTime(assignment.dueAt)}</span>
+                        <span className="stu-meta-item">开放 {formatDateTime(assignment.opensAt, "未设置")}</span>
+                        <span className="stu-meta-item">截止 {formatDateTime(assignment.dueAt, "未设置")}</span>
                       </div>
                       <h3>{assignment.title}</h3>
                     </div>
@@ -702,9 +505,9 @@ function App() {
 
                   <div className="stu-question-list">
                     {assignment.questions.map((question, qIndex) => {
-                      const activeSubmission =
-                        submission && submission.assignmentQuestionId === question.assignmentQuestionId ? submission : null;
-                      const history = submissionHistories[question.assignmentQuestionId] ?? [];
+                      const gradeItem = findGradeItem(grades, question.assignmentQuestionId);
+                      const status = questionStatus(gradeItem, phase.tone);
+                      const hasHistory = Boolean(gradeItem?.attempts);
                       return (
                         <div className="stu-question" key={question.assignmentQuestionId}>
                           <div className="stu-question-main">
@@ -712,9 +515,11 @@ function App() {
                             <div className="stu-question-copy">
                               <strong className="stu-question-title">{question.title}</strong>
                               <div className="stu-question-meta">
+                                <span className={`stu-status-pill stu-status-${status.tone}`}>{status.label}</span>
                                 <span>满分 {question.maxScore}</span>
                                 <span>gdb {question.gdbRequired ? "必做" : "可选"}</span>
                                 {question.samples.length > 0 && <span>公开样例 {question.samples.length} 组</span>}
+                                {gradeItem?.attempts ? <span>已提交 {gradeItem.attempts} 次</span> : null}
                               </div>
                             </div>
                           </div>
@@ -730,70 +535,10 @@ function App() {
                               <button
                                 type="button"
                                 className="stu-btn stu-btn-text stu-btn-small"
-                                disabled={historyLoadingId === question.assignmentQuestionId}
-                                onClick={() => void openLatestSubmission(assignment.id, question.assignmentQuestionId)}
+                                onClick={() => setDetailTarget({ assignment, question })}
                               >
-                                {historyLoadingId === question.assignmentQuestionId ? "加载中…" : "提交记录 / 申诉"}
+                                {hasHistory ? "提交记录 / 申诉" : "查看详情"}
                               </button>
-                            </div>
-                          )}
-
-                          {activeSubmission && activeSubmission.run && (
-                            <div className="stu-result">
-                              <div className="stu-result-head">
-                                <div className="stu-result-tags">
-                                  <span className="stu-pill">提交 #{activeSubmission.attemptNo}</span>
-                                  <span className="stu-pill">{activeSubmission.run.status}</span>
-                                </div>
-                                <div className="stu-result-score">
-                                  <strong>{activeSubmission.run.score ?? "—"}</strong>
-                                  <span>/ {activeSubmission.run.maxScore}</span>
-                                </div>
-                              </div>
-                              <div className="stu-result-meta">
-                                通过 {activeSubmission.run.validationsPassed}/{activeSubmission.run.validationsTotal} 项 validation
-                                {activeSubmission.run.errorKind ? ` · 错误类型 ${activeSubmission.run.errorKind}` : ""}
-                              </div>
-                              {activeSubmission.run.compileError && (
-                                <>
-                                  <div className="stu-result-label">编译错误</div>
-                                  <pre className="stu-code-block">{activeSubmission.run.compileError}</pre>
-                                </>
-                              )}
-                            </div>
-                          )}
-                          {activeSubmission && <StudentAppealPanel submissionId={activeSubmission.id} />}
-                          {history.length > 0 && (
-                            <div className="stu-history">
-                              <div className="stu-history-head">
-                                <strong>提交历史</strong>
-                                <span>共 {history.length} 次尝试</span>
-                              </div>
-                              <div className="stu-history-list">
-                                {history.map((item) => {
-                                  const run = item.run;
-                                  const selected = activeSubmission?.id === item.id;
-                                  return (
-                                    <button
-                                      type="button"
-                                      key={item.id}
-                                      className={`stu-history-item${selected ? " selected" : ""}`}
-                                      onClick={() => setSubmission(item)}
-                                    >
-                                      <span className="stu-history-attempt">#{item.attemptNo}</span>
-                                      <span className={`stu-history-status stu-history-status-${run?.status ?? "none"}`}>
-                                        {run?.status ?? "无判分"}
-                                      </span>
-                                      <span className="stu-history-score">
-                                        {run && run.score !== null && run.score !== undefined
-                                          ? `${run.score} / ${run.maxScore}`
-                                          : "—"}
-                                      </span>
-                                      <span className="stu-history-time">{formatShortTime(item.createdAt ?? null)}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
                             </div>
                           )}
                         </div>
@@ -812,6 +557,9 @@ function App() {
                   <span className="stu-kicker">GRADES · 成绩</span>
                   <h2>课程成绩</h2>
                 </div>
+                <button type="button" className="stu-btn stu-btn-outline stu-btn-small" onClick={() => setStudentView("grades")}>
+                  查看明细
+                </button>
               </div>
               {grades.length === 0 && (
                 <div className="stu-side-empty">暂无成绩记录，提交并判分后会显示在这里。</div>
@@ -848,7 +596,22 @@ function App() {
             </section>
           </aside>
         </div>
+        </>
+        )}
       </main>
+      {detailTarget && (
+        <QuestionDetailDrawer
+          assignment={detailTarget.assignment}
+          question={detailTarget.question}
+          gradeItem={findGradeItem(grades, detailTarget.question.assignmentQuestionId)}
+          onClose={() => setDetailTarget(null)}
+          onEnterWorkspace={() => {
+            const target = detailTarget;
+            setDetailTarget(null);
+            setActiveQuestion({ assignment: target.assignment, question: target.question });
+          }}
+        />
+      )}
     </div>
   );
 }

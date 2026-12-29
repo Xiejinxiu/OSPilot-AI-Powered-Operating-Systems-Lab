@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 
 import { apiJson, authFetch } from "./api";
+import { formatDateTime } from "./format";
 import { Dialog, SearchInput } from "./ConsoleUI";
 import { AppealsPanel, ExportsPanel, GradesPanel } from "./TeacherGovernance";
 
@@ -2764,9 +2765,7 @@ export function SubmissionsPanel({
                       </td>
                       <td className="adm-mono">{item.attemptNo}</td>
                       <td>
-                        {item.createdAt
-                          ? new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })
-                          : "—"}
+                        {formatDateTime(item.createdAt)}
                       </td>
                       <td>
                         {item.run?.tests && item.run.tests.length > 0 ? (

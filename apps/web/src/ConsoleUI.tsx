@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { formatDateTime } from "./format";
+
 export type IconName =
   | "dashboard"
   | "settings"
@@ -427,10 +429,7 @@ export function usePaged<T>(rows: T[], pageSize = 10) {
 }
 
 export function formatTime(value: string | null | undefined, fallback = "—"): string {
-  if (!value) return fallback;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("zh-CN", { hour12: false });
+  return formatDateTime(value, fallback);
 }
 
 export function formatBytes(value: number | null | undefined): string {

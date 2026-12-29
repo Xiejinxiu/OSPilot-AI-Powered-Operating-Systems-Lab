@@ -1,0 +1,48 @@
+/*
+ * Shared OSPilot design tokens (student, teacher and admin surfaces).
+ * Student (light) and admin/console (light) both consume these tokens; the
+ * dark experiment workbench keeps its own --wb-* palette but reuses the font
+ * stacks and radii.
+ */
+:root {
+  --os-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --os-font-serif: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --os-font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", "DejaVu Sans Mono", "Liberation Mono", monospace;
+
+  --os-radius-sm: 2px;
+  --os-radius-md: 4px;
+  --os-radius-lg: 8px;
+
+  --os-color-bg: #eef3f8;
+  --os-color-paper: #f5f8fc;
+  --os-color-surface: #fbfdff;
+  --os-color-card: #ffffff;
+  --os-color-ink: #1b2a3a;
+  --os-color-soft: #4b5f73;
+  --os-color-faint: #5f7286;
+  --os-color-rule: #d6e0eb;
+  --os-color-rule-strong: #a9bccf;
+  --os-color-accent: #2f6fad;
+  --os-color-accent-deep: #1d4f7a;
+  --os-color-accent-soft: #eef5fc;
+  --os-color-accent-border: #c5d9ec;
+  --os-color-inverse: #f4f9ff;
+
+  --os-status-success: #2f6b45;
+  --os-status-success-bg: #eef7f1;
+  --os-status-success-border: #c9e2d1;
+  --os-status-warning: #96661c;
+  --os-status-warning-bg: #fbf4e8;
+  --os-status-warning-border: #ead6b5;
+  --os-status-danger: #a33a32;
+  --os-status-danger-bg: #fdf2f1;
+  --os-status-danger-border: #e7c1bd;
+  --os-status-info: #4b5f73;
+  --os-status-info-bg: #f3f6f9;
+  --os-status-info-border: #d6e0eb;
+
+  --os-overlay: rgba(15, 26, 38, .55);
+  --os-shadow-pop: 0 14px 34px rgba(27, 42, 58, .16);
+  --os-shadow-dialog: 0 18px 44px rgba(27, 42, 58, .22);
+  --os-focus-ring: 0 0 0 2px rgba(47, 111, 173, .2);
+}

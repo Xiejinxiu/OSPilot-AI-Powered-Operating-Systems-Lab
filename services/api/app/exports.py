@@ -12,20 +12,22 @@ from typing import Any
 from uuid import UUID
 
 from openpyxl import Workbook
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import SessionLocal
+from .modules.grading.service import (
+    build_course_gradebook,
+    build_submission_grade_stats,
+    course_grade_questions,
+)
 from .models import (
     Assignment,
-    AssignmentQuestion,
     AssignmentQuestionVersion,
     AuditLog,
     Course,
     Enrollment,
     ExportJob,
-    GradeAdjustment,
     GradeRun,
     Question,
     QuestionVersion,
@@ -137,35 +139,6 @@ def _due_status(assignment: Assignment) -> str:
     return "closed" if utcnow() >= as_utc(assignment.due_at) else "open"
 
 
-def _active_questions(
-    db: Session,
-    course_id: UUID,
-    assignment_id: UUID | None = None,
-    assignment_question_id: UUID | None = None,
-    student_visible: bool = False,
-):
-    query = (
-        db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion, QuestionVersion, Question)
-        .join(Assignment, Assignment.id == AssignmentQuestion.assignment_id)
-        .join(AssignmentQuestionVersion, AssignmentQuestionVersion.id == AssignmentQuestion.current_version_id)
-        .join(QuestionVersion, QuestionVersion.id == AssignmentQuestionVersion.question_version_id)
-        .join(Question, Question.id == QuestionVersion.question_id)
-        .filter(
-            Assignment.course_id == course_id,
-            Assignment.status == "published",
-            AssignmentQuestion.status == "active",
-        )
-    )
-    if student_visible:
-        now = utcnow()
-        query = query.filter(or_(Assignment.opens_at.is_(None), Assignment.opens_at <= now))
-    if assignment_id:
-        query = query.filter(Assignment.id == assignment_id)
-    if assignment_question_id:
-        query = query.filter(AssignmentQuestion.id == assignment_question_id)
-    return query.order_by(Assignment.created_at.asc(), AssignmentQuestion.ordinal.asc()).all()
-
-
 def _students(db: Session, course_id: UUID, student_id: UUID | None = None) -> list[User]:
     query = (
         db.query(User)
@@ -177,60 +150,13 @@ def _students(db: Session, course_id: UUID, student_id: UUID | None = None) -> l
     return query.order_by(User.username.asc()).all()
 
 
-def _submission_stats(db: Session, submissions: list[Submission]) -> dict[tuple[UUID, UUID], dict]:
-    stats: dict[tuple[UUID, UUID], dict] = {}
-    for submission in submissions:
-        key = (submission.user_id, submission.assignment_question_id)
-        state = stats.setdefault(
-            key,
-            {
-                "attempts": 0,
-                "best": None,
-                "best_at": None,
-                "first_pass_at": None,
-                "latest": None,
-            },
-        )
-        state["attempts"] += 1
-        if state["latest"] is None or as_utc(submission.created_at) > as_utc(state["latest"].created_at):
-            state["latest"] = submission
-        if submission.due_at_snapshot and as_utc(submission.created_at) > as_utc(submission.due_at_snapshot):
-            continue
-        run = _current_run(db, submission)
-        if not run or run.status != "done" or run.score is None:
-            continue
-        achieved_at = as_utc(run.finished_at) if run.finished_at else as_utc(submission.created_at)
-        if (
-            state["best"] is None
-            or run.score > state["best"]
-            or (run.score == state["best"] and as_utc(achieved_at) < as_utc(state["best_at"]))
-        ):
-            state["best"] = run.score
-            state["best_at"] = achieved_at
-        if run.max_score > 0 and run.score == run.max_score:
-            if state["first_pass_at"] is None or as_utc(achieved_at) < as_utc(state["first_pass_at"]):
-                state["first_pass_at"] = achieved_at
-    for state in stats.values():
-        latest = state["latest"]
-        run = _current_run(db, latest) if latest else None
-        if run and run.status == "done" and run.score is not None:
-            state["last"] = run.score
-        else:
-            state["last"] = None
-        state["last_submit_at"] = latest.created_at if latest else None
-    return stats
-
-
-def _clamp(value: int, upper: int) -> int:
-    return max(0, min(upper, value))
-
-
-def _adjustment_summary(db: Session, adjustments: list[GradeAdjustment]) -> str:
+def _adjustment_summary(db: Session, adjustments: list[dict]) -> str:
     parts = []
     for adjustment in adjustments:
         parts.append(
-            f"{iso(adjustment.created_at)}: auto={adjustment.auto_total}, "
-            f"delta={adjustment.delta:+d}, final={adjustment.final_total}, reason={adjustment.reason}"
+            f"{adjustment.get('createdAt')}: auto={adjustment.get('autoTotal')}, "
+            f"delta={int(adjustment.get('delta', 0)):+d}, "
+            f"final={adjustment.get('finalTotal')}, reason={adjustment.get('reason')}"
         )
     return "; ".join(parts)
 
@@ -238,16 +164,18 @@ def _adjustment_summary(db: Session, adjustments: list[GradeAdjustment]) -> str:
 def _build_gradebook(db: Session, job: ExportJob, course: Course):
     filters = job.filters or {}
     student_filter = UUID(filters["studentId"]) if filters.get("studentId") else None
-    qrows = _active_questions(db, course.id, student_visible=bool(filters.get("studentVisible")))
-    students = _students(db, course.id, student_filter)
+    student_visible = bool(filters.get("studentVisible"))
+    gradebook = build_course_gradebook(
+        db, course.id, only_user_id=student_filter, student_visible=student_visible
+    )
+    qrows = course_grade_questions(db, course.id, student_visible=student_visible)
     submissions = db.query(Submission).filter(Submission.course_id == course.id).all()
-    stats = _submission_stats(db, submissions)
-    by_student = defaultdict(list)
+    latest_by_student: dict[UUID, Submission] = {}
     for submission in submissions:
-        by_student[submission.user_id].append(submission)
-    question_ids = [row[0].id for row in qrows]
-    assignment_ids = {row[1].id for row in qrows}
-    course_max = sum(row[2].max_score for row in qrows)
+        previous = latest_by_student.get(submission.user_id)
+        if previous is None or as_utc(submission.created_at) > as_utc(previous.created_at):
+            latest_by_student[submission.user_id] = submission
+    course_max = gradebook["courseMax"]
 
     headers = [
         "课程代码",
@@ -273,31 +201,21 @@ def _build_gradebook(db: Session, job: ExportJob, course: Course):
         "调整前后摘要",
     ]
     rows = []
-    for student in students:
-        adjustments = (
-            db.query(GradeAdjustment)
-            .filter(GradeAdjustment.course_id == course.id, GradeAdjustment.user_id == student.id)
-            .order_by(GradeAdjustment.created_at.asc(), GradeAdjustment.id.asc())
-            .all()
-        )
-        adjustment_total = sum(item.delta for item in adjustments)
-        auto_total = 0
+    for student in gradebook["students"]:
+        adjustments = student["adjustments"]
+        adjustment_total = student["adjustmentTotal"]
+        auto_total = student["autoTotal"]
+        final_total = student["finalTotal"]
+        total_attempts = student["attempts"]
         assignment_scores = defaultdict(int)
-        total_attempts = 0
-        for aq, assignment, aqv, qv, question in qrows:
-            state = stats.get((student.id, aq.id), {})
-            best = state.get("best")
+        items_by_aq = {}
+        for item in student["items"]:
+            items_by_aq[item["assignmentQuestionId"]] = item
+            best = item.get("bestScore")
             if best is not None:
-                auto_total += best
-                assignment_scores[assignment.id] += best
-            total_attempts += int(state.get("attempts", 0))
-        final_total = _clamp(auto_total + adjustment_total, course_max)
+                assignment_scores[item["assignmentId"]] += best
         percentage = _rate_text((final_total / course_max) * 100) if course_max else ""
-        latest_submission = max(
-            by_student.get(student.id, []),
-            key=lambda item: as_utc(item.created_at),
-            default=None,
-        )
+        latest_submission = latest_by_student.get(UUID(student["studentId"]))
         last_submit = iso(latest_submission.created_at) if latest_submission else ""
         summary = _adjustment_summary(db, adjustments)
         if not qrows:
@@ -305,8 +223,8 @@ def _build_gradebook(db: Session, job: ExportJob, course: Course):
                 [
                     course.code,
                     course.title,
-                    student.username,
-                    student.display_name,
+                    student["username"],
+                    student["displayName"],
                     "",
                     "",
                     "",
@@ -328,20 +246,20 @@ def _build_gradebook(db: Session, job: ExportJob, course: Course):
             )
             continue
         for aq, assignment, aqv, qv, question in qrows:
-            state = stats.get((student.id, aq.id), {})
-            best = state.get("best")
+            item = items_by_aq.get(str(aq.id), {})
+            best = item.get("bestScore")
             rows.append(
                 [
                     course.code,
                     course.title,
-                    student.username,
-                    student.display_name,
+                    student["username"],
+                    student["displayName"],
                     assignment.title,
                     question.title,
                     aqv.max_score,
                     best if best is not None else "",
-                    int(state.get("attempts", 0)),
-                    assignment_scores.get(assignment.id, 0),
+                    int(item.get("attempts", 0)),
+                    assignment_scores.get(str(assignment.id), 0),
                     course_max,
                     auto_total,
                     adjustment_total,
@@ -364,7 +282,7 @@ def _build_question(db: Session, job: ExportJob, course: Course):
     question_filter = UUID(filters["assignmentQuestionId"]) if filters.get("assignmentQuestionId") else None
     if not question_filter:
         raise ValueError("assignmentQuestionId is required for question export")
-    qrows = _active_questions(db, course.id, assignment_question_id=question_filter)
+    qrows = course_grade_questions(db, course.id, assignment_question_id=question_filter)
     if not qrows:
         raise ValueError("assignment question not found in active published assignment")
     aq, assignment, aqv, qv, question = qrows[0]
@@ -374,7 +292,7 @@ def _build_question(db: Session, job: ExportJob, course: Course):
         .filter(Submission.course_id == course.id, Submission.assignment_question_id == aq.id)
         .all()
     )
-    stats = _submission_stats(db, submissions)
+    stats = build_submission_grade_stats(db, submissions)
     headers = [
         "课程代码",
         "课程名称",

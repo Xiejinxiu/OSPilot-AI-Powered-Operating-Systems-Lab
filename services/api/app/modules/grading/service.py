@@ -1,7 +1,6 @@
 """Grading read models, run creation and course gradebook computation."""
 
 import uuid
-from datetime import datetime
 from typing import Optional
 
 from fastapi import HTTPException
@@ -148,7 +147,13 @@ def clamp_final_total(auto_total: int, adjustment_total: int, course_max: int) -
     return max(0, min(course_max, auto_total + adjustment_total))
 
 
-def course_grade_questions(db: Session, course_id: uuid.UUID, student_visible: bool = False):
+def course_grade_questions(
+    db: Session,
+    course_id: uuid.UUID,
+    student_visible: bool = False,
+    assignment_id: uuid.UUID | None = None,
+    assignment_question_id: uuid.UUID | None = None,
+):
     query = (
         db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion, QuestionVersion, Question)
         .join(Assignment, Assignment.id == AssignmentQuestion.assignment_id)
@@ -166,7 +171,70 @@ def course_grade_questions(db: Session, course_id: uuid.UUID, student_visible: b
         # already opened. Teachers still need to plan future assignments.
         now = now_utc()
         query = query.filter(or_(Assignment.opens_at.is_(None), Assignment.opens_at <= now))
+    if assignment_id:
+        query = query.filter(Assignment.id == assignment_id)
+    if assignment_question_id:
+        query = query.filter(AssignmentQuestion.id == assignment_question_id)
     return query.order_by(Assignment.created_at.asc(), AssignmentQuestion.ordinal.asc()).all()
+
+
+def build_submission_grade_stats(
+    db: Session, submissions: list[Submission]
+) -> dict[tuple[uuid.UUID, uuid.UUID], dict]:
+    """Read-only per-(student, assignment question) grade statistics.
+
+    ``attempts`` counts every accepted submission. ``best``/``first_pass_at``
+    only consider a done current run of an on-time submission; ties on best
+    score keep the earliest achieved time. ``last`` follows the newest
+    submission's current run regardless of the due-deadline rule. Callers own
+    any surrounding transaction; this function never commits.
+    """
+
+    stats: dict[tuple[uuid.UUID, uuid.UUID], dict] = {}
+    for submission in submissions:
+        key = (submission.user_id, submission.assignment_question_id)
+        state = stats.setdefault(
+            key,
+            {
+                "attempts": 0,
+                "best": None,
+                "best_at": None,
+                "first_pass_at": None,
+                "latest": None,
+            },
+        )
+        state["attempts"] += 1
+        if state["latest"] is None or as_utc(submission.created_at) > as_utc(state["latest"].created_at):
+            state["latest"] = submission
+        if submission.due_at_snapshot and as_utc(submission.created_at) > as_utc(submission.due_at_snapshot):
+            continue
+        run = db.get(GradeRun, submission.current_grade_run_id) if submission.current_grade_run_id else None
+        if not run or run.status != "done" or run.score is None:
+            continue
+        achieved_at = as_utc(run.finished_at) if run.finished_at else as_utc(submission.created_at)
+        if (
+            state["best"] is None
+            or run.score > state["best"]
+            or (run.score == state["best"] and as_utc(achieved_at) < as_utc(state["best_at"]))
+        ):
+            state["best"] = run.score
+            state["best_at"] = achieved_at
+        if run.max_score > 0 and run.score == run.max_score:
+            if state["first_pass_at"] is None or as_utc(achieved_at) < as_utc(state["first_pass_at"]):
+                state["first_pass_at"] = achieved_at
+    for state in stats.values():
+        latest = state["latest"]
+        run = (
+            db.get(GradeRun, latest.current_grade_run_id)
+            if latest is not None and latest.current_grade_run_id
+            else None
+        )
+        if run and run.status == "done" and run.score is not None:
+            state["last"] = run.score
+        else:
+            state["last"] = None
+        state["last_submit_at"] = latest.created_at if latest else None
+    return stats
 
 
 def grade_adjustment_view(db: Session, adjustment: GradeAdjustment) -> dict:
@@ -207,43 +275,21 @@ def build_course_gradebook(
 
     per_question = []
     for aq, assignment, aqv, qv, question in question_rows:
-        attempts: dict[uuid.UUID, int] = {}
-        best: dict[uuid.UUID, tuple[int, datetime]] = {}
         submissions = db.query(Submission).filter(Submission.assignment_question_id == aq.id).all()
-        for submission in submissions:
-            attempts[submission.user_id] = attempts.get(submission.user_id, 0) + 1
-            if not submission.current_grade_run_id:
-                continue
-            if (
-                submission.due_at_snapshot
-                and submission.created_at
-                and as_utc(submission.created_at) > as_utc(submission.due_at_snapshot)
-            ):
-                continue
-            run = db.get(GradeRun, submission.current_grade_run_id)
-            if not run or run.status != "done" or run.score is None:
-                continue
-            current = best.get(submission.user_id)
-            achieved_at = as_utc(run.finished_at) if run.finished_at else as_utc(submission.created_at)
-            if (
-                current is None
-                or run.score > current[0]
-                or (run.score == current[0] and achieved_at < as_utc(current[1]))
-            ):
-                best[submission.user_id] = (run.score, achieved_at)
-        per_question.append((aq, assignment, aqv, qv, question, attempts, best))
+        stats = build_submission_grade_stats(db, submissions)
+        per_question.append((aq, assignment, aqv, qv, question, stats))
 
     out_students = []
     for student in students:
         items = []
         auto_total = 0
         total_attempts = 0
-        for aq, assignment, aqv, qv, question, attempts, best in per_question:
-            best_value = best.get(student.id)
-            best_score = best_value[0] if best_value else None
+        for aq, assignment, aqv, qv, question, stats in per_question:
+            state = stats.get((student.id, aq.id), {})
+            best_score = state.get("best")
             if best_score is not None:
                 auto_total += best_score
-            item_attempts = attempts.get(student.id, 0)
+            item_attempts = int(state.get("attempts", 0))
             total_attempts += item_attempts
             items.append(
                 {

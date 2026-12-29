@@ -26,7 +26,8 @@ from ...models import (
     User,
     Workspace,
 )
-from ...security import get_active_auth_session, hash_token, lock_user
+from ...security import current_role_set, get_active_auth_session, hash_token, lock_user
+from ...services.action_throttle import session_run_state
 from ...services.node_scheduler import release_workspace_node, reserve_workspace_node
 from ...shared.audit import audit
 from ...shared.time import iso, now_utc
@@ -70,6 +71,13 @@ def session_view(session: LabSession, ticket: str | None = None) -> dict:
     }
     if ticket:
         data["terminalUrl"] = terminal_url(session.id, ticket)
+    return data
+
+
+def _session_view_with_throttle(db: Session, session: LabSession, user: User, ticket: str | None = None) -> dict:
+    data = session_view(session, ticket)
+    staff = bool(current_role_set(db, user.id) & {"teacher", "admin"})
+    data.update(session_run_state(db, session, staff=staff))
     return data
 
 
@@ -236,7 +244,7 @@ def launch_or_resume_session(
         if session and session.status in ("ready", "idle") and session.mode == mode and session.gdb_enabled == gdb:
             ticket = issue_terminal_ticket(db, session, auth_jti)
             db.commit()
-            return session_view(session, ticket)
+            return _session_view_with_throttle(db, session, user, ticket)
         if session:
             delete_sandbox(str(session.id), node_id=session.node_id or "A")
             session.generation += 1
@@ -303,7 +311,7 @@ def launch_or_resume_session(
         action = "session.resume" if was_stopped else "session.create"
         audit(db, user.id, action, "lab_session", str(session.id), a.course_id, after={"mode": mode, "gdb": gdb, "generation": session.generation})
         db.commit()
-        return session_view(session, ticket)
+        return _session_view_with_throttle(db, session, user, ticket)
     finally:
         if reserved_node is not None:
             release_workspace_node(reserved_node, mode)

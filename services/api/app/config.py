@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     idempotency_ttl_hours: int = 24
     session_default_quota_bytes: int = 1024 * 1024 * 1024
 
+    # Per-student action throttling for the experiment workbench.  Frontend
+    # countdowns are advisory; these values are enforced server-side.
+    student_run_cooldown_seconds: int = 3
+    student_compile_cooldown_seconds: int = 3
+    student_submit_cooldown_seconds: int = 15
+    student_submit_max_in_flight: int = 1
+    student_action_lock_seconds: int = 180
+
 
 def _is_weak_secret(value: str, minimum_length: int) -> bool:
     return (

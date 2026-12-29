@@ -1,6 +1,7 @@
 """HTTP routes for lab sessions, the workspace and terminal entry."""
 
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 
 from fastapi import (
@@ -40,6 +41,15 @@ from ...security import (
     get_db,
     hash_token,
     require_roles,
+)
+from ...services.action_throttle import (
+    action_in_progress,
+    action_scope,
+    acquire_action_lock,
+    check_cooldown,
+    latest_session_action_at,
+    release_action_lock,
+    session_run_state,
 )
 from ...shared.audit import audit
 from ...shared.time import as_utc, iso, now_utc
@@ -94,9 +104,12 @@ def session_detail(
     session = db.get(LabSession, session_id)
     if not session:
         raise HTTPException(status_code=404, detail="session not found")
-    if session.user_id != user.id and not (current_role_set(db, user.id) & {"teacher", "admin"}):
+    staff = bool(current_role_set(db, user.id) & {"teacher", "admin"})
+    if session.user_id != user.id and not staff:
         raise HTTPException(status_code=403, detail="forbidden")
-    return session_view(session)
+    view = session_view(session)
+    view.update(session_run_state(db, session, staff=staff or session.user_id != user.id))
+    return view
 
 
 def _can_access_session(db: Session, user: User, session: LabSession) -> bool:
@@ -136,17 +149,30 @@ def _process_view(process: SessionProcess, staff: bool) -> dict:
     }
 
 
-@router.post("/api/v1/sessions/{session_id}/compile")
-def compile_session(
-    session_id: uuid.UUID,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> dict:
-    session = db.get(LabSession, session_id)
-    if not session or not _can_access_session(db, user, session):
-        raise HTTPException(status_code=404, detail="session not found")
-    if session.status not in {"ready", "idle"}:
-        raise HTTPException(status_code=409, detail="session is not running")
+@contextmanager
+def _workbench_action_guard(db: Session, session: LabSession, user: User, action: str):
+    """Serialize and rate-limit run/compile actions for the owning student."""
+    staff = bool(current_role_set(db, user.id) & {"teacher", "admin"})
+    if staff:
+        yield True
+        return
+    scope = action_scope(session)
+    token = acquire_action_lock(db, scope)
+    if token is None:
+        raise action_in_progress(action)
+    try:
+        cooldown = (
+            settings.student_run_cooldown_seconds
+            if action == "run"
+            else settings.student_compile_cooldown_seconds
+        )
+        check_cooldown(latest_session_action_at(db, session), cooldown, action)
+        yield False
+    finally:
+        release_action_lock(db, scope, token)
+
+
+def _compile_session_impl(session: LabSession, user: User, db: Session, staff: bool) -> dict:
     result = compile_sandbox(str(session.id), node_id=session.node_id or "A")
     process = SessionProcess(
         session_id=session.id,
@@ -160,8 +186,22 @@ def compile_session(
     )
     db.add(process)
     db.commit()
-    staff = bool(current_role_set(db, user.id) & {"teacher", "admin"})
     return _process_view(process, staff)
+
+
+@router.post("/api/v1/sessions/{session_id}/compile")
+def compile_session(
+    session_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    session = db.get(LabSession, session_id)
+    if not session or not _can_access_session(db, user, session):
+        raise HTTPException(status_code=404, detail="session not found")
+    if session.status not in {"ready", "idle"}:
+        raise HTTPException(status_code=409, detail="session is not running")
+    with _workbench_action_guard(db, session, user, "compile") as staff:
+        return _compile_session_impl(session, user, db, staff)
 
 
 @router.get("/api/v1/sessions/{session_id}/workspace")
@@ -227,36 +267,36 @@ def run_session(
     db: Session = Depends(get_db),
 ) -> dict:
     session = _workbench_session(db, user, session_id)
-    compile_data = compile_session(session_id, user, db)
-    if compile_data.get("exitCode") != 0 or compile_data.get("timedOut"):
-        _touch_session(db, session)
-        return {"stage": "compile", "compile": compile_data, "run": None}
-    result = run_sandbox(
-        str(session.id),
-        payload.sample_id if payload else None,
-        node_id=session.node_id or "A",
-    )
-    command = result.get("command") or []
-    staff = bool(current_role_set(db, user.id) & {"teacher", "admin"})
-    run_process = SessionProcess(
-        session_id=session.id,
-        generation=session.generation,
-        kind="run",
-        command=["timeout", f"{result.get('timeout_seconds', 10)}s", "sh", "-c", str(command)],
-        exit_code=result.get("exit_code"),
-        stdout=str(result.get("stdout") or "")[:65536],
-        stderr=str(result.get("stderr") or "")[:65536],
-        timed_out=bool(result.get("timed_out")),
-    )
-    db.add(run_process)
-    session.updated_at = now_utc()
-    db.commit()
-    return {
-        "stage": "run",
-        "sampleId": result.get("sample_id"),
-        "compile": compile_data,
-        "run": _process_view(run_process, staff),
-    }
+    with _workbench_action_guard(db, session, user, "run") as staff:
+        compile_data = _compile_session_impl(session, user, db, staff)
+        if compile_data.get("exitCode") != 0 or compile_data.get("timedOut"):
+            _touch_session(db, session)
+            return {"stage": "compile", "compile": compile_data, "run": None}
+        result = run_sandbox(
+            str(session.id),
+            payload.sample_id if payload else None,
+            node_id=session.node_id or "A",
+        )
+        command = result.get("command") or []
+        run_process = SessionProcess(
+            session_id=session.id,
+            generation=session.generation,
+            kind="run",
+            command=["timeout", f"{result.get('timeout_seconds', 10)}s", "sh", "-c", str(command)],
+            exit_code=result.get("exit_code"),
+            stdout=str(result.get("stdout") or "")[:65536],
+            stderr=str(result.get("stderr") or "")[:65536],
+            timed_out=bool(result.get("timed_out")),
+        )
+        db.add(run_process)
+        session.updated_at = now_utc()
+        db.commit()
+        return {
+            "stage": "run",
+            "sampleId": result.get("sample_id"),
+            "compile": compile_data,
+            "run": _process_view(run_process, staff),
+        }
 
 
 @router.get("/api/v1/sessions/{session_id}/processes")

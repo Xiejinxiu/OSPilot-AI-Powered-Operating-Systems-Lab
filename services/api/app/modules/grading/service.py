@@ -208,10 +208,25 @@ def build_course_gradebook(
     per_question = []
     for aq, assignment, aqv, qv, question in question_rows:
         attempts: dict[uuid.UUID, int] = {}
-        best: dict[uuid.UUID, tuple[int, datetime]] = {}
+        # (score, achieved_at, submission, run)
+        best: dict[uuid.UUID, tuple[int, datetime, Submission, GradeRun]] = {}
+        latest: dict[uuid.UUID, tuple[Submission, Optional[GradeRun]]] = {}
+        active: dict[uuid.UUID, uuid.UUID] = {}
         submissions = db.query(Submission).filter(Submission.assignment_question_id == aq.id).all()
         for submission in submissions:
             attempts[submission.user_id] = attempts.get(submission.user_id, 0) + 1
+            latest_run = get_latest_run(db, submission)
+            previous_latest = latest.get(submission.user_id)
+            if previous_latest is None or (
+                as_utc(submission.created_at),
+                submission.attempt_no or 0,
+            ) > (
+                as_utc(previous_latest[0].created_at),
+                previous_latest[0].attempt_no or 0,
+            ):
+                latest[submission.user_id] = (submission, latest_run)
+            if latest_run is not None and latest_run.status in ("queued", "preparing", "running"):
+                active.setdefault(submission.user_id, latest_run.id)
             if not submission.current_grade_run_id:
                 continue
             if (
@@ -230,19 +245,22 @@ def build_course_gradebook(
                 or run.score > current[0]
                 or (run.score == current[0] and achieved_at < as_utc(current[1]))
             ):
-                best[submission.user_id] = (run.score, achieved_at)
-        per_question.append((aq, assignment, aqv, qv, question, attempts, best))
+                best[submission.user_id] = (run.score, achieved_at, submission, run)
+        per_question.append((aq, assignment, aqv, qv, question, attempts, best, latest, active))
 
     out_students = []
     for student in students:
         items = []
         auto_total = 0
         total_attempts = 0
-        for aq, assignment, aqv, qv, question, attempts, best in per_question:
+        for aq, assignment, aqv, qv, question, attempts, best, latest, active in per_question:
             best_value = best.get(student.id)
             best_score = best_value[0] if best_value else None
             if best_score is not None:
                 auto_total += best_score
+            latest_value = latest.get(student.id)
+            latest_submission = latest_value[0] if latest_value else None
+            latest_run = latest_value[1] if latest_value else None
             item_attempts = attempts.get(student.id, 0)
             total_attempts += item_attempts
             items.append(
@@ -253,7 +271,15 @@ def build_course_gradebook(
                     "questionTitle": question.title,
                     "maxScore": aqv.max_score,
                     "bestScore": best_score,
+                    "bestAttemptNo": best_value[2].attempt_no if best_value else None,
+                    "bestSubmissionId": str(best_value[2].id) if best_value else None,
+                    "bestAt": iso(best_value[1]) if best_value else None,
+                    "latestAttemptNo": latest_submission.attempt_no if latest_submission else None,
+                    "latestStatus": latest_run.status if latest_run else None,
+                    "hasActiveRun": student.id in active,
                     "attempts": item_attempts,
+                    "opensAt": iso(assignment.opens_at),
+                    "dueAt": iso(assignment.due_at),
                 }
             )
         adjustments = (

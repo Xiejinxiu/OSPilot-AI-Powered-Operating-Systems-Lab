@@ -381,6 +381,16 @@ class SessionProcess(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
 
+class ActionLock(Base):
+    """Short-lived server-side mutex for workbench actions (run/compile)."""
+
+    __tablename__ = "action_locks"
+    scope_key = Column(String(160), primary_key=True)
+    token = Column(String(64), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+
 class SnapshotBlob(Base):
     __tablename__ = "snapshot_blobs"
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

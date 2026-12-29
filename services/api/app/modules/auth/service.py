@@ -1,4 +1,4 @@
-"""Token issuing and revocation for authentication."""
+"""Authentication tokens, revocation and account provisioning."""
 
 import base64
 import hashlib
@@ -12,16 +12,58 @@ from fastapi import HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from ...config import get_settings
-from ...models import AuthSession, RefreshToken, User
+from ...models import AuthSession, RefreshToken, Role, User, UserRole
 from ...security import (
     create_access_token,
     decode_jwt,
+    hash_password,
     hash_token,
     new_refresh_token,
 )
 from ...shared.time import as_utc, now_utc
 
 settings = get_settings()
+
+
+def provision_roster_student_account(
+    db: Session, *, username: str, display_name: str
+) -> tuple[User, str]:
+    """Create a roster student account and its system student role.
+
+    Returns the account and its one-time initial password. The caller owns the
+    surrounding transaction: this function only adds/flushes and never commits.
+    """
+
+    student_role = db.query(Role).filter(Role.code == "student").first()
+    if student_role is None:
+        raise HTTPException(status_code=500, detail="student role missing")
+    initial_password = secrets.token_urlsafe(8)
+    account = User(
+        username=username,
+        display_name=display_name,
+        password_hash=hash_password(initial_password),
+        must_change_password=True,
+    )
+    db.add(account)
+    db.flush()
+    db.add(UserRole(user_id=account.id, role_id=student_role.id))
+    db.flush()
+    return account, initial_password
+
+
+def update_account_display_name(
+    db: Session, user: User, *, display_name: str
+) -> bool:
+    """Update an account display name for an authorized roster profile import.
+
+    Returns whether the value changed. The caller owns transaction, flush and
+    audit; this function never commits or rolls back.
+    """
+
+    if user.display_name == display_name:
+        return False
+    user.display_name = display_name
+    return True
 
 
 def bump_session_epoch(user: User | None) -> None:

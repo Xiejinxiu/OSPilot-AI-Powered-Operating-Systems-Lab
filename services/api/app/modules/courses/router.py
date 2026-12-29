@@ -2,7 +2,6 @@
 
 import csv
 import io
-import secrets
 import uuid
 
 from fastapi import (
@@ -20,20 +19,21 @@ from sqlalchemy.orm import Session
 from ...models import (
     Course,
     Enrollment,
-    Role,
     User,
-    UserRole,
 )
 from ...security import (
     current_role_set,
     get_current_user,
     get_db,
-    hash_password,
     require_roles,
     user_roles,
 )
 from ...shared.audit import audit
 from ...shared.db_errors import is_unique_violation
+from ..auth.service import (
+    provision_roster_student_account,
+    update_account_display_name,
+)
 from .schemas import CourseTeacherRequest, CreateCourseRequest
 from .service import (
     COURSE_ROLE_TEACHER,
@@ -343,9 +343,6 @@ async def import_roster(
     reader.fieldnames = [(name or "").strip() for name in reader.fieldnames]
     if not required.issubset(set(reader.fieldnames)):
         raise HTTPException(status_code=400, detail="CSV must contain student_no and name columns")
-    student_role = db.query(Role).filter(Role.code == "student").first()
-    if not student_role:
-        raise HTTPException(status_code=500, detail="student role missing")
     created: list[dict] = []
     conflicts: list[dict] = []
     total = 0
@@ -389,16 +386,9 @@ async def import_roster(
 
             account = db.query(User).filter(User.username == student_no).first()
             if account is None:
-                initial = secrets.token_urlsafe(8)
-                account = User(
-                    username=student_no,
-                    display_name=name,
-                    password_hash=hash_password(initial),
-                    must_change_password=True,
+                account, initial = provision_roster_student_account(
+                    db, username=student_no, display_name=name
                 )
-                db.add(account)
-                db.flush()
-                db.add(UserRole(user_id=account.id, role_id=student_role.id))
                 db.add(Enrollment(course_id=course_id, user_id=account.id, role="student"))
                 db.flush()
                 created.append({"username": student_no, "initialPassword": initial})
@@ -440,10 +430,12 @@ async def import_roster(
                 db.add(Enrollment(course_id=course_id, user_id=account.id, role="student"))
                 enrolled += 1
             profile_updated = False
-            if mode == "update_profile" and account.display_name != name:
-                account.display_name = name
-                updated += 1
-                profile_updated = True
+            if mode == "update_profile":
+                profile_updated = update_account_display_name(
+                    db, account, display_name=name
+                )
+                if profile_updated:
+                    updated += 1
             existing += 1
             processed += 1
             db.flush()

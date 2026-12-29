@@ -495,8 +495,14 @@ def create_version(
         if readme is not None:
             (root / "public").mkdir(parents=True, exist_ok=True)
             (root / "public" / "README.md").write_text(str(readme), encoding="utf-8")
-        # Validate the copied package without mutating the committed manifest
-        # until the DB row exists.  Use the same strict schema as import.
+        # Persist the version/metadata updates before hashing and validation so
+        # the draft package on disk always matches the DB row (version number,
+        # title, env profile, scores and rubric metadata).
+        (root / "question.yaml").write_text(
+            yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        # Validate the copied package with the same strict schema as import.
         prepared = _prepare_package(root, allowed_env_profiles=_allowed_profiles(db))
         qv = QuestionVersion(
             id=new_id,

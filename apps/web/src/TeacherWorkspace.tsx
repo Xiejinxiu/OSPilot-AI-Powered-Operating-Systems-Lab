@@ -122,6 +122,38 @@ type VersionDiff = {
   };
 };
 
+type PublishPreviewTarget = {
+  assignmentId: string;
+  assignmentTitle: string;
+  assignmentQuestionId: string;
+  currentAssignmentQuestionVersionId: string;
+  currentQuestionVersionId: string;
+  currentQuestionVersion: number;
+  maxScore: number;
+  totalSubmissions: number;
+  studentCount: number;
+  activeSessions: number;
+};
+
+type PublishPreview = {
+  questionId: string;
+  slug: string;
+  title: string;
+  versionId: string;
+  version: number;
+  status: string;
+  maxScore: number;
+  contentHash: string;
+  goldenPassed: boolean;
+  goldenScore: number | null;
+  targets: PublishPreviewTarget[];
+  totalAssignments: number;
+  totalSubmissions: number;
+  totalStudents: number;
+  totalActiveSessions: number;
+  willAutoRegrade: boolean;
+};
+
 const DIFF_FIELD_LABELS: Record<string, string> = {
   title: "标题",
   maxScore: "满分",
@@ -1059,6 +1091,14 @@ export function QuestionBankPanel({
     loading: boolean;
     error: string;
   } | null>(null);
+  const [publishPreview, setPublishPreview] = useState<{
+    question: BankQuestion;
+    version: BankVersion;
+    preview: PublishPreview | null;
+    apply: boolean;
+    loading: boolean;
+    error: string;
+  } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -1155,20 +1195,35 @@ export function QuestionBankPanel({
     }
   };
 
-  const changeVersionStatus = async (questionId: string, version: number, action: "publish" | "archive") => {
+  const changeVersionStatus = async (
+    questionId: string,
+    version: number,
+    action: "publish" | "archive",
+    applyToPublishedAssignments = true,
+  ) => {
     setVersionBusy(`${questionId}:${version}`);
     setError("");
     setNotice("");
     try {
       const response = await apiJson<{
         appliedAssignments?: { assignmentId: string; regradeBatchId: string | null; totalSubmissions?: number }[];
-      }>(`/teacher/questions/${questionId}/versions/${version}/${action}`, { method: "POST" });
+      }>(`/teacher/questions/${questionId}/versions/${version}/${action}`, {
+        method: "POST",
+        ...(action === "publish"
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ applyToPublishedAssignments }),
+            }
+          : {}),
+      });
       const applied = response?.appliedAssignments ?? [];
       if (action === "publish") {
         setNotice(
           applied.length > 0
             ? `v${version} 已发布，并已应用到 ${applied.length} 个已发布实验，自动重判批次已创建（共 ${applied.reduce((sum, item) => sum + (item.totalSubmissions ?? 0), 0)} 条提交）`
-            : `v${version} 已发布`,
+            : applyToPublishedAssignments
+              ? `v${version} 已发布`
+              : `v${version} 已发布（未应用到已发布实验）`,
         );
       } else {
         setNotice(`v${version} 已归档`);
@@ -1179,6 +1234,45 @@ export function QuestionBankPanel({
     } finally {
       setVersionBusy("");
     }
+  };
+
+  const openPublishPreview = async (question: BankQuestion, version: BankVersion) => {
+    setPublishPreview({
+      question,
+      version,
+      preview: null,
+      apply: true,
+      loading: true,
+      error: "",
+    });
+    try {
+      const preview = await apiJson<PublishPreview>(
+        `/teacher/questions/${question.id}/versions/${version.version}/publish-preview`,
+      );
+      setPublishPreview((previous) =>
+        previous && previous.question.id === question.id && previous.version.version === version.version
+          ? { ...previous, preview, apply: true, loading: false, error: "" }
+          : previous,
+      );
+    } catch (e) {
+      setPublishPreview((previous) =>
+        previous && previous.question.id === question.id && previous.version.version === version.version
+          ? { ...previous, loading: false, error: e instanceof Error ? e.message : String(e) }
+          : previous,
+      );
+    }
+  };
+
+  const confirmPublishVersion = () => {
+    const target = publishPreview;
+    if (!target || !target.preview) return;
+    setPublishPreview(null);
+    void changeVersionStatus(
+      target.question.id,
+      target.version.version,
+      "publish",
+      target.apply,
+    );
   };
 
   const loadCases = async (questionId: string, version: number) => {
@@ -1808,7 +1902,7 @@ export function QuestionBankPanel({
                               className="adm-btn-small"
                               disabled={busyVersion || (version.goldenStatus ?? "not_run") !== "passed"}
                               title={(version.goldenStatus ?? "not_run") === "passed" ? "发布" : "先运行 golden-run 并取得满分"}
-                              onClick={() => void changeVersionStatus(question.id, version.version, "publish")}
+                              onClick={() => void openPublishPreview(question, version)}
                             >
                               发布
                             </button>
@@ -2234,6 +2328,105 @@ export function QuestionBankPanel({
           )}
         </div>
       ))}
+
+      {publishPreview && (
+        <Dialog
+          open={Boolean(publishPreview)}
+          title={`发布确认 · v${publishPreview.version.version}`}
+          onClose={() => setPublishPreview(null)}
+          width={700}
+          footer={
+            <>
+              <button type="button" className="secondary" onClick={() => setPublishPreview(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={publishPreview.loading || !publishPreview.preview || !publishPreview.preview.goldenPassed}
+                onClick={confirmPublishVersion}
+              >
+                确认发布
+              </button>
+            </>
+          }
+        >
+          <div className="publish-preview">
+            {publishPreview.loading && <div className="adm-subtle">正在分析发布影响…</div>}
+            {publishPreview.error && <div className="error">{publishPreview.error}</div>}
+            {publishPreview.preview && (
+              <>
+                <div className="publish-preview-head">
+                  <strong>{publishPreview.preview.title}</strong>
+                  <span className="adm-subtle">
+                    {publishPreview.preview.slug} · v{publishPreview.preview.version} · 满分 {publishPreview.preview.maxScore}
+                  </span>
+                </div>
+                <div className="publish-preview-status">
+                  {publishPreview.preview.goldenPassed ? (
+                    <span className="publish-preview-ok">
+                      ✓ golden-run 通过（{publishPreview.preview.goldenScore ?? "—"} / {publishPreview.preview.maxScore}）
+                    </span>
+                  ) : (
+                    <span className="publish-preview-warn">golden-run 未通过或内容已变化，需重新运行后发布</span>
+                  )}
+                </div>
+                {publishPreview.preview.targets.length === 0 ? (
+                  <div className="publish-preview-empty">
+                    当前没有已发布实验引用该题的旧版本；本次发布只更新题库，不会触发自动重判。
+                  </div>
+                ) : (
+                  <>
+                    <div className="publish-preview-summary">
+                      <div><span>影响实验</span><strong>{publishPreview.preview.totalAssignments}</strong></div>
+                      <div><span>影响提交</span><strong>{publishPreview.preview.totalSubmissions}</strong></div>
+                      <div><span>涉及学生</span><strong>{publishPreview.preview.totalStudents}</strong></div>
+                      <div><span>活跃会话</span><strong>{publishPreview.preview.totalActiveSessions}</strong></div>
+                    </div>
+                    <div className="publish-preview-section-title">将受影响的已发布实验</div>
+                    <div className="publish-preview-targets">
+                      {publishPreview.preview.targets.map((target) => (
+                        <div key={target.assignmentQuestionId} className="publish-preview-target">
+                          <div>
+                            <strong>{target.assignmentTitle}</strong>
+                            <span className="adm-subtle">
+                              v{target.currentQuestionVersion} → v{publishPreview.preview?.version} · 实验题满分 {target.maxScore}
+                            </span>
+                          </div>
+                          <div className="publish-preview-target-meta">
+                            <span>{target.totalSubmissions} 条提交</span>
+                            <span>{target.studentCount} 名学生</span>
+                            {target.activeSessions > 0 && <span>{target.activeSessions} 个活跃会话将被停止</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <label className="publish-preview-option">
+                      <input
+                        type="checkbox"
+                        checked={publishPreview.apply}
+                        onChange={(event) =>
+                          setPublishPreview((previous) =>
+                            previous ? { ...previous, apply: event.target.checked } : previous,
+                          )
+                        }
+                      />
+                      <span>
+                        同时应用到已发布实验并自动重判全部已接受提交
+                        <small>
+                          取消勾选后只发布新版本到题库，已发布实验保持当前题目版本，不会创建重判批次。
+                        </small>
+                      </span>
+                    </label>
+                  </>
+                )}
+                <p className="adm-subtle publish-preview-note">
+                  发布后版本内容不可再修改；如需要后续调整，请从该版本创建新的草稿版本。
+                </p>
+              </>
+            )}
+          </div>
+        </Dialog>
+      )}
 
       {caseViewer && (
         <Dialog

@@ -596,7 +596,8 @@ def preview_question_batch(db: Session, content: bytes, replace_draft: bool = Fa
             existing = _existing_version(db, question, item["version"])
             if existing is None:
                 summary["create"] += 1
-                packages.append({**base, "action": "create", "status": "draft", "message": "将新建草稿版本"})
+                message = "将新建草稿版本（保留题目现有目录/标签）" if question is not None else "将新建草稿版本"
+                packages.append({**base, "action": "create", "status": "draft", "message": message})
                 continue
             existing_lab = Path(existing.package_path) if existing.package_path else labs_root / str(existing.id)
             different = not existing_lab.is_dir() or _package_hash(existing_lab) != item["package_hash"]
@@ -605,7 +606,7 @@ def preview_question_batch(db: Session, content: bytes, replace_draft: bool = Fa
                 packages.append({**base, "action": "exists", "status": existing.status, "questionId": str(question.id) if question else None, "questionVersionId": str(existing.id), "message": "相同版本已存在，将幂等跳过"})
             elif replace_draft and existing.status == "draft":
                 summary["replaceDraft"] += 1
-                packages.append({**base, "action": "replace_draft", "status": existing.status, "questionId": str(question.id) if question else None, "questionVersionId": str(existing.id), "message": "将覆盖同名草稿版本"})
+                packages.append({**base, "action": "replace_draft", "status": existing.status, "questionId": str(question.id) if question else None, "questionVersionId": str(existing.id), "message": "将覆盖同名草稿版本（保留题目现有目录/标签）"})
             else:
                 summary["conflict"] += 1
                 packages.append({**base, "action": "conflict", "status": existing.status, "questionId": str(question.id) if question else None, "questionVersionId": str(existing.id), "error": f"题目 {key[0]} v{key[1]} 已存在且内容不同；只有草稿可在勾选“覆盖同版本草稿”时替换"})
@@ -672,20 +673,15 @@ def import_question_batch(
                 different = not existing_lab.is_dir() or _package_hash(existing_lab) != item["package_hash"]
                 if different:
                     # The validation phase guarantees this is a draft.
-                    category = db.query(QuestionCategory).filter(QuestionCategory.code == item["category_code"]).first()
-                    if category is None:
-                        category = QuestionCategory(code=item["category_code"], name=item["category_name"])
-                        db.add(category)
-                        db.flush()
+                    # Category and tags are question-level metadata managed
+                    # through the question bank UI; importing a new package
+                    # must not overwrite them with legacy manifest values.
                     if question is not None:
                         question.title = item["title"]
-                        question.category_id = category.id
                         if publish:
                             question.status = "published"
                         elif question.status != "published":
                             question.status = "draft"
-                        if item.get("tags_specified"):
-                            _set_question_tags(db, question, item.get("tags", []))
                     existing.title = item["title"]
                     existing.content_hash = item["package_hash"]
                     existing.max_score = item["max_score"]
@@ -807,12 +803,12 @@ def import_question_batch(
                     }
                 )
                 continue
-            category = db.query(QuestionCategory).filter(QuestionCategory.code == item["category_code"]).first()
-            if category is None:
-                category = QuestionCategory(code=item["category_code"], name=item["category_name"])
-                db.add(category)
-                db.flush()
             if question is None:
+                category = db.query(QuestionCategory).filter(QuestionCategory.code == item["category_code"]).first()
+                if category is None:
+                    category = QuestionCategory(code=item["category_code"], name=item["category_name"])
+                    db.add(category)
+                    db.flush()
                 question = Question(
                     slug=item["question_id"],
                     title=item["title"],
@@ -821,15 +817,15 @@ def import_question_batch(
                 )
                 db.add(question)
                 db.flush()
+                if item.get("tags_specified"):
+                    _set_question_tags(db, question, item.get("tags", []))
             else:
+                # Existing questions keep their bank-managed category/tags.
                 question.title = item["title"]
-                question.category_id = category.id
                 if publish:
                     question.status = "published"
                 elif question.status != "published":
                     question.status = "draft"
-            if item.get("tags_specified"):
-                _set_question_tags(db, question, item.get("tags", []))
             question_version = QuestionVersion(
                 question_id=question.id,
                 version=item["version"],

@@ -28,12 +28,15 @@ from ...deploy_rules import golden_matches_content, publish_gate_satisfied
 from ...env_profiles import resolve_profile_snapshot, selected_image
 from ...infrastructure.agent_client import golden_run
 from ...models import (
+    Assignment,
+    LabSession,
     Question,
     QuestionCase,
     QuestionCategory,
     QuestionTag,
     QuestionTagLink,
     QuestionVersion,
+    Submission,
     User,
 )
 from ...question_import import _package_hash, import_question_batch, preview_question_batch
@@ -48,6 +51,7 @@ from .schemas import (
     QuestionBulkMetadataRequest,
     QuestionCategoryUpdateRequest,
     QuestionMetadataUpdateRequest,
+    QuestionPublishRequest,
     QuestionRubricRequest,
     QuestionTagCreateRequest,
     QuestionTagUpdateRequest,
@@ -58,6 +62,7 @@ from .service import (
     _remove_temp_file,
     _require_question_version,
     apply_question_version_to_published_assignments,
+    published_assignment_targets,
     refresh_question_status,
 )
 
@@ -821,11 +826,79 @@ def update_question_case_points(
     return question_version_detail(question_id, version, user, db)
 
 
+@router.get("/api/v1/teacher/questions/{question_id}/versions/{version}/publish-preview")
+def preview_publish_question_version(
+    question_id: uuid.UUID,
+    version: int,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question, qv = _require_question_version(db, question_id, version)
+    golden = qv.golden_result or {}
+    golden_passed = bool(
+        publish_gate_satisfied(golden.get("status"), golden.get("score"), qv.max_score)
+        and golden_matches_content(golden, qv.content_hash)
+    )
+    targets = published_assignment_targets(db, question, qv)
+    out_targets = []
+    total_submissions = 0
+    all_students: set[uuid.UUID] = set()
+    total_active_sessions = 0
+    for aq, assignment, current, current_qv in targets:
+        submissions = db.query(Submission).filter(Submission.assignment_question_id == aq.id).all()
+        student_ids = {submission.user_id for submission in submissions}
+        active_sessions = (
+            db.query(func.count(LabSession.id))
+            .filter(
+                LabSession.assignment_question_id == aq.id,
+                LabSession.status.in_(["creating", "ready", "idle"]),
+            )
+            .scalar()
+            or 0
+        )
+        total_submissions += len(submissions)
+        all_students.update(student_ids)
+        total_active_sessions += int(active_sessions)
+        out_targets.append(
+            {
+                "assignmentId": str(assignment.id),
+                "assignmentTitle": assignment.title,
+                "assignmentQuestionId": str(aq.id),
+                "currentAssignmentQuestionVersionId": str(current.id),
+                "currentQuestionVersionId": str(current_qv.id),
+                "currentQuestionVersion": current_qv.version,
+                "maxScore": current.max_score,
+                "totalSubmissions": len(submissions),
+                "studentCount": len(student_ids),
+                "activeSessions": int(active_sessions),
+            }
+        )
+    return {
+        "questionId": str(question.id),
+        "slug": question.slug,
+        "title": qv.title or question.title,
+        "versionId": str(qv.id),
+        "version": qv.version,
+        "status": qv.status,
+        "maxScore": qv.max_score,
+        "contentHash": qv.content_hash,
+        "goldenPassed": golden_passed,
+        "goldenScore": golden.get("score"),
+        "targets": out_targets,
+        "totalAssignments": len(out_targets),
+        "totalSubmissions": total_submissions,
+        "totalStudents": len(all_students),
+        "totalActiveSessions": total_active_sessions,
+        "willAutoRegrade": len(out_targets) > 0,
+    }
+
+
 @router.post("/api/v1/questions/{question_id}/versions/{version}/publish")
 @router.post("/api/v1/teacher/questions/{question_id}/versions/{version}/publish")
 def publish_question_version(
     question_id: uuid.UUID,
     version: int,
+    payload: QuestionPublishRequest | None = None,
     user: User = Depends(require_roles("teacher", "admin")),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -863,7 +936,12 @@ def publish_question_version(
     if qv.title:
         question.title = qv.title
     refresh_question_status(db, question)
-    applied = apply_question_version_to_published_assignments(db, user, question, qv, now)
+    apply_to_assignments = payload.apply_to_published_assignments if payload is not None else True
+    applied = (
+        apply_question_version_to_published_assignments(db, user, question, qv, now)
+        if apply_to_assignments
+        else []
+    )
     audit(
         db,
         user.id,
@@ -873,6 +951,7 @@ def publish_question_version(
         after={
             "question": question.slug,
             "version": qv.version,
+            "applyToPublishedAssignments": apply_to_assignments,
             "appliedAssignments": [
                 {
                     "assignmentId": str(item["assignmentId"]),

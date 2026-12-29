@@ -59,6 +59,11 @@ class QuestionCaseWriteRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class QuestionPublishRequest(BaseModel):
+    apply_to_published_assignments: bool = Field(default=True, alias="applyToPublishedAssignments")
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class QuestionRubricRequest(BaseModel):
     rubric: dict[str, Any]
     rubric_version: Optional[str] = Field(default=None, alias="rubricVersion", max_length=32)

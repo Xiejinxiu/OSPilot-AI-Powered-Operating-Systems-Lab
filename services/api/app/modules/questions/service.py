@@ -61,19 +61,11 @@ def _remove_temp_file(path: str) -> None:
         pass
 
 
-def apply_question_version_to_published_assignments(
+def published_assignment_targets(
     db: Session,
-    user: User,
     question: Question,
     new_qv: QuestionVersion,
-    now: datetime,
-) -> list[dict]:
-    """Apply a newly published question version to published assignments using it.
-
-    Each affected assignment question gets a new assignment_question_version
-    (preserving the max_score override), active sessions are invalidated and an
-    automatic regrade batch is enqueued for every accepted submission.
-    """
+) -> list[tuple[AssignmentQuestion, Assignment, AssignmentQuestionVersion, QuestionVersion]]:
     rows = (
         db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion)
         .join(Assignment, Assignment.id == AssignmentQuestion.assignment_id)
@@ -91,11 +83,30 @@ def apply_question_version_to_published_assignments(
         .order_by(AssignmentQuestion.created_at.asc())
         .all()
     )
-    applied: list[dict] = []
+    targets = []
     for aq, assignment, current in rows:
         current_qv = db.get(QuestionVersion, current.question_version_id)
         if current_qv is None or current_qv.version >= new_qv.version:
             continue
+        targets.append((aq, assignment, current, current_qv))
+    return targets
+
+
+def apply_question_version_to_published_assignments(
+    db: Session,
+    user: User,
+    question: Question,
+    new_qv: QuestionVersion,
+    now: datetime,
+) -> list[dict]:
+    """Apply a newly published question version to published assignments using it.
+
+    Each affected assignment question gets a new assignment_question_version
+    (preserving the max_score override), active sessions are invalidated and an
+    automatic regrade batch is enqueued for every accepted submission.
+    """
+    applied: list[dict] = []
+    for aq, assignment, current, current_qv in published_assignment_targets(db, question, new_qv):
         max_version = (
             db.query(func.max(AssignmentQuestionVersion.version))
             .filter(AssignmentQuestionVersion.assignment_question_id == aq.id)

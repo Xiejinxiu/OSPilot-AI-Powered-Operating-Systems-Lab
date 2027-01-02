@@ -52,10 +52,10 @@ from .schemas import (
     QuestionVersionCreateRequest,
     QuestionVersionUpdateRequest,
 )
+from ..assignments.service import apply_question_version_to_published_assignments
 from .service import (
     _remove_temp_file,
     _require_question_version,
-    apply_question_version_to_published_assignments,
     refresh_question_status,
 )
 

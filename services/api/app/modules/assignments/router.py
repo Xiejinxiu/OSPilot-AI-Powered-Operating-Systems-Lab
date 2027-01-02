@@ -43,6 +43,7 @@ from ..courses.service import (
 from ..grading.service import get_latest_run
 from ..sessions.service import invalidate_question_sessions
 from .rules import assignment_visible_to_student, current_aqv
+from .service import create_assignment_question_version
 from .schemas import (
     AssignmentCreateRequest,
     AssignmentQuestionAddRequest,
@@ -528,28 +529,17 @@ def update_assignment_question(
             "totalSubmissions": 0,
             "invalidatedSessions": invalidated,
         }
-    max_version = (
-        db.query(func.max(AssignmentQuestionVersion.version))
-        .filter(AssignmentQuestionVersion.assignment_question_id == aq.id)
-        .scalar()
-        or 0
-    )
-    new_aqv = AssignmentQuestionVersion(
-        assignment_question_id=aq.id,
-        version=int(max_version) + 1,
-        question_version_id=new_qv.id,
-        max_score=new_max_score,
-        rubric_version=new_qv.rubric_version,
-        status="published",
-        created_by=user.id,
-        published_at=now,
-    )
-    db.add(new_aqv)
-    db.flush()
-    aq.current_version_id = new_aqv.id
-    invalidated = invalidate_question_sessions(db, aq.id, now)
     trigger = "question_change" if new_qv.id != current_qv.id else "max_score_change"
-    batch = enqueue_auto_regrade(db, user, aq, current, new_aqv, new_qv, trigger, now)
+    new_aqv, invalidated, batch = create_assignment_question_version(
+        db,
+        user=user,
+        aq=aq,
+        current=current,
+        new_qv=new_qv,
+        max_score=new_max_score,
+        now=now,
+        trigger=trigger,
+    )
     audit(
         db,
         user.id,

@@ -2,22 +2,11 @@
 
 import os
 import uuid
-from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ...models import (
-    Assignment,
-    AssignmentQuestion,
-    AssignmentQuestionVersion,
-    Question,
-    QuestionVersion,
-    User,
-)
-from ...services.regrade_service import enqueue_auto_regrade
-from ..sessions.service import invalidate_question_sessions
+from ...models import Question, QuestionVersion
 
 
 def refresh_question_status(db: Session, question: Question) -> None:
@@ -59,77 +48,3 @@ def _remove_temp_file(path: str) -> None:
         os.unlink(path)
     except FileNotFoundError:
         pass
-
-
-def apply_question_version_to_published_assignments(
-    db: Session,
-    user: User,
-    question: Question,
-    new_qv: QuestionVersion,
-    now: datetime,
-) -> list[dict]:
-    """Apply a newly published question version to published assignments using it.
-
-    Each affected assignment question gets a new assignment_question_version
-    (preserving the max_score override), active sessions are invalidated and an
-    automatic regrade batch is enqueued for every accepted submission.
-    """
-    rows = (
-        db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion)
-        .join(Assignment, Assignment.id == AssignmentQuestion.assignment_id)
-        .join(
-            AssignmentQuestionVersion,
-            AssignmentQuestionVersion.id == AssignmentQuestion.current_version_id,
-        )
-        .join(QuestionVersion, QuestionVersion.id == AssignmentQuestionVersion.question_version_id)
-        .filter(
-            Assignment.status == "published",
-            AssignmentQuestion.status == "active",
-            QuestionVersion.question_id == question.id,
-            AssignmentQuestionVersion.question_version_id != new_qv.id,
-        )
-        .order_by(AssignmentQuestion.created_at.asc())
-        .all()
-    )
-    applied: list[dict] = []
-    for aq, assignment, current in rows:
-        current_qv = db.get(QuestionVersion, current.question_version_id)
-        if current_qv is None or current_qv.version >= new_qv.version:
-            continue
-        max_version = (
-            db.query(func.max(AssignmentQuestionVersion.version))
-            .filter(AssignmentQuestionVersion.assignment_question_id == aq.id)
-            .scalar()
-            or 0
-        )
-        new_aqv = AssignmentQuestionVersion(
-            assignment_question_id=aq.id,
-            version=int(max_version) + 1,
-            question_version_id=new_qv.id,
-            max_score=current.max_score,
-            rubric_version=new_qv.rubric_version,
-            status="published",
-            created_by=user.id,
-            published_at=now,
-        )
-        db.add(new_aqv)
-        db.flush()
-        aq.current_version_id = new_aqv.id
-        invalidated = invalidate_question_sessions(db, aq.id, now)
-        batch = enqueue_auto_regrade(
-            db, user, aq, current, new_aqv, new_qv, "question_change", now
-        )
-        applied.append(
-            {
-                "assignmentId": assignment.id,
-                "assignmentQuestionId": aq.id,
-                "assignmentQuestionVersionId": new_aqv.id,
-                "fromQuestionVersionId": current_qv.id,
-                "questionVersionId": new_qv.id,
-                "invalidatedSessions": invalidated,
-                "regradeBatchId": batch.id,
-                "regradeStatus": batch.status,
-                "totalSubmissions": batch.total_submissions,
-            }
-        )
-    return applied

@@ -20,6 +20,7 @@ from ...models import (
     SnapshotBlob,
     Submission,
     User,
+    Workspace,
     WorkspaceSnapshot,
 )
 from ...security import (
@@ -28,10 +29,16 @@ from ...security import (
     get_db,
     require_roles,
 )
+from ...services.action_throttle import (
+    active_submission_runs,
+    check_cooldown,
+    latest_submission_at,
+    submit_state,
+)
 from ...services.snapshot_service import capture_snapshot, store_snapshot_blob
 from ...shared.audit import audit
 from ...shared.time import as_utc, iso, now_utc
-from ..assignments.rules import current_aqv
+from ..assignments.rules import assignment_visible_to_student, current_aqv
 from ..courses.service import require_course_activity
 from ..grading.service import build_run_view, create_initial_grade_run, get_latest_run, submission_view
 from ..sessions.service import record_workspace_snapshot_usage
@@ -87,6 +94,25 @@ def submit(
         raise HTTPException(status_code=403, detail="assignment not open")
     if a.due_at and now_utc() >= as_utc(a.due_at):
         raise HTTPException(status_code=403, detail="assignment closed")
+    # Serialize work for this user/question before checking throttle state so
+    # two parallel requests cannot both pass the in-flight/cooldown checks.
+    ws = db.get(Workspace, session.workspace_id)
+    if ws is not None:
+        ws = db.query(Workspace).filter(Workspace.id == ws.id).with_for_update().first() or ws
+    staff = bool(current_role_set(db, user.id) & {"teacher", "admin"})
+    if not staff:
+        active = active_submission_runs(db, user.id, aq.id)
+        if active and len(active) >= max(1, settings.student_submit_max_in_flight):
+            raise HTTPException(
+                status_code=409,
+                detail="GRADE_IN_FLIGHT",
+                headers={"X-Active-Run-Id": str(active[0].id)},
+            )
+        check_cooldown(
+            latest_submission_at(db, user.id, aq.id),
+            settings.student_submit_cooldown_seconds,
+            "submit",
+        )
     snapshot_payload = capture_snapshot(session)
     # Final transaction rechecks deadline.
     if now_utc() < as_utc(a.opens_at) if a.opens_at else False:
@@ -149,6 +175,43 @@ def submit(
                 return {"submissionId": str(existing.id), "gradeRunId": str(run.id) if run else None, "status": "duplicate"}
         raise HTTPException(status_code=409, detail="idempotency conflict")
     return {"submissionId": str(submission.id), "gradeRunId": str(run.id), "status": "queued"}
+
+
+@router.get("/api/v1/assignment-questions/{aq_id}/submissions")
+def list_my_assignment_question_submissions(
+    aq_id: uuid.UUID,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    aq = db.get(AssignmentQuestion, aq_id)
+    if not aq:
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    assignment = db.get(Assignment, aq.assignment_id)
+    if not assignment or not assignment_visible_to_student(db, user, assignment):
+        raise HTTPException(status_code=404, detail="assignment not found")
+    rows = (
+        db.query(Submission)
+        .filter(Submission.user_id == user.id, Submission.assignment_question_id == aq.id)
+        .order_by(Submission.attempt_no.desc(), Submission.created_at.desc())
+        .all()
+    )
+    return [submission_view(db, submission, False) for submission in rows]
+
+
+@router.get("/api/v1/assignment-questions/{aq_id}/submit-state")
+def assignment_question_submit_state(
+    aq_id: uuid.UUID,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+) -> dict:
+    aq = db.get(AssignmentQuestion, aq_id)
+    if not aq:
+        raise HTTPException(status_code=404, detail="assignment question not found")
+    assignment = db.get(Assignment, aq.assignment_id)
+    if not assignment or not assignment_visible_to_student(db, user, assignment):
+        raise HTTPException(status_code=404, detail="assignment not found")
+    staff = bool(current_role_set(db, user.id) & {"teacher", "admin"})
+    return submit_state(db, user.id, aq.id, staff=staff)
 
 
 @router.get("/api/v1/submissions/{submission_id}")

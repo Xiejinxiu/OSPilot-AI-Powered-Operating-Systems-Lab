@@ -20,9 +20,11 @@ def test_m05_service_is_the_only_published_aqv_cascade_implementation():
     assert hasattr(
         assignments_service, "apply_question_version_to_published_assignments"
     )
+    assert hasattr(assignments_service, "published_assignment_targets")
     assert not hasattr(
         questions_service, "apply_question_version_to_published_assignments"
     )
+    assert not hasattr(questions_service, "published_assignment_targets")
 
     service_source = inspect.getsource(assignments_service)
     questions_service_source = inspect.getsource(questions_service)
@@ -47,6 +49,7 @@ def test_cascade_function_definitions_only_exist_in_m05_service():
     definitions: dict[str, list[str]] = {
         "create_assignment_question_version": [],
         "apply_question_version_to_published_assignments": [],
+        "published_assignment_targets": [],
     }
     for path in production_root.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -57,6 +60,7 @@ def test_cascade_function_definitions_only_exist_in_m05_service():
     assert definitions == {
         "create_assignment_question_version": ["modules/assignments/service.py"],
         "apply_question_version_to_published_assignments": ["modules/assignments/service.py"],
+        "published_assignment_targets": ["modules/assignments/service.py"],
     }
 
 

@@ -103,9 +103,11 @@ def test_m08_uses_m06_usage_command_and_has_no_direct_workspace_write():
         is sessions_service.record_workspace_snapshot_usage
     )
     assert hasattr(submissions_router, "WorkspaceSnapshot")
-    assert not hasattr(submissions_router, "Workspace")
+    # The router may lock Workspace to serialize throttle checks, but usage
+    # writes still go exclusively through M06's command.
+    assert hasattr(submissions_router, "Workspace")
     assert "record_workspace_snapshot_usage(db, session.workspace_id, blob.size)" in (
         inspect.getsource(submissions_router)
     )
     assert "used_bytes" not in inspect.getsource(submissions_router)
-    assert "with_for_update" not in inspect.getsource(submissions_router)
+    assert "with_for_update" in inspect.getsource(submissions_router)

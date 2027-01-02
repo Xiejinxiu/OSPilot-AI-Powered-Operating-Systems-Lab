@@ -65,6 +65,11 @@ class QuestionCaseWriteRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class QuestionPublishRequest(BaseModel):
+    apply_to_published_assignments: bool = Field(default=True, alias="applyToPublishedAssignments")
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class QuestionRubricRequest(BaseModel):
     rubric: dict[str, Any]
     rubric_version: Optional[str] = Field(default=None, alias="rubricVersion", max_length=32)
@@ -75,6 +80,14 @@ class QuestionMetadataUpdateRequest(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=256)
     category_id: Optional[uuid.UUID] = Field(default=None, alias="categoryId")
     tags: Optional[list[str]] = None
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuestionBulkMetadataRequest(BaseModel):
+    question_ids: list[uuid.UUID] = Field(alias="questionIds", min_length=1, max_length=500)
+    category_id: Optional[uuid.UUID] = Field(default=None, alias="categoryId")
+    tags: Optional[list[str]] = None
+    tag_mode: str = Field(default="add", alias="tagMode", pattern="^(add|remove|replace)$")
     model_config = ConfigDict(populate_by_name=True)
 
 

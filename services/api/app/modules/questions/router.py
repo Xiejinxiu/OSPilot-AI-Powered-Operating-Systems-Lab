@@ -1,5 +1,6 @@
 """HTTP routes for the question bank and question-version governance."""
 
+import difflib
 import os
 import tempfile
 import uuid
@@ -27,15 +28,18 @@ from ...deploy_rules import golden_matches_content, publish_gate_satisfied
 from ...env_profiles import resolve_profile_snapshot, selected_image
 from ...infrastructure.agent_client import golden_run
 from ...models import (
+    Assignment,
+    LabSession,
     Question,
     QuestionCase,
     QuestionCategory,
     QuestionTag,
     QuestionTagLink,
     QuestionVersion,
+    Submission,
     User,
 )
-from ...question_import import _package_hash, import_question_batch
+from ...question_import import _package_hash, import_question_batch, preview_question_batch
 from ...security import get_current_user, get_db, require_roles
 from ...services.node_scheduler import node_healthy
 from ...shared.audit import audit
@@ -44,15 +48,20 @@ from .schemas import (
     QuestionCasePointsRequest,
     QuestionCaseWriteRequest,
     QuestionCategoryCreateRequest,
+    QuestionBulkMetadataRequest,
     QuestionCategoryUpdateRequest,
     QuestionMetadataUpdateRequest,
+    QuestionPublishRequest,
     QuestionRubricRequest,
     QuestionTagCreateRequest,
     QuestionTagUpdateRequest,
     QuestionVersionCreateRequest,
     QuestionVersionUpdateRequest,
 )
-from ..assignments.service import apply_question_version_to_published_assignments
+from ..assignments.service import (
+    apply_question_version_to_published_assignments,
+    published_assignment_targets,
+)
 from .service import (
     _remove_temp_file,
     _require_question_version,
@@ -390,6 +399,86 @@ def list_questions(
     return out
 
 
+@router.post("/api/v1/teacher/questions/bulk-metadata")
+def bulk_update_question_metadata(
+    payload: QuestionBulkMetadataRequest,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question_ids = list(dict.fromkeys(payload.question_ids))
+    questions = db.query(Question).filter(Question.id.in_(question_ids)).all()
+    found_ids = {question.id for question in questions}
+    missing = [str(qid) for qid in question_ids if qid not in found_ids]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"questions not found: {', '.join(missing[:10])}")
+    provided = payload.model_fields_set
+    if "category_id" in provided and payload.category_id is None:
+        raise HTTPException(status_code=400, detail="categoryId cannot be null")
+    category = None
+    if "category_id" in provided and payload.category_id is not None:
+        category = db.get(QuestionCategory, payload.category_id)
+        if category is None:
+            raise HTTPException(status_code=404, detail="category not found")
+    requested_tag_ids: list[uuid.UUID] = []
+    tag_ids: list[uuid.UUID] | None = None
+    if "tags" in provided and payload.tags is not None:
+        for raw in payload.tags:
+            key = str(raw).strip()
+            if not key:
+                continue
+            tag = _tag_for_metadata(db, key)
+            if tag.id not in requested_tag_ids:
+                requested_tag_ids.append(tag.id)
+        tag_ids = [] if payload.tag_mode == "remove" else requested_tag_ids
+    if category is None and ("tags" not in provided or tag_ids is None):
+        raise HTTPException(status_code=400, detail="categoryId or tags is required")
+    if "tags" in provided and payload.tags is not None:
+        for question in questions:
+            current_ids = {
+                row[0]
+                for row in db.query(QuestionTagLink.tag_id)
+                .filter(QuestionTagLink.question_id == question.id)
+                .all()
+            }
+            if payload.tag_mode == "add":
+                final_ids = current_ids | set(tag_ids or [])
+            elif payload.tag_mode == "replace":
+                final_ids = set(tag_ids or [])
+            else:
+                final_ids = current_ids - set(requested_tag_ids)
+            for tag_id in current_ids - final_ids:
+                db.query(QuestionTagLink).filter(
+                    QuestionTagLink.question_id == question.id, QuestionTagLink.tag_id == tag_id
+                ).delete(synchronize_session=False)
+            for tag_id in final_ids - current_ids:
+                db.add(QuestionTagLink(question_id=question.id, tag_id=tag_id))
+    for question in questions:
+        if category is not None:
+            question.category_id = category.id
+    audit(
+        db,
+        user.id,
+        "question.bulk_metadata",
+        "question",
+        "bulk",
+        before={"questionCount": len(questions)},
+        after={
+            "questionIds": [str(qid) for qid in question_ids],
+            "categoryId": str(category.id) if category is not None else None,
+            "tags": payload.tags if "tags" in provided else None,
+            "tagMode": payload.tag_mode if "tags" in provided else None,
+        },
+    )
+    db.commit()
+    return {
+        "updated": len(questions),
+        "questionIds": [str(q.id) for q in questions],
+        "categoryId": str(category.id) if category is not None else None,
+        "tags": payload.tags if "tags" in provided else None,
+        "tagMode": payload.tag_mode if "tags" in provided else None,
+    }
+
+
 @router.patch("/api/v1/teacher/questions/{question_id}")
 def update_question_metadata(
     question_id: uuid.UUID,
@@ -435,6 +524,208 @@ def update_question_metadata(
     )
     db.commit()
     return {"id": str(question.id), "slug": question.slug, "title": question.title, "categoryId": str(question.category_id)}
+
+
+def _asset_text(base: Path, key: str | None) -> str | None:
+    if not key:
+        return None
+    try:
+        path = (base / key).resolve()
+        root = base.resolve()
+        path.relative_to(root)
+    except (ValueError, OSError):
+        return None
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _case_diff_fields(case: QuestionCase) -> dict:
+    return {
+        "kind": case.kind,
+        "points": case.points,
+        "layer": case.layer,
+        "validator": case.validator,
+        "config": case.config or {},
+        "inputKey": case.input_key,
+        "expectedKey": case.expected_key,
+        "timeoutMs": case.timeout_ms,
+        "dependencies": case.dependencies or [],
+    }
+
+
+@router.get("/api/v1/teacher/questions/{question_id}/version-diff")
+def question_version_diff(
+    question_id: uuid.UUID,
+    from_version: int = Query(alias="fromVersion"),
+    to_version: int = Query(alias="toVersion"),
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question = db.get(Question, question_id)
+    if question is None:
+        raise HTTPException(status_code=404, detail="question not found")
+    from_qv = (
+        db.query(QuestionVersion)
+        .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == from_version)
+        .first()
+    )
+    to_qv = (
+        db.query(QuestionVersion)
+        .filter(QuestionVersion.question_id == question.id, QuestionVersion.version == to_version)
+        .first()
+    )
+    if from_qv is None or to_qv is None:
+        raise HTTPException(status_code=404, detail="question version not found")
+    fields = []
+    base_fields = [
+        ("title", from_qv.title, to_qv.title),
+        ("maxScore", from_qv.max_score, to_qv.max_score),
+        ("envProfile", from_qv.env_profile, to_qv.env_profile),
+        ("gdbRequired", from_qv.gdb_required, to_qv.gdb_required),
+        ("partialCredit", bool((from_qv.rubric or {}).get("partial_credit", True)), bool((to_qv.rubric or {}).get("partial_credit", True))),
+        ("rubricVersion", from_qv.rubric_version, to_qv.rubric_version),
+        ("rubric", from_qv.rubric or {}, to_qv.rubric or {}),
+    ]
+    for name, before, after in base_fields:
+        fields.append({"field": name, "before": before, "after": after, "changed": before != after})
+    from_root = question_versions.lab_dir(from_qv)
+    to_root = question_versions.lab_dir(to_qv)
+    from_readme = _asset_text(from_root, "public/README.md") or ""
+    to_readme = _asset_text(to_root, "public/README.md") or ""
+    readme_changed = from_readme != to_readme
+    readme_diff = ""
+    if readme_changed:
+        readme_diff = "\n".join(
+            difflib.unified_diff(
+                from_readme.splitlines(),
+                to_readme.splitlines(),
+                fromfile=f"v{from_version}/public/README.md",
+                tofile=f"v{to_version}/public/README.md",
+                lineterm="",
+            )
+        )[:50000]
+    from_cases = {
+        case.test_id: case
+        for case in db.query(QuestionCase).filter(QuestionCase.question_version_id == from_qv.id).all()
+    }
+    to_cases = {
+        case.test_id: case
+        for case in db.query(QuestionCase).filter(QuestionCase.question_version_id == to_qv.id).all()
+    }
+    added = [_case_diff_fields(case) | {"testId": case.test_id} for tid, case in to_cases.items() if tid not in from_cases]
+    removed = [_case_diff_fields(case) | {"testId": case.test_id} for tid, case in from_cases.items() if tid not in to_cases]
+    changed_cases = []
+    unchanged_count = 0
+    for test_id, from_case in from_cases.items():
+        to_case = to_cases.get(test_id)
+        if to_case is None:
+            continue
+        before_fields = _case_diff_fields(from_case)
+        after_fields = _case_diff_fields(to_case)
+        changes = [
+            {"field": key, "before": before_fields[key], "after": after_fields[key]}
+            for key in before_fields
+            if before_fields[key] != after_fields[key]
+        ]
+        from_base = from_root / ("public" if from_case.kind == "sample" else "private")
+        to_base = to_root / ("public" if to_case.kind == "sample" else "private")
+        content_diffs = []
+        for label, before_key, after_key in (
+            ("input", from_case.input_key, to_case.input_key),
+            ("expected", from_case.expected_key, to_case.expected_key),
+        ):
+            before_text = _asset_text(from_base, before_key)
+            after_text = _asset_text(to_base, after_key)
+            if before_text != after_text:
+                diff_text = ""
+                if before_text is not None or after_text is not None:
+                    diff_text = "\n".join(
+                        difflib.unified_diff(
+                            (before_text or "").splitlines(),
+                            (after_text or "").splitlines(),
+                            fromfile=f"v{from_version}:{before_key or label}",
+                            tofile=f"v{to_version}:{after_key or label}",
+                            lineterm="",
+                        )
+                    )[:20000]
+                content_diffs.append({"file": label, "diff": diff_text})
+        if changes or content_diffs:
+            changed_cases.append({"testId": test_id, "changes": changes, "contentDiffs": content_diffs})
+        else:
+            unchanged_count += 1
+    changed = (
+        any(item["changed"] for item in fields)
+        or readme_changed
+        or bool(added)
+        or bool(removed)
+        or bool(changed_cases)
+    )
+    audit(
+        db,
+        user.id,
+        "question.version_diff",
+        "question",
+        str(question.id),
+        after={"question": question.slug, "fromVersion": from_version, "toVersion": to_version},
+    )
+    db.commit()
+    return {
+        "questionId": str(question.id),
+        "slug": question.slug,
+        "fromVersion": from_version,
+        "toVersion": to_version,
+        "changed": changed,
+        "fields": fields,
+        "readme": {"changed": readme_changed, "diff": readme_diff},
+        "cases": {
+            "added": added,
+            "removed": removed,
+            "changed": changed_cases,
+            "unchanged": unchanged_count,
+        },
+    }
+
+
+@router.get("/api/v1/questions/{question_id}/versions/{version}/cases/{test_id}/content")
+@router.get("/api/v1/teacher/questions/{question_id}/versions/{version}/cases/{test_id}/content")
+def get_question_case_content(
+    question_id: uuid.UUID,
+    version: int,
+    test_id: str,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question, qv = _require_question_version(db, question_id, version)
+    case = (
+        db.query(QuestionCase)
+        .filter(QuestionCase.question_version_id == qv.id, QuestionCase.test_id == test_id)
+        .first()
+    )
+    if case is None:
+        raise HTTPException(status_code=404, detail="case not found")
+    input_content, expected_content = question_versions.read_case_content(qv, case)
+    audit(
+        db,
+        user.id,
+        "question.case_content.view",
+        "question_version",
+        str(qv.id),
+        after={"question": question.slug, "version": qv.version, "testId": test_id, "teacherView": True},
+    )
+    db.commit()
+    return {
+        "testId": case.test_id,
+        "kind": case.kind,
+        "inputKey": case.input_key,
+        "expectedKey": case.expected_key,
+        "inputContent": input_content,
+        "expectedContent": expected_content,
+        "readOnly": qv.status != "draft",
+    }
 
 
 @router.get("/api/v1/questions/{question_id}/versions/{version}")
@@ -581,11 +872,79 @@ def update_question_case_points(
     return question_version_detail(question_id, version, user, db)
 
 
+@router.get("/api/v1/teacher/questions/{question_id}/versions/{version}/publish-preview")
+def preview_publish_question_version(
+    question_id: uuid.UUID,
+    version: int,
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    question, qv = _require_question_version(db, question_id, version)
+    golden = qv.golden_result or {}
+    golden_passed = bool(
+        publish_gate_satisfied(golden.get("status"), golden.get("score"), qv.max_score)
+        and golden_matches_content(golden, qv.content_hash)
+    )
+    targets = published_assignment_targets(db, question, qv)
+    out_targets = []
+    total_submissions = 0
+    all_students: set[uuid.UUID] = set()
+    total_active_sessions = 0
+    for aq, assignment, current, current_qv in targets:
+        submissions = db.query(Submission).filter(Submission.assignment_question_id == aq.id).all()
+        student_ids = {submission.user_id for submission in submissions}
+        active_sessions = (
+            db.query(func.count(LabSession.id))
+            .filter(
+                LabSession.assignment_question_id == aq.id,
+                LabSession.status.in_(["creating", "ready", "idle"]),
+            )
+            .scalar()
+            or 0
+        )
+        total_submissions += len(submissions)
+        all_students.update(student_ids)
+        total_active_sessions += int(active_sessions)
+        out_targets.append(
+            {
+                "assignmentId": str(assignment.id),
+                "assignmentTitle": assignment.title,
+                "assignmentQuestionId": str(aq.id),
+                "currentAssignmentQuestionVersionId": str(current.id),
+                "currentQuestionVersionId": str(current_qv.id),
+                "currentQuestionVersion": current_qv.version,
+                "maxScore": current.max_score,
+                "totalSubmissions": len(submissions),
+                "studentCount": len(student_ids),
+                "activeSessions": int(active_sessions),
+            }
+        )
+    return {
+        "questionId": str(question.id),
+        "slug": question.slug,
+        "title": qv.title or question.title,
+        "versionId": str(qv.id),
+        "version": qv.version,
+        "status": qv.status,
+        "maxScore": qv.max_score,
+        "contentHash": qv.content_hash,
+        "goldenPassed": golden_passed,
+        "goldenScore": golden.get("score"),
+        "targets": out_targets,
+        "totalAssignments": len(out_targets),
+        "totalSubmissions": total_submissions,
+        "totalStudents": len(all_students),
+        "totalActiveSessions": total_active_sessions,
+        "willAutoRegrade": len(out_targets) > 0,
+    }
+
+
 @router.post("/api/v1/questions/{question_id}/versions/{version}/publish")
 @router.post("/api/v1/teacher/questions/{question_id}/versions/{version}/publish")
 def publish_question_version(
     question_id: uuid.UUID,
     version: int,
+    payload: QuestionPublishRequest | None = None,
     user: User = Depends(require_roles("teacher", "admin")),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -623,7 +982,12 @@ def publish_question_version(
     if qv.title:
         question.title = qv.title
     refresh_question_status(db, question)
-    applied = apply_question_version_to_published_assignments(db, user, question, qv, now)
+    apply_to_assignments = payload.apply_to_published_assignments if payload is not None else True
+    applied = (
+        apply_question_version_to_published_assignments(db, user, question, qv, now)
+        if apply_to_assignments
+        else []
+    )
     audit(
         db,
         user.id,
@@ -633,6 +997,7 @@ def publish_question_version(
         after={
             "question": question.slug,
             "version": qv.version,
+            "applyToPublishedAssignments": apply_to_assignments,
             "appliedAssignments": [
                 {
                     "assignmentId": str(item["assignmentId"]),
@@ -696,6 +1061,17 @@ async def import_questions(
     content = await file.read()
     imported = import_question_batch(db, user.id, content, publish=False, replace_draft=replace_draft)
     return {"imported": imported}
+
+
+@router.post("/api/v1/questions/import/preview")
+async def preview_questions_import(
+    file: UploadFile = File(...),
+    replace_draft: bool = Form(False, alias="replaceDraft"),
+    user: User = Depends(require_roles("teacher", "admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    content = await file.read()
+    return preview_question_batch(db, content, replace_draft=replace_draft)
 
 
 @router.get("/api/v1/teacher/questions/{question_id}/versions/{version}/export")

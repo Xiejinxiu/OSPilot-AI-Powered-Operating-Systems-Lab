@@ -20,6 +20,39 @@ from ...services.regrade_service import enqueue_auto_regrade
 from ..sessions.service import invalidate_question_sessions
 
 
+def published_assignment_targets(
+    db: Session,
+    question: Question,
+    new_qv: QuestionVersion,
+) -> list[tuple[AssignmentQuestion, Assignment, AssignmentQuestionVersion, QuestionVersion]]:
+    """Return published assignment questions that still use an older version."""
+
+    rows = (
+        db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion)
+        .join(Assignment, Assignment.id == AssignmentQuestion.assignment_id)
+        .join(
+            AssignmentQuestionVersion,
+            AssignmentQuestionVersion.id == AssignmentQuestion.current_version_id,
+        )
+        .join(QuestionVersion, QuestionVersion.id == AssignmentQuestionVersion.question_version_id)
+        .filter(
+            Assignment.status == "published",
+            AssignmentQuestion.status == "active",
+            QuestionVersion.question_id == question.id,
+            AssignmentQuestionVersion.question_version_id != new_qv.id,
+        )
+        .order_by(AssignmentQuestion.created_at.asc())
+        .all()
+    )
+    targets = []
+    for aq, assignment, current in rows:
+        current_qv = db.get(QuestionVersion, current.question_version_id)
+        if current_qv is None or current_qv.version >= new_qv.version:
+            continue
+        targets.append((aq, assignment, current, current_qv))
+    return targets
+
+
 def create_assignment_question_version(
     db: Session,
     *,
@@ -78,28 +111,10 @@ def apply_question_version_to_published_assignments(
     automatic regrade batch is enqueued for every accepted submission.
     """
 
-    rows = (
-        db.query(AssignmentQuestion, Assignment, AssignmentQuestionVersion)
-        .join(Assignment, Assignment.id == AssignmentQuestion.assignment_id)
-        .join(
-            AssignmentQuestionVersion,
-            AssignmentQuestionVersion.id == AssignmentQuestion.current_version_id,
-        )
-        .join(QuestionVersion, QuestionVersion.id == AssignmentQuestionVersion.question_version_id)
-        .filter(
-            Assignment.status == "published",
-            AssignmentQuestion.status == "active",
-            QuestionVersion.question_id == question.id,
-            AssignmentQuestionVersion.question_version_id != new_qv.id,
-        )
-        .order_by(AssignmentQuestion.created_at.asc())
-        .all()
-    )
     applied: list[dict] = []
-    for aq, assignment, current in rows:
-        current_qv = db.get(QuestionVersion, current.question_version_id)
-        if current_qv is None or current_qv.version >= new_qv.version:
-            continue
+    for aq, assignment, current, current_qv in published_assignment_targets(
+        db, question, new_qv
+    ):
         new_aqv, invalidated, batch = create_assignment_question_version(
             db,
             user=user,

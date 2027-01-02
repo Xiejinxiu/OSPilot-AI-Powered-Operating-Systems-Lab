@@ -7,6 +7,7 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY app.py /app/app.py
+COPY ws_registry.py /app/ws_registry.py
 COPY snapshot.py /app/snapshot.py
 COPY capacity.py /app/capacity.py
 

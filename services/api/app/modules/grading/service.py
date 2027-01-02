@@ -186,8 +186,10 @@ def build_submission_grade_stats(
     ``attempts`` counts every accepted submission. ``best``/``first_pass_at``
     only consider a done current run of an on-time submission; ties on best
     score keep the earliest achieved time. ``last`` follows the newest
-    submission's current run regardless of the due-deadline rule. Callers own
-    any surrounding transaction; this function never commits.
+    submission's current run regardless of the due-deadline rule. The same
+    snapshot carries the best submission and the newest submission/run
+    metadata consumed by the gradebook. Callers own any surrounding
+    transaction; this function never commits.
     """
 
     stats: dict[tuple[uuid.UUID, uuid.UUID], dict] = {}
@@ -198,14 +200,28 @@ def build_submission_grade_stats(
             {
                 "attempts": 0,
                 "best": None,
+                "best_submission": None,
                 "best_at": None,
                 "first_pass_at": None,
                 "latest": None,
+                "latest_run": None,
+                "has_active_run": False,
             },
         )
         state["attempts"] += 1
-        if state["latest"] is None or as_utc(submission.created_at) > as_utc(state["latest"].created_at):
+        latest_run = get_latest_run(db, submission)
+        previous_latest = state["latest"]
+        if previous_latest is None or (
+            as_utc(submission.created_at),
+            submission.attempt_no or 0,
+        ) > (
+            as_utc(previous_latest.created_at),
+            previous_latest.attempt_no or 0,
+        ):
             state["latest"] = submission
+            state["latest_run"] = latest_run
+        if latest_run is not None and latest_run.status in ("queued", "preparing", "running"):
+            state["has_active_run"] = True
         if submission.due_at_snapshot and as_utc(submission.created_at) > as_utc(submission.due_at_snapshot):
             continue
         run = db.get(GradeRun, submission.current_grade_run_id) if submission.current_grade_run_id else None
@@ -218,6 +234,7 @@ def build_submission_grade_stats(
             or (run.score == state["best"] and as_utc(achieved_at) < as_utc(state["best_at"]))
         ):
             state["best"] = run.score
+            state["best_submission"] = submission
             state["best_at"] = achieved_at
         if run.max_score > 0 and run.score == run.max_score:
             if state["first_pass_at"] is None or as_utc(achieved_at) < as_utc(state["first_pass_at"]):
@@ -290,6 +307,9 @@ def build_course_gradebook(
             if best_score is not None:
                 auto_total += best_score
             item_attempts = int(state.get("attempts", 0))
+            best_submission = state.get("best_submission")
+            latest_submission = state.get("latest")
+            latest_run = state.get("latest_run")
             total_attempts += item_attempts
             items.append(
                 {
@@ -299,7 +319,15 @@ def build_course_gradebook(
                     "questionTitle": question.title,
                     "maxScore": aqv.max_score,
                     "bestScore": best_score,
+                    "bestAttemptNo": best_submission.attempt_no if best_submission else None,
+                    "bestSubmissionId": str(best_submission.id) if best_submission else None,
+                    "bestAt": iso(state.get("best_at")) if best_submission else None,
+                    "latestAttemptNo": latest_submission.attempt_no if latest_submission else None,
+                    "latestStatus": latest_run.status if latest_run else None,
+                    "hasActiveRun": bool(state.get("has_active_run", False)),
                     "attempts": item_attempts,
+                    "opensAt": iso(assignment.opens_at),
+                    "dueAt": iso(assignment.due_at),
                 }
             )
         adjustments = (

@@ -366,6 +366,25 @@ def create_case(db: Session, qv: QuestionVersion, payload: dict) -> QuestionCase
     return case
 
 
+def read_case_content(qv: QuestionVersion, case: QuestionCase) -> tuple[str | None, str | None]:
+    root = lab_dir(qv)
+    base = root / ("public" if case.kind == "sample" else "private")
+
+    def _read(key: str | None) -> str | None:
+        if not key:
+            return None
+        try:
+            path = _safe_rel(base, key, "case content")
+        except HTTPException:
+            return None
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+    return _read(case.input_key), _read(case.expected_key)
+
+
 def update_case(db: Session, qv: QuestionVersion, test_id: str, payload: dict) -> QuestionCase:
     if qv.status != "draft":
         raise HTTPException(status_code=409, detail="published/archived question versions are immutable")
@@ -476,8 +495,14 @@ def create_version(
         if readme is not None:
             (root / "public").mkdir(parents=True, exist_ok=True)
             (root / "public" / "README.md").write_text(str(readme), encoding="utf-8")
-        # Validate the copied package without mutating the committed manifest
-        # until the DB row exists.  Use the same strict schema as import.
+        # Persist the version/metadata updates before hashing and validation so
+        # the draft package on disk always matches the DB row (version number,
+        # title, env profile, scores and rubric metadata).
+        (root / "question.yaml").write_text(
+            yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        # Validate the copied package with the same strict schema as import.
         prepared = _prepare_package(root, allowed_env_profiles=_allowed_profiles(db))
         qv = QuestionVersion(
             id=new_id,

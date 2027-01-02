@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
-import { apiJson, newIdempotencyKey } from "./api";
+import { apiJson, isApiError, newIdempotencyKey } from "./api";
+import { formatDateTime } from "./format";
 import { streamSubmissionEvents } from "./submissionEvents";
+import { errorKindLabel, runStatusLabel } from "./statusLabels";
 import "./workspace.css";
 
 type Role = "student" | "teacher" | "admin";
@@ -76,6 +78,16 @@ type Session = {
   nodeId?: string;
   createdAt?: string | null;
   terminalUrl?: string;
+  runBusy?: boolean;
+  nextRunAllowedAt?: string | null;
+  runCooldownSeconds?: number;
+};
+
+type SubmitState = {
+  nextSubmitAllowedAt: string | null;
+  activeRunId: string | null;
+  submitCooldownSeconds: number;
+  maxInFlight: number;
 };
 
 type FileNode = {
@@ -462,11 +474,24 @@ function formatClock(seconds: number): string {
   return `${hours}:${minutes}:${secs}`;
 }
 
-function formatDate(value: string | null | undefined): string {
-  if (!value) return "未设置";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+function deadlineSummary(
+  dueAt: string | null | undefined,
+  nowMs: number,
+): { label: string; tone: "open" | "soon" | "closed" | "none" } {
+  if (!dueAt) return { label: "无截止时间", tone: "none" };
+  const due = new Date(dueAt).getTime();
+  if (Number.isNaN(due)) return { label: String(dueAt), tone: "none" };
+  const diff = due - nowMs;
+  if (diff <= 0) return { label: "已截止", tone: "closed" };
+  const hours = Math.floor(diff / 3_600_000);
+  if (hours < 24) {
+    if (hours >= 1) {
+      return { label: `剩余 ${hours} 小时 ${Math.floor((diff % 3_600_000) / 60_000)} 分`, tone: diff < 3_600_000 ? "soon" : "open" };
+    }
+    return { label: `剩余 ${Math.max(1, Math.floor(diff / 60_000))} 分钟`, tone: "soon" };
+  }
+  const days = Math.floor(hours / 24);
+  return { label: `剩余 ${days} 天 ${hours % 24} 小时`, tone: "open" };
 }
 
 function errorMessage(error: unknown): string {
@@ -733,6 +758,14 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
   const [progressError, setProgressError] = useState("");
   const [clock, setClock] = useState(Date.now());
   const [bootNonce, setBootNonce] = useState(0);
+  const [runBusy, setRunBusy] = useState(false);
+  const [runCooldownUntil, setRunCooldownUntil] = useState(0);
+  const [submitState, setSubmitState] = useState<SubmitState | null>(null);
+  const [submitCooldownUntil, setSubmitCooldownUntil] = useState(0);
+  const [attemptCount, setAttemptCount] = useState(0);
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [leftTab, setLeftTab] = useState<"task" | "files">("task");
+  const [aiOpen, setAiOpen] = useState(false);
   const initialLayoutRef = useRef<PanelLayout | null>(null);
   if (!initialLayoutRef.current) initialLayoutRef.current = readLayout();
   const initialLayout = initialLayoutRef.current;
@@ -761,6 +794,9 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
   const replyTimerRef = useRef<number | null>(null);
   const chatRef = useRef<HTMLDivElement | null>(null);
   const runRef = useRef<() => void>(() => undefined);
+  const runLockRef = useRef(false);
+  const submitLockRef = useRef(false);
+  const sessionRefreshTimerRef = useRef<number | null>(null);
 
   const files = useMemo(() => flattenFiles(tree), [tree]);
   // These labs only require the student to maintain main.c. Keep the file
@@ -778,6 +814,9 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
     ? Math.max(0, Math.floor((clock - startedAt) / 1000))
     : 0;
   const submitBusy = submitting || (eventStatus !== "" && !["done", "error"].includes(eventStatus));
+  const runCooldownRemaining = Math.max(0, Math.ceil((runCooldownUntil - clock) / 1000));
+  const submitCooldownRemaining = Math.max(0, Math.ceil((submitCooldownUntil - clock) / 1000));
+  const activeRunId = submitState?.activeRunId ?? null;
   const resultsBadge = submission?.run?.status === "done" && submission.run.score !== null
     ? submission.run.score < submission.run.maxScore
     : Boolean(submission?.run && submission.run.status !== "done" && submission.run.status !== "idle");
@@ -800,6 +839,34 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
     sessionRef.current = data;
     setSession(data);
     setTerminalSrc(data.terminalUrl ? terminalUrl(data.terminalUrl) : "");
+    setRunBusy(Boolean(data.runBusy));
+    const nextRun = data.nextRunAllowedAt ? new Date(data.nextRunAllowedAt).getTime() : 0;
+    setRunCooldownUntil(Number.isFinite(nextRun) ? nextRun : 0);
+  };
+
+  const refreshSubmitState = async (): Promise<SubmitState | null> => {
+    try {
+      const data = await apiJson<SubmitState>(
+        `/assignment-questions/${question.assignmentQuestionId}/submit-state`,
+      );
+      setSubmitState(data);
+      const nextSubmit = data.nextSubmitAllowedAt ? new Date(data.nextSubmitAllowedAt).getTime() : 0;
+      setSubmitCooldownUntil(Number.isFinite(nextSubmit) ? nextSubmit : 0);
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
+  const refreshSessionState = async () => {
+    const current = sessionRef.current;
+    if (!current) return;
+    try {
+      const data = await apiJson<Session>(`/sessions/${current.id}`);
+      applySession(data);
+    } catch {
+      // The next action will surface connectivity problems.
+    }
   };
 
   const applyLoadedFile = (data: WorkspaceFile) => {
@@ -980,6 +1047,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (replyTimerRef.current) window.clearTimeout(replyTimerRef.current);
+      if (sessionRefreshTimerRef.current) window.clearTimeout(sessionRefreshTimerRef.current);
       streamRef.current?.abort();
     };
   }, []);
@@ -992,6 +1060,14 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
     setMessages([]);
     setSubmission(null);
     setBestScore(null);
+    setAttemptCount(0);
+    setSubmitState(null);
+    setSubmitCooldownUntil(0);
+    setRunBusy(false);
+    setRunCooldownUntil(0);
+    setConfirmSubmitOpen(false);
+    setLeftTab("task");
+    setAiOpen(false);
     setRunLog("");
     setRunLogOpen(false);
     setSampleRun(null);
@@ -1027,6 +1103,8 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
           (item) => item.assignmentQuestionId === question.assignmentQuestionId,
         );
         setBestScore(progressItem?.bestScore ?? null);
+        setAttemptCount(progressItem?.attempts ?? 0);
+        void refreshSubmitState();
 
         const treeEntries = await fetchWorkspaceTree(sessionData.id);
         if (cancelled) return;
@@ -1080,8 +1158,24 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
 
   const handleRun = async () => {
     const currentSession = sessionRef.current;
-    if (!currentSession || starting || fatal || running || submitBusy || loadingFile) return;
-    if (!(await saveCurrent())) return;
+    if (
+      !currentSession ||
+      starting ||
+      fatal ||
+      running ||
+      runLockRef.current ||
+      submitBusy ||
+      loadingFile ||
+      runBusy ||
+      runCooldownRemaining > 0
+    ) {
+      return;
+    }
+    runLockRef.current = true;
+    if (!(await saveCurrent())) {
+      runLockRef.current = false;
+      return;
+    }
     setRunning(true);
     setBottomTab("terminal");
     setRunLogOpen(true);
@@ -1092,6 +1186,9 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(detail?.sampleId ? { sampleId: detail.sampleId } : {}),
       });
+      const cooldownSeconds = currentSession.runCooldownSeconds ?? 3;
+      setRunBusy(false);
+      setRunCooldownUntil(Date.now() + Math.max(0, cooldownSeconds) * 1000);
       const compileFailed = data.stage === "compile" || !data.run;
       const sampleId = data.sampleId ?? detail?.sampleId ?? null;
       const sample =
@@ -1146,21 +1243,75 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
         showToast("程序运行结束（退出码 0）");
       }
     } catch (error) {
-      const message = errorMessage(error);
-      setSampleRun(null);
-      setRunLogOpen(false);
-      setRunLog(`运行失败：${message}`);
-      setRunSummary("运行失败");
-      showToast(`运行失败：${message}`);
+      if (isApiError(error) && error.status === 429) {
+        const seconds = Math.max(1, error.retryAfterSeconds ?? 1);
+        setSampleRun(null);
+        setRunLogOpen(false);
+        if (error.code === "ACTION_IN_PROGRESS") {
+          setRunBusy(true);
+          setRunSummary("上一次运行尚未结束");
+          setRunLog("上一次运行尚未结束，请稍候再试。");
+          showToast("上一次运行尚未结束，请稍候");
+          if (sessionRefreshTimerRef.current) window.clearTimeout(sessionRefreshTimerRef.current);
+          sessionRefreshTimerRef.current = window.setTimeout(() => {
+            void refreshSessionState();
+          }, seconds * 1000);
+        } else {
+          setRunCooldownUntil(Date.now() + seconds * 1000);
+          setRunSummary("操作过于频繁");
+          setRunLog(`运行冷却中，请 ${seconds} 秒后再试。`);
+          showToast(`操作过于频繁，请 ${seconds} 秒后再试`);
+        }
+      } else {
+        const message = errorMessage(error);
+        setSampleRun(null);
+        setRunLogOpen(false);
+        setRunLog(`运行失败：${message}`);
+        setRunSummary("运行失败");
+        showToast(`运行失败：${message}`);
+      }
     } finally {
+      runLockRef.current = false;
       setRunning(false);
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
     const currentSession = sessionRef.current;
-    if (!currentSession || starting || fatal || running || submitBusy || loadingFile) return;
-    if (!(await saveCurrent())) return;
+    if (
+      !currentSession ||
+      starting ||
+      fatal ||
+      running ||
+      submitBusy ||
+      loadingFile ||
+      submitCooldownRemaining > 0 ||
+      activeRunId
+    ) {
+      return;
+    }
+    setConfirmSubmitOpen(true);
+  };
+
+  const confirmSubmit = async () => {
+    setConfirmSubmitOpen(false);
+    const currentSession = sessionRef.current;
+    if (
+      !currentSession ||
+      starting ||
+      fatal ||
+      running ||
+      submitBusy ||
+      submitLockRef.current ||
+      loadingFile
+    ) {
+      return;
+    }
+    submitLockRef.current = true;
+    if (!(await saveCurrent())) {
+      submitLockRef.current = false;
+      return;
+    }
     setSubmitting(true);
     setBottomTab("results");
     setEventStatus("queued");
@@ -1182,6 +1333,8 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
       );
       idemRef.current = null;
       setEventStatus("queued");
+      if (data.status === "queued") setAttemptCount((previous) => previous + 1);
+      void refreshSubmitState();
       try {
         const initial = await apiJson<Submission>(`/submissions/${data.submissionId}`);
         setSubmission(initial);
@@ -1194,7 +1347,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
         data.submissionId,
         (type) => {
           setEventStatus(type);
-          if (type === "done" || type === "error") {
+          if (type === "done" || type === "error" || type === "reset") {
             void (async () => {
               try {
                 const finished = await apiJson<Submission>(`/submissions/${data.submissionId}`);
@@ -1226,6 +1379,8 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                 }
               } catch {
                 // Keep the progress status; the student can retry.
+              } finally {
+                await refreshSubmitState();
               }
             })();
           }
@@ -1235,8 +1390,18 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
     } catch (error) {
       idemRef.current = null;
       setEventStatus("");
-      showToast(`提交失败：${errorMessage(error)}`);
+      if (isApiError(error) && error.status === 409 && (error.message === "GRADE_IN_FLIGHT" || error.code === "GRADE_IN_FLIGHT")) {
+        showToast("上一次评测仍在进行中，请等待完成后再提交");
+        void refreshSubmitState();
+      } else if (isApiError(error) && error.status === 429) {
+        const seconds = Math.max(1, error.retryAfterSeconds ?? 1);
+        setSubmitCooldownUntil(Date.now() + seconds * 1000);
+        showToast(`提交过于频繁，请 ${seconds} 秒后再试`);
+      } else {
+        showToast(`提交失败：${errorMessage(error)}`);
+      }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -1335,9 +1500,47 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
     }
   };
 
-  const canRun = Boolean(session) && !starting && !fatal && !running && !submitBusy && !loadingFile;
-  const canSubmit = Boolean(session) && !starting && !fatal && !running && !submitBusy && !loadingFile;
-  const canReset = Boolean(session) && !starting && !fatal && !running && !submitBusy && !resetting;
+  const canRun =
+    Boolean(session) &&
+    !starting &&
+    !fatal &&
+    !running &&
+    !runBusy &&
+    !submitBusy &&
+    !loadingFile &&
+    runCooldownRemaining <= 0;
+  const canSubmit =
+    Boolean(session) &&
+    !starting &&
+    !fatal &&
+    !running &&
+    !submitBusy &&
+    !loadingFile &&
+    submitCooldownRemaining <= 0 &&
+    !activeRunId;
+  const canReset =
+    Boolean(session) &&
+    !starting &&
+    !fatal &&
+    !running &&
+    !runBusy &&
+    !submitBusy &&
+    !resetting &&
+    runCooldownRemaining <= 0;
+  const runButtonLabel = running
+    ? "运行中…"
+    : runBusy
+      ? "运行占用中…"
+      : runCooldownRemaining > 0
+        ? `冷却 ${runCooldownRemaining}s`
+        : "运行";
+  const submitButtonLabel = submitBusy
+    ? "评测中…"
+    : activeRunId
+      ? "评测进行中…"
+      : submitCooldownRemaining > 0
+        ? `冷却 ${submitCooldownRemaining}s`
+        : "提交评测";
   const sessionLabel = starting
     ? "正在启动沙箱"
     : fatal
@@ -1346,6 +1549,14 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
         ? "沙箱运行中"
         : "沙箱状态异常";
   const initial = user.displayName || user.username;
+  const deadline = deadlineSummary(assignment.dueAt, clock);
+  const evalActive = submitBusy || ["queued", "preparing", "running"].includes(submission?.run?.status ?? "");
+  const evalStatus = evalActive
+    ? submitBusy && eventStatus
+      ? eventStatus
+      : submission?.run?.status ?? "queued"
+    : submission?.run?.status ?? "";
+  const evalLabel = evalStatus ? runStatusLabel(evalStatus) : "未提交";
   const rootStyle = {
     "--wb-left-width": `${leftWidth}px`,
     "--wb-right-width": `${rightWidth}px`,
@@ -1353,7 +1564,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
   } as CSSProperties;
 
   return (
-    <div className="wb-root" style={rootStyle}>
+    <div className={`wb-root${aiOpen ? "" : " ai-collapsed"}`} style={rootStyle}>
       <header className="wb-top">
         <div className="wb-brand">
           <span className="wb-logo">OS</span>
@@ -1365,6 +1576,32 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
           <button type="button" onClick={() => void openProgress()}>进度</button>
         </nav>
         <div className="wb-spacer" />
+        {!starting && !fatal && (
+          <div className="wb-statusbar" aria-label="实验状态">
+            <span className={`wb-stat wb-stat-deadline wb-stat-${deadline.tone}`} title={`截止 ${formatDateTime(assignment.dueAt)}`}>
+              <span className="wb-stat-label">截止</span>
+              <strong>{deadline.label}</strong>
+            </span>
+            <span className="wb-stat">
+              <span className="wb-stat-label">最佳</span>
+              <strong>{bestScore !== null ? `${bestScore}/${question.maxScore}` : `—/${question.maxScore}`}</strong>
+            </span>
+            <span className="wb-stat">
+              <span className="wb-stat-label">评测</span>
+              <strong>{evalLabel}</strong>
+            </span>
+            {(runCooldownRemaining > 0 || submitCooldownRemaining > 0) && (
+              <span className="wb-stat wb-stat-cool">
+                <span className="wb-stat-label">冷却</span>
+                <strong>
+                  {runCooldownRemaining > 0
+                    ? `运行 ${runCooldownRemaining}s`
+                    : `提交 ${submitCooldownRemaining}s`}
+                </strong>
+              </span>
+            )}
+          </div>
+        )}
         <div className={`wb-chipstatus${fatal ? " error" : ""}`}>
           <span className="wb-dot" />
           {sessionLabel}
@@ -1372,7 +1609,6 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
             <span className="wb-clock">· {formatClock(elapsed)}</span>
           )}
         </div>
-        <div className="wb-proto" title="当前 AI 助教为前端模拟，尚未接入真实模型">AI 演示</div>
         <button type="button" className="wb-logout" onClick={onLogout}>退出</button>
         <div className="wb-avatar" title={`${user.displayName}（${user.username}）`}>
           {Array.from(initial)[0]}
@@ -1407,26 +1643,44 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
         <>
           <main className="wb-ws">
             <aside className="wb-col wb-left">
-              <div className="wb-panehead">
-                实验 {question.ordinal + 1} / 共 {assignment.questions.length}
+              <div className="wb-panehead wb-lefttabs">
+                <button
+                  type="button"
+                  className={`wb-lefttab${leftTab === "task" ? " on" : ""}`}
+                  aria-pressed={leftTab === "task"}
+                  onClick={() => setLeftTab("task")}
+                >
+                  任务说明
+                </button>
+                <button
+                  type="button"
+                  className={`wb-lefttab${leftTab === "files" ? " on" : ""}`}
+                  aria-pressed={leftTab === "files"}
+                  onClick={() => setLeftTab("files")}
+                >
+                  文件
+                </button>
+                <span className="wb-leftcount">实验 {question.ordinal + 1} / {assignment.questions.length}</span>
               </div>
+              {leftTab === "task" ? (
               <div className="wb-task">
                 <h2>{question.title}</h2>
                 <p className="wb-meta">
                   {assignment.title} · 满分 {question.maxScore} · {detail?.binary ? `可执行文件 ${detail.binary}` : "编译环境就绪"}
                 </p>
                 <p className="wb-meta">
-                  截止：{formatDate(assignment.dueAt)} · 终端与工作区已连接
+                  终端与工作区已连接 · 截止时间见顶部状态栏
                 </p>
                 {readmeBody ? (
                   <MarkdownContent text={readmeBody} />
                 ) : (
-                  <p className="wb-emptytext">暂无任务说明，点击左下角文件查看 README.md。</p>
+                  <p className="wb-emptytext">暂无任务说明，切换到“文件”标签查看 README.md。</p>
                 )}
                 <div className="wb-callout">
                   提交后会自动评测隐藏用例，评测在独立沙箱副本中执行，不会影响当前实验环境。
                 </div>
               </div>
+              ) : (
               <div className="wb-files">
                 <div className="wb-fileshead">
                   <span>文件</span>
@@ -1458,6 +1712,7 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                   onSelect={(path) => void openFile(path)}
                 />
               </div>
+              )}
             </aside>
             <div
               className="wb-splitter v"
@@ -1472,10 +1727,10 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
               <div className="wb-panehead wb-editorhead">{activePath || "未打开文件"} — /workspace</div>
               <div className="wb-editorbar">
                 <button type="button" className="wb-btn primary" onClick={() => void handleRun()} disabled={!canRun}>
-                  ▶ {running ? "运行中…" : "运行"}
+                  ▶ {runButtonLabel}
                 </button>
-                <button type="button" className="wb-btn" onClick={() => void handleSubmit()} disabled={!canSubmit}>
-                  ⇪ {submitBusy ? "评测中…" : "提交评测"}
+                <button type="button" className="wb-btn wb-btn-submit" onClick={() => handleSubmit()} disabled={!canSubmit}>
+                  ⇪ {submitButtonLabel}
                 </button>
                 <button type="button" className="wb-btn ghost" onClick={() => void handleReset()} disabled={!canReset}>
                   ↺ {resetting ? "重置中…" : "重置沙箱"}
@@ -1512,6 +1767,8 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                 )}
               </div>
             </section>
+            {aiOpen && (
+            <>
             <div
               className="wb-splitter v"
               role="separator"
@@ -1522,9 +1779,18 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
             />
 
             <aside className="wb-col wb-right">
-              <div className="wb-panehead">
-                AI 实验指导 <span className="wb-ai-dot">●</span>
+              <div className="wb-panehead wb-aihead">
+                <span>AI 实验指导 <span className="wb-ai-dot">●</span></span>
                 <span className="wb-ai-mode">演示模式</span>
+                <button
+                  type="button"
+                  className="wb-iconbtn wb-ai-close"
+                  title="收起 AI 助教"
+                  aria-label="收起 AI 助教"
+                  onClick={() => setAiOpen(false)}
+                >
+                  ×
+                </button>
               </div>
               <div className="wb-ctx">
                 <div className="wb-ctxtitle">已注入上下文</div>
@@ -1578,6 +1844,8 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
                 <button type="button" onClick={() => handleAsk(ask)} disabled={!ask.trim() || typing}>发送</button>
               </div>
             </aside>
+            </>
+            )}
           </main>
 
           <div
@@ -1723,6 +1991,52 @@ export default function ExperimentWorkspace({ user, assignment, question, onExit
           </div>
         </div>
       )}
+      {!starting && !fatal && !aiOpen && (
+        <button
+          type="button"
+          className="wb-ai-fab"
+          title="展开 AI 实验指导"
+          onClick={() => setAiOpen(true)}
+        >
+          AI 助教
+        </button>
+      )}
+      {confirmSubmitOpen && (
+        <div className="wb-modal-backdrop" role="presentation" onClick={() => setConfirmSubmitOpen(false)}>
+          <div className="wb-modal wb-confirm" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+            <div className="wb-modalhead">
+              <strong>确认提交评测</strong>
+              <button type="button" className="wb-iconbtn" onClick={() => setConfirmSubmitOpen(false)}>×</button>
+            </div>
+            <div className="wb-modalcourse">{assignment.title} · {question.title}</div>
+            <ul className="wb-confirm-list">
+              <li>
+                <span>提交次数</span>
+                <strong>第 {attemptCount + 1} 次提交</strong>
+              </li>
+              <li>
+                <span>当前计入成绩最佳分</span>
+                <strong>{bestScore !== null ? `${bestScore} / ${question.maxScore}` : "暂无"}</strong>
+              </li>
+              <li>
+                <span>截止时间</span>
+                <strong>{formatDateTime(assignment.dueAt)}</strong>
+              </li>
+            </ul>
+            <p className="wb-mutedline">
+              提交后会冻结当前工作区快照并排队判分，不会影响你继续在沙箱中编辑；成绩按截止前最高分计入。
+            </p>
+            <div className="wb-confirmactions">
+              <button type="button" className="wb-btn" onClick={() => setConfirmSubmitOpen(false)}>
+                取消
+              </button>
+              <button type="button" className="wb-btn primary" onClick={() => void confirmSubmit()}>
+                确认提交
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {toast && <div className="wb-toast">{toast}</div>}
     </div>
   );
@@ -1820,32 +2134,78 @@ function ResultsPane({
   if (!run) {
     return <div className="wb-resultsempty">提交 #{submission.attemptNo} 已生成，正在等待判分…</div>;
   }
+  const active = ["queued", "preparing", "running"].includes(run.status);
+  const effectiveStatus = active && submitBusy && eventStatus ? eventStatus : run.status;
+  const running = ["queued", "preparing", "running"].includes(effectiveStatus) || submitBusy;
+  const failed = ["error", "timeout", "cancelled"].includes(effectiveStatus);
   const percent = run.maxScore > 0 ? Math.max(0, Math.min(100, ((run.score ?? 0) / run.maxScore) * 100)) : 0;
   const scoreColor = percent >= 60 ? "#3fb950" : "#f85149";
-  const running = ["queued", "preparing", "running"].includes(run.status) || submitBusy;
+  const stepIndex =
+    effectiveStatus === "queued"
+      ? 0
+      : effectiveStatus === "preparing"
+        ? 1
+        : effectiveStatus === "running"
+          ? 2
+          : 3;
+  const steps: { key: string; label: string }[] = [
+    { key: "queued", label: "已提交" },
+    { key: "preparing", label: "准备环境" },
+    { key: "running", label: "运行判分" },
+    { key: "terminal", label: failed ? runStatusLabel(effectiveStatus) : "评测完成" },
+  ];
   return (
     <div className="wb-results">
       <div className="wb-scorebar">
-        <div className="wb-scorenum" style={{ color: scoreColor }}>
-          {run.score ?? "—"}
+        <div className="wb-scorenum" style={{ color: failed ? "#f85149" : scoreColor }}>
+          {effectiveStatus === "done" ? (run.score ?? "—") : "—"}
           <small> / {run.maxScore}</small>
         </div>
-        <div className="wb-track"><div className="wb-fill" style={{ width: `${percent}%` }} /></div>
+        <div className="wb-track"><div className="wb-fill" style={{ width: `${effectiveStatus === "done" ? percent : 0}%` }} /></div>
         <div className="wb-resultmeta">
           <span>提交 #{submission.attemptNo}</span>
-          <span>{running ? "评测中…" : run.status}</span>
-          {bestScore !== null && <span>最高 {bestScore}/{maxScore}</span>}
+          <span className={`wb-status-${effectiveStatus}`}>{runStatusLabel(effectiveStatus)}</span>
+          {bestScore !== null && <span>计入成绩最佳分 {bestScore}/{maxScore}</span>}
         </div>
       </div>
+      <ol className="wb-timeline" aria-label="评测进度">
+        {steps.map((step, index) => {
+          const state =
+            index < stepIndex
+              ? "done"
+              : index > stepIndex
+                ? "pending"
+                : index === 3
+                  ? failed
+                    ? "error"
+                    : running
+                      ? "active"
+                      : "done"
+                  : "active";
+          return (
+            <li key={step.key} className={`wb-step wb-step-${state}`}>
+              <i aria-hidden="true" />
+              <span>{step.label}</span>
+            </li>
+          );
+        })}
+      </ol>
+      {failed && run.errorKind && (
+        <div className="wb-resultsempty">
+          {errorKindLabel(run.errorKind)}。本次评测不计入成绩，可稍后重新提交或发起申诉。
+        </div>
+      )}
       {run.compileError && (
         <pre className="wb-compileerror">{run.compileError}</pre>
       )}
       {/* Students see the aggregate only; the hidden per-case rows stay with
           the teacher and admin. */}
-      <div className="wb-resultsempty">
-        通过 {run.validationsPassed}/{run.validationsTotal} 项评测
-        {running ? "，正在等待详细结果…" : "。"}
-      </div>
+      {!failed && (
+        <div className="wb-resultsempty">
+          通过 {run.validationsPassed}/{run.validationsTotal} 项评测
+          {running ? "，正在等待详细结果…" : "。"}
+        </div>
+      )}
     </div>
   );
 }

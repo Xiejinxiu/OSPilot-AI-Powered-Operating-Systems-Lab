@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 import app.modules.auth.service as auth_service  # noqa: E402
 import app.modules.courses.router as courses_router  # noqa: E402
+import app.modules.courses.roster as courses_roster  # noqa: E402
 from app.models import Role, UserRole  # noqa: E402
 from app.security import verify_password  # noqa: E402
 
@@ -95,8 +96,9 @@ def test_update_account_display_name_returns_changed_flag_without_commit():
     assert db.commit_calls == 0
 
 
-def test_courses_router_delegates_roster_identity_to_m01_without_direct_account_writes():
-    assert courses_router.provision_roster_student_account is auth_service.provision_roster_student_account
-    assert courses_router.update_account_display_name is auth_service.update_account_display_name
+def test_courses_roster_delegates_identity_to_m01_without_direct_account_writes():
+    assert courses_roster.provision_roster_student_account is auth_service.provision_roster_student_account
+    assert courses_roster.update_account_display_name is auth_service.update_account_display_name
     for removed in ("Role", "UserRole", "hash_password", "secrets"):
+        assert not hasattr(courses_roster, removed)
         assert not hasattr(courses_router, removed)

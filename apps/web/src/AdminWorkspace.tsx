@@ -297,7 +297,7 @@ export default function AdminWorkspace() {
                 创建
               </button>
             </div>
-            <div className="muted" style={{ marginTop: 6 }}>新账号首次登录必须修改密码。</div>
+            <div className="muted" style={{ marginTop: 6 }}>留空时自动生成初始密码，请将密码安全转交用户。</div>
           </div>
 
           <div className="card">
@@ -353,7 +353,6 @@ export default function AdminWorkspace() {
                         />
                         {user.isActive ? "启用" : "停用"}
                       </label>
-                      {user.mustChangePassword && <div className="muted">待改密码</div>}
                     </td>
                     <td>
                       <div className="row">

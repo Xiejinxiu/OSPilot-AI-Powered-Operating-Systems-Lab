@@ -5,6 +5,7 @@ import sys
 import threading
 import uuid
 from collections import deque
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ import app.models as m  # noqa: E402
 import app.modules.sessions.service as sessions_service  # noqa: E402
 import app.modules.submissions.router as submissions_router  # noqa: E402
 from app.security import hash_password  # noqa: E402
+from app.shared.time import now_utc  # noqa: E402
 from m03_support import create_learning_base  # noqa: E402
 from pg_support import GATE_HEADER, join_thread, wait_for_lock_wait  # noqa: E402
 
@@ -300,7 +302,7 @@ def test_submission_failure_rolls_back_usage_and_rows_real_postgres(
         )
 
 
-def test_concurrent_submissions_same_workspace_keep_max_usage_and_attempts_real_postgres(
+def test_concurrent_submissions_same_workspace_reject_second_in_flight_real_postgres(
     pg_env, monkeypatch
 ):
     base = _seed_submittable(pg_env, username="r02-concurrent")
@@ -339,12 +341,82 @@ def test_concurrent_submissions_same_workspace_keep_max_usage_and_attempts_real_
     second_response = join_thread(second)
 
     assert first_response.status_code == 202, first_response.text
-    assert second_response.status_code == 202, second_response.text
     assert first_response.json()["status"] == "queued"
-    assert second_response.json()["status"] == "queued"
-    assert len(calls) == 2
+    assert second_response.status_code == 409, second_response.text
+    assert second_response.json()["detail"] == "GRADE_IN_FLIGHT"
+    assert second_response.headers.get("X-Active-Run-Id") == first_response.json()["gradeRunId"]
+    # The rejected request must stop before capturing a snapshot.
+    assert len(calls) == 1
 
     with pg_env.Session() as db:
+        assert db.get(m.Workspace, base.workspace_id).used_bytes == 200
+
+        submissions = (
+            db.query(m.Submission)
+            .filter(m.Submission.user_id == base.user_id)
+            .order_by(m.Submission.attempt_no.asc())
+            .all()
+        )
+        assert [submission.attempt_no for submission in submissions] == [1]
+
+        for submission in submissions:
+            snapshot = db.get(m.WorkspaceSnapshot, submission.snapshot_id)
+            assert snapshot is not None
+            assert snapshot.workspace_id == base.workspace_id
+            assert snapshot.user_id == base.user_id
+            assert snapshot.assignment_question_id == base.assignment_question_id
+            assert snapshot.generation == 1
+
+        assert db.query(m.WorkspaceSnapshot).count() == 1
+        assert db.query(m.GradeRun).count() == 1
+        assert [blob.size for blob in db.query(m.SnapshotBlob).all()] == [200]
+
+
+def test_allowed_submissions_same_workspace_keep_max_usage_and_attempts_real_postgres(
+    pg_env, monkeypatch
+):
+    base = _seed_submittable(pg_env, username="r02-high-water")
+    calls = _install_capture(monkeypatch, [200, 100])
+
+    client = TestClient(pg_env.app)
+    try:
+        token = _login(client, base.username)
+        first = client.post(
+            SUBMIT_PATH,
+            headers=_headers(token),
+            json=_submit_payload(base, "r02-high-water-a"),
+        )
+        assert first.status_code == 202, first.text
+        assert first.json()["status"] == "queued"
+
+        # Make the second submission an allowed operation under the current
+        # throttle contract: finish the first run and age the first submission
+        # beyond the submit cooldown in the real PostgreSQL database.
+        with pg_env.Session() as db:
+            first_run = db.get(m.GradeRun, uuid.UUID(first.json()["gradeRunId"]))
+            assert first_run is not None
+            first_run.status = "done"
+            first_run.score = 100
+            first_run.finished_at = now_utc()
+            first_submission = db.get(m.Submission, uuid.UUID(first.json()["submissionId"]))
+            assert first_submission is not None
+            first_submission.created_at = now_utc() - timedelta(minutes=5)
+            db.commit()
+
+        second = client.post(
+            SUBMIT_PATH,
+            headers=_headers(token),
+            json=_submit_payload(base, "r02-high-water-b"),
+        )
+        assert second.status_code == 202, second.text
+        assert second.json()["status"] == "queued"
+    finally:
+        client.close()
+
+    assert len(calls) == 2
+    with pg_env.Session() as db:
+        # The later snapshot is smaller; the persisted usage must keep the
+        # high-water mark from the first submission rather than overwrite it.
         assert db.get(m.Workspace, base.workspace_id).used_bytes == 200
 
         submissions = (

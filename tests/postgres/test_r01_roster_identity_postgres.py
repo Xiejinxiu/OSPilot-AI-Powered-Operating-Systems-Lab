@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 import app.models as m  # noqa: E402
-import app.modules.courses.router as courses_router  # noqa: E402
+import app.modules.courses.roster as courses_roster  # noqa: E402
 from app.security import hash_password, verify_password  # noqa: E402
 
 pytestmark = pytest.mark.postgres
@@ -104,13 +104,13 @@ def test_roster_import_provisions_accounts_through_m01_commands_real_postgres(pg
     try:
         token = _login(client, "roster-admin")
         calls = []
-        original = courses_router.provision_roster_student_account
+        original = courses_roster.provision_roster_student_account
 
         def spy(db, *, username, display_name):
             calls.append((username, display_name))
             return original(db, username=username, display_name=display_name)
 
-        monkeypatch.setattr(courses_router, "provision_roster_student_account", spy)
+        monkeypatch.setattr(courses_roster, "provision_roster_student_account", spy)
         response = _import_roster(
             client,
             course_id,
@@ -158,13 +158,13 @@ def test_roster_import_update_profile_uses_m01_display_name_command_real_postgre
     try:
         token = _login(client, "roster-admin")
         calls = []
-        original = courses_router.update_account_display_name
+        original = courses_roster.update_account_display_name
 
         def spy(db, user, *, display_name):
             calls.append((user.username, display_name))
             return original(db, user, display_name=display_name)
 
-        monkeypatch.setattr(courses_router, "update_account_display_name", spy)
+        monkeypatch.setattr(courses_roster, "update_account_display_name", spy)
         response = _import_roster(
             client,
             course_id,
@@ -210,7 +210,7 @@ def test_roster_import_rolls_back_m01_account_when_later_step_fails_real_postgre
     def boom(*args, **kwargs):
         raise RuntimeError("forced audit failure")
 
-    monkeypatch.setattr(courses_router, "audit", boom)
+    monkeypatch.setattr(courses_roster, "audit", boom)
     client = TestClient(pg_env.app, raise_server_exceptions=False)
     try:
         token = _login(client, "rollback-admin")

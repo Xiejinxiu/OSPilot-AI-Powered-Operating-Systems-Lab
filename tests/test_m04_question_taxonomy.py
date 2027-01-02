@@ -697,6 +697,99 @@ def test_metadata_tag_code_wins_over_other_tag_name(m04_env):
     assert question_tag_codes(env, question_id) == {"alpha"}
 
 
+def test_bulk_metadata_uses_same_tag_resolution_as_single_update(m04_env):
+    env = m04_env
+    category = create_category(env, "general", "通用")
+    create_tag(env, "beta", "alpha")
+    create_tag(env, "alpha", "Alpha Label")
+    create_tag(env, "dup-a", "共享名称")
+    create_tag(env, "dup-b", "共享名称")
+    question_id = add_question(env, category["id"], "q-bulk-tags", ("beta",))
+
+    by_code = env.client.post(
+        "/api/v1/teacher/questions/bulk-metadata",
+        headers=env.admin_headers,
+        json={"questionIds": [str(question_id)], "tags": ["alpha"], "tagMode": "add"},
+    )
+    assert by_code.status_code == 200, by_code.text
+    assert question_tag_codes(env, question_id) == {"beta", "alpha"}
+
+    ambiguous = env.client.post(
+        "/api/v1/teacher/questions/bulk-metadata",
+        headers=env.admin_headers,
+        json={"questionIds": [str(question_id)], "tags": ["共享名称"], "tagMode": "add"},
+    )
+    assert ambiguous.status_code == 400, ambiguous.text
+    assert question_tag_codes(env, question_id) == {"beta", "alpha"}
+
+    ambiguous_remove = env.client.post(
+        "/api/v1/teacher/questions/bulk-metadata",
+        headers=env.admin_headers,
+        json={"questionIds": [str(question_id)], "tags": ["共享名称"], "tagMode": "remove"},
+    )
+    assert ambiguous_remove.status_code == 400, ambiguous_remove.text
+    assert question_tag_codes(env, question_id) == {"beta", "alpha"}
+
+
+def test_bulk_metadata_rejects_null_category_without_partial_changes(m04_env):
+    env = m04_env
+    category = create_category(env, "general", "通用")
+    create_tag(env, "t1", "标签一")
+    create_tag(env, "t2", "标签二")
+    question_id = add_question(env, category["id"], "q-bulk-null", ("t1",))
+
+    rejected = env.client.post(
+        "/api/v1/teacher/questions/bulk-metadata",
+        headers=env.admin_headers,
+        json={
+            "questionIds": [str(question_id)],
+            "categoryId": None,
+            "tags": ["t2"],
+            "tagMode": "replace",
+        },
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert question_state(env, "q-bulk-null").category_id == uuid.UUID(category["id"])
+    assert question_tag_codes(env, question_id) == {"t1"}
+
+
+def test_bulk_metadata_add_replace_remove_across_questions(m04_env):
+    env = m04_env
+    category = create_category(env, "general", "通用")
+    for code, name in [("t1", "一"), ("t2", "二"), ("t3", "三")]:
+        create_tag(env, code, name)
+    q1 = add_question(env, category["id"], "q-bulk-1", ("t1",))
+    q2 = add_question(env, category["id"], "q-bulk-2", ("t2",))
+
+    added = env.client.post(
+        "/api/v1/teacher/questions/bulk-metadata",
+        headers=env.admin_headers,
+        json={"questionIds": [str(q1), str(q2)], "tags": ["t3", "t3"], "tagMode": "add"},
+    )
+    assert added.status_code == 200, added.text
+    assert added.json()["updated"] == 2
+    assert question_tag_codes(env, q1) == {"t1", "t3"}
+    assert question_tag_codes(env, q2) == {"t2", "t3"}
+
+    replaced = env.client.post(
+        "/api/v1/teacher/questions/bulk-metadata",
+        headers=env.admin_headers,
+        json={"questionIds": [str(q1), str(q2)], "tags": ["t2"], "tagMode": "replace"},
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert question_tag_codes(env, q1) == {"t2"}
+    assert question_tag_codes(env, q2) == {"t2"}
+
+    removed = env.client.post(
+        "/api/v1/teacher/questions/bulk-metadata",
+        headers=env.admin_headers,
+        json={"questionIds": [str(q1), str(q2)], "tags": ["t2"], "tagMode": "remove"},
+    )
+    assert removed.status_code == 200, removed.text
+    assert question_tag_codes(env, q1) == set()
+    assert question_tag_codes(env, q2) == set()
+
+
 # ---------------------------------------------------------------------------
 # D. Category and tag filters
 # ---------------------------------------------------------------------------

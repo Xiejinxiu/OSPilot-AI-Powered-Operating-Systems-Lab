@@ -16,6 +16,7 @@ import {
   formatTime,
   usePaged,
 } from "./ConsoleUI";
+import { RosterAddStudentDialog, RosterImportDialog } from "./RosterImportDialog";
 import { AppealsPanel, ExportsPanel, GradesPanel } from "./TeacherGovernance";
 import {
   AssignmentCard,
@@ -497,6 +498,9 @@ function emptyUserDraft(): UserDraft {
 export function UsersPage({ currentUserId }: { currentUserId: string }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importCourseId, setImportCourseId] = useState("");
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -512,12 +516,14 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
   const load = async () => {
     setError("");
     try {
-      const [userRows, roleRows] = await Promise.all([
+      const [userRows, roleRows, courseRows] = await Promise.all([
         apiJson<AdminUser[]>("/admin/users"),
         apiJson<AdminRole[]>("/admin/roles"),
+        apiJson<Course[]>("/courses"),
       ]);
       setUsers(userRows);
       setRoles(roleRows);
+      setCourses(courseRows);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -673,7 +679,6 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
 
   const activeUsers = users.filter((user) => user.isActive).length;
   const inactiveUsers = users.length - activeUsers;
-  const pendingPassword = users.filter((user) => user.mustChangePassword).length;
 
   return (
     <div className="adm-page">
@@ -689,6 +694,17 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           <button type="button" className="secondary" onClick={() => void load()}>
             <Icon name="refresh" size={14} />
             刷新
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setImportCourseId("");
+              setImportOpen(true);
+            }}
+          >
+            <Icon name="upload" size={14} />
+            批量导入学生
           </button>
           <button type="button" onClick={openCreate}>
             <Icon name="plus" size={14} />
@@ -710,10 +726,6 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           <span className="adm-ledger-label">停用账号</span>
           <div className="adm-ledger-figure"><strong>{inactiveUsers}</strong><span>禁止登录</span></div>
         </div>
-        <div className="adm-ledger-item">
-          <span className="adm-ledger-label">待修改初始密码</span>
-          <div className="adm-ledger-figure"><strong>{pendingPassword}</strong><span>下次登录强制改密</span></div>
-        </div>
       </section>
 
       {error && <Alert>{error}</Alert>}
@@ -725,7 +737,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
             {credential.kind === "create" ? "已创建" : "密码已重置"}，临时密码：
             <code>{credential.password}</code>
           </div>
-          <div className="adm-subtle">此密码只显示一次，请转交用户并提醒首次登录修改。</div>
+          <div className="adm-subtle">此密码只显示一次，请安全转交用户。</div>
         </Alert>
       )}
 
@@ -756,7 +768,6 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                 <th>姓名</th>
                 <th>角色</th>
                 <th>状态</th>
-                <th>首次改密</th>
                 <th>创建时间</th>
                 <th>操作</th>
               </tr>
@@ -791,9 +802,6 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                         {user.isActive ? "启用" : "停用"}
                       </span>
                     </div>
-                  </td>
-                  <td>
-                    {user.mustChangePassword ? <Tag tone="warning">待修改</Tag> : <Tag tone="info">否</Tag>}
                   </td>
                   <td>{formatTime(user.createdAt)}</td>
                   <td>
@@ -868,7 +876,7 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
                 placeholder="留空则自动生成临时密码"
                 onChange={(event) => setDraft({ ...draft, password: event.target.value })}
               />
-              <span className="adm-field-hint">新账号首次登录必须修改密码。</span>
+              <span className="adm-field-hint">留空时自动生成初始密码，请将密码安全转交用户。</span>
             </label>
           </div>
         )}
@@ -904,6 +912,31 @@ export function UsersPage({ currentUserId }: { currentUserId: string }) {
           </div>
         )}
       </Dialog>
+
+      <RosterImportDialog
+        open={importOpen}
+        title="批量导入学生"
+        importPath="/admin/users/import"
+        templatePath="/admin/users/import/template"
+        allowModeSelect
+        courseSelector={{
+          value: importCourseId,
+          onChange: setImportCourseId,
+          courses: courses.map((course) => ({
+            id: course.id,
+            code: course.code,
+            title: course.title,
+            status: course.status,
+          })),
+        }}
+        onClose={() => setImportOpen(false)}
+        onImported={(result) => {
+          setNotice(
+            `批量导入完成：新建 ${result.createdCount} 人，复用 ${result.existing} 人，跳过 ${result.skipped} 行`,
+          );
+          void load();
+        }}
+      />
     </div>
   );
 }
@@ -920,23 +953,6 @@ type RosterRow = {
   mustChangePassword: boolean;
 };
 
-type RosterImportResult = {
-  total: number;
-  processed: number;
-  created: { username: string; initialPassword: string }[];
-  createdCount: number;
-  existing: number;
-  enrolled: number;
-  updated: number;
-  skipped: number;
-  conflicts: {
-    row: number;
-    student_no: string;
-    reason: string;
-    existingRoles?: string[];
-  }[];
-};
-
 type CourseTeacher = {
   userId: string;
   username: string;
@@ -945,17 +961,59 @@ type CourseTeacher = {
   systemRoles: string[];
 };
 
-function rosterConflictText(reason: string): string {
+type CourseInvite = {
+  id: string;
+  courseId: string;
+  createdByName: string | null;
+  createdAt: string;
+  expiresAt: string;
+  maxUses: number;
+  usedCount: number;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  status: "active" | "revoked" | "expired" | "exhausted";
+  inviteUrl?: string;
+};
+
+function inviteStatusText(status: string): string {
   const labels: Record<string, string> = {
-    existing_non_student_account: "账号已是教师/管理员等非学生角色",
-    account_inactive: "账号已停用",
-    existing_non_student_enrollment: "该账号在本课程中已有非学生身份",
-    duplicate_student_no_in_file: "文件中重复学号",
-    missing_student_no: "缺少学号",
-    missing_name: "缺少姓名",
-    field_too_long: "学号或姓名过长",
+    active: "有效",
+    revoked: "已撤销",
+    expired: "已过期",
+    exhausted: "已用完",
   };
-  return labels[reason] ?? reason;
+  return labels[status] ?? status;
+}
+
+function inviteStatusTone(status: string): "info" | "success" | "warning" | "danger" | "primary" {
+  if (status === "active") return "success";
+  if (status === "expired" || status === "exhausted") return "warning";
+  if (status === "revoked") return "danger";
+  return "info";
+}
+
+async function copyText(value: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // fall through to the legacy path
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
@@ -973,15 +1031,19 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
   const [courseTerm, setCourseTerm] = useState("2026-2027-1");
   const [dialogError, setDialogError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [rosterFile, setRosterFile] = useState<File | null>(null);
-  const [fileInputKey, setFileInputKey] = useState(0);
-  const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<RosterImportResult | null>(null);
-  const [importMode, setImportMode] = useState<"safe" | "update_profile">("safe");
+  const [importOpen, setImportOpen] = useState(false);
+  const [addStudentOpen, setAddStudentOpen] = useState(false);
+  const [rosterTab, setRosterTab] = useState<"student" | "teacher">("student");
+  const [rosterKeyword, setRosterKeyword] = useState("");
   const [courseBusy, setCourseBusy] = useState(false);
   const [teachers, setTeachers] = useState<CourseTeacher[]>([]);
   const [teacherOptions, setTeacherOptions] = useState<AdminUser[]>([]);
   const [teacherUserId, setTeacherUserId] = useState("");
+  const [invites, setInvites] = useState<CourseInvite[]>([]);
+  const [inviteExpiresDays, setInviteExpiresDays] = useState(7);
+  const [inviteMaxUses, setInviteMaxUses] = useState(100);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [createdInviteUrl, setCreatedInviteUrl] = useState("");
 
   const loadCourses = async (selectId?: string) => {
     try {
@@ -1032,6 +1094,55 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
   }, [courses, keyword]);
   const paged = usePaged(filtered, 10);
   const selectedCourse = courses.find((course) => course.id === selectedId) ?? null;
+  const canManageSelectedCourse = Boolean(selectedCourse?.canImportRoster);
+
+  useEffect(() => {
+    setCreatedInviteUrl("");
+    if (!selectedId || !canManageSelectedCourse) {
+      setInvites([]);
+      return;
+    }
+    void loadInvites(selectedId);
+  }, [selectedId, canManageSelectedCourse]);
+
+  const createInvite = async () => {
+    if (!selectedId) return;
+    setInviteBusy(true);
+    setError("");
+    setNotice("");
+    setCreatedInviteUrl("");
+    try {
+      const created = await apiJson<CourseInvite>(`/courses/${selectedId}/invites`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expiresInDays: inviteExpiresDays, maxUses: inviteMaxUses }),
+      });
+      setCreatedInviteUrl(created.inviteUrl ?? "");
+      setNotice(`已生成课程邀请链接，有效期 ${inviteExpiresDays} 天，最多 ${inviteMaxUses} 人加入`);
+      await loadInvites(selectedId);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const revokeInvite = async (invite: CourseInvite) => {
+    if (!selectedId) return;
+    if (!window.confirm("撤销后该链接将无法继续加入课程，确定撤销？")) return;
+    setInviteBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(`/courses/${selectedId}/invites/${invite.id}/revoke`, { method: "POST" });
+      setNotice("邀请链接已撤销");
+      await loadInvites(selectedId);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setInviteBusy(false);
+    }
+  };
 
   const loadTeachers = async (courseId: string) => {
     if (!isAdmin || !courseId) {
@@ -1046,10 +1157,28 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
     }
   };
 
+  const loadInvites = async (courseId: string) => {
+    if (!courseId) {
+      setInvites([]);
+      return;
+    }
+    try {
+      setInvites(await apiJson<CourseInvite[]>(`/courses/${courseId}/invites`));
+    } catch (e) {
+      setInvites([]);
+      setError(errorText(e));
+    }
+  };
+
+  useEffect(() => {
+    setRosterTab("student");
+    setRosterKeyword("");
+    setImportOpen(false);
+    setAddStudentOpen(false);
+  }, [selectedId]);
+
   useEffect(() => {
     void loadTeachers(selectedId);
-    setImportResult(null);
-    setImportMode("safe");
   }, [selectedId, isAdmin]);
 
   useEffect(() => {
@@ -1171,42 +1300,15 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
     }
   };
 
-  const importRoster = async () => {
-    if (!selectedId) {
-      setError("请先选择课程");
-      return;
-    }
-    if (!rosterFile) {
-      setError("请选择 CSV 名册文件");
-      return;
-    }
-    setImporting(true);
-    setError("");
-    setNotice("");
-    setImportResult(null);
-    try {
-      const form = new FormData();
-      form.append("file", rosterFile);
-      form.append("mode", isAdmin ? importMode : "safe");
-      const response = await authFetch(`/courses/${selectedId}/roster/import`, {
-        method: "POST",
-        body: form,
-      });
-      if (!response.ok) throw new Error(await responseError(response));
-      const result = (await response.json()) as RosterImportResult;
-      setImportResult(result);
-      setNotice(
-        `名册导入完成：共 ${result.total} 行，处理 ${result.processed} 行，跳过 ${result.skipped} 行，新建 ${result.createdCount} 人，新选课 ${result.enrolled} 人`,
-      );
-      setRosterFile(null);
-      setFileInputKey((value) => value + 1);
-      await loadRoster(selectedId);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setImporting(false);
-    }
-  };
+  const studentRows = useMemo(() => roster.filter((row) => row.role === "student"), [roster]);
+  const teacherRows = useMemo(() => roster.filter((row) => row.role === "teacher"), [roster]);
+  const visibleRoster = useMemo(() => {
+    const rows = rosterTab === "student" ? studentRows : teacherRows;
+    const kw = rosterKeyword.trim().toLowerCase();
+    return kw
+      ? rows.filter((row) => [row.username, row.displayName].join(" ").toLowerCase().includes(kw))
+      : rows;
+  }, [rosterTab, studentRows, teacherRows, rosterKeyword]);
 
   const activeCourses = courses.filter((course) => course.status === "active").length;
 
@@ -1277,7 +1379,7 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
         </div>
         <div className="adm-ledger-item">
           <span className="adm-ledger-label">名册人数</span>
-          <div className="adm-ledger-figure"><strong>{selectedCourse ? roster.length : "—"}</strong><span>{selectedCourse ? "已选课学生" : "选择课程后显示"}</span></div>
+          <div className="adm-ledger-figure"><strong>{selectedCourse ? studentRows.length : "—"}</strong><span>{selectedCourse ? "已选课学生" : "选择课程后显示"}</span></div>
         </div>
       </section>
 
@@ -1348,27 +1450,14 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
               </span>
             </div>
             {selectedCourse && selectedCourse.canImportRoster && (
-              <div className="course-roster-actions">
-                {isAdmin && (
-                  <select
-                    value={importMode}
-                    title="安全模式只补充选课关系，不覆盖已有学生姓名"
-                    onChange={(event) =>
-                      setImportMode(event.target.value === "update_profile" ? "update_profile" : "safe")
-                    }
-                  >
-                    <option value="safe">安全模式：不覆盖姓名</option>
-                    <option value="update_profile">更新学生姓名</option>
-                  </select>
-                )}
-                <input
-                  key={fileInputKey}
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={(event) => setRosterFile(event.target.files?.[0] ?? null)}
-                />
-                <button type="button" disabled={importing || !rosterFile} onClick={() => void importRoster()}>
-                  {importing ? "导入中…" : "导入名册"}
+              <div className="roster-head-actions">
+                <button type="button" className="secondary" onClick={() => setAddStudentOpen(true)}>
+                  <Icon name="plus" size={14} />
+                  手动添加学生
+                </button>
+                <button type="button" onClick={() => setImportOpen(true)}>
+                  <Icon name="upload" size={14} />
+                  导入名册
                 </button>
               </div>
             )}
@@ -1382,39 +1471,222 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
           </div>
           {!selectedCourse ? (
             <div className="adm-empty">请选择一门课程查看名册</div>
-          ) : rosterLoading ? (
-            <div className="adm-empty">正在加载名册…</div>
-          ) : roster.length === 0 ? (
-            <div className="adm-empty">该课程还没有学生，请导入 CSV 名册</div>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>学号 / 用户名</th>
-                  <th>姓名</th>
-                  <th>课程角色</th>
-                  <th>首次改密</th>
-                </tr>
-              </thead>
-              <tbody>
-                {roster.map((row, index) => (
-                  <tr key={row.userId}>
-                    <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
-                    <td className="adm-mono">{row.username}</td>
-                    <td>{row.displayName}</td>
-                    <td><Tag tone="primary">{row.role === "student" ? "学生" : row.role}</Tag></td>
-                    <td>{row.mustChangePassword ? <Tag tone="warning">待修改</Tag> : <Tag tone="info">否</Tag>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <>
+              <div className="adm-surface-toolbar roster-toolbar">
+                <div className="roster-tabs" role="tablist" aria-label="名册角色">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rosterTab === "student"}
+                    className={`roster-tab${rosterTab === "student" ? " active" : ""}`}
+                    onClick={() => setRosterTab("student")}
+                  >
+                    学生 <span>{studentRows.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rosterTab === "teacher"}
+                    className={`roster-tab${rosterTab === "teacher" ? " active" : ""}`}
+                    onClick={() => setRosterTab("teacher")}
+                  >
+                    教师 <span>{teacherRows.length}</span>
+                  </button>
+                </div>
+                <SearchInput
+                  value={rosterKeyword}
+                  onChange={setRosterKeyword}
+                  placeholder="搜索学号 / 姓名"
+                />
+              </div>
+              {rosterLoading ? (
+                <div className="adm-empty">正在加载名册…</div>
+              ) : visibleRoster.length === 0 ? (
+                <div className="adm-empty">
+                  {rosterKeyword.trim()
+                    ? "没有匹配的成员"
+                    : rosterTab === "student"
+                      ? selectedCourse.canImportRoster
+                        ? "该课程还没有学生，可导入 CSV 名册或手动添加学生"
+                        : "该课程还没有学生"
+                      : "该课程尚未分配负责教师"}
+                </div>
+              ) : rosterTab === "student" ? (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>学号 / 用户名</th>
+                      <th>姓名</th>
+                      <th>账号状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRoster.map((row, index) => (
+                      <tr key={row.userId}>
+                        <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
+                        <td className="adm-mono">{row.username}</td>
+                        <td>{row.displayName}</td>
+                        <td>
+                          {row.mustChangePassword ? (
+                            <Tag tone="warning">待改密</Tag>
+                          ) : (
+                            <Tag tone="success">正常</Tag>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>学号 / 用户名</th>
+                      <th>姓名</th>
+                      <th>课程角色</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRoster.map((row, index) => (
+                      <tr key={row.userId}>
+                        <td className="adm-row-no">{String(index + 1).padStart(2, "0")}</td>
+                        <td className="adm-mono">{row.username}</td>
+                        <td>{row.displayName}</td>
+                        <td>
+                          <Tag tone="primary">教师</Tag>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
           )}
           <div className="course-roster-note">
             CSV 需包含 <code>student_no</code> 和 <code>name</code> 两列；导入会创建不存在的学生账号并生成一次性初始密码。
           </div>
         </section>
       </div>
+
+      {selectedCourse && selectedCourse.canImportRoster && (
+        <section className="adm-surface">
+          <div className="adm-surface-head">
+            <div>
+              <h2>课程邀请 · {selectedCourse.code}</h2>
+              <span className="adm-surface-kicker">INVITES · 仅已有平台账号的学生可加入</span>
+            </div>
+          </div>
+          <div className="adm-surface-body">
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+                有效期
+                <select
+                  value={inviteExpiresDays}
+                  disabled={inviteBusy}
+                  onChange={(event) => setInviteExpiresDays(Number(event.target.value))}
+                >
+                  <option value={1}>1 天</option>
+                  <option value={3}>3 天</option>
+                  <option value={7}>7 天</option>
+                  <option value={14}>14 天</option>
+                  <option value={30}>30 天</option>
+                </select>
+              </label>
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+                最多加入人数
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={inviteMaxUses}
+                  disabled={inviteBusy}
+                  style={{ width: 84 }}
+                  onChange={(event) =>
+                    setInviteMaxUses(Math.max(1, Math.min(1000, Number(event.target.value) || 1)))
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                disabled={inviteBusy || selectedCourse.status !== "active"}
+                onClick={() => void createInvite()}
+              >
+                {inviteBusy ? "处理中…" : "生成邀请链接"}
+              </button>
+              {selectedCourse.status !== "active" && (
+                <span className="adm-subtle">课程启用后才能生成邀请链接</span>
+              )}
+            </div>
+            <p className="adm-subtle" style={{ marginTop: 0 }}>
+              学生打开链接后需要使用已有平台账号登录再加入课程；没有账号的学生会被拒绝，请先由管理员创建账号或通过名单导入。
+            </p>
+            {createdInviteUrl && (
+              <div className="adm-alert adm-alert-success" style={{ marginBottom: 12 }}>
+                <div style={{ marginBottom: 6 }}>
+                  邀请链接仅展示一次，请立即复制。拿到链接的学生登录后即可加入本课程。
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <code style={{ wordBreak: "break-all" }}>{createdInviteUrl}</code>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyText(createdInviteUrl);
+                      if (ok) setNotice("邀请链接已复制");
+                      else setError("复制失败，请手动选中链接复制");
+                    }}
+                  >
+                    复制链接
+                  </button>
+                </div>
+              </div>
+            )}
+            {invites.length === 0 ? (
+              <div className="adm-empty">该课程还没有邀请链接</div>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>状态</th>
+                    <th>使用人数</th>
+                    <th>有效期至</th>
+                    <th>创建人</th>
+                    <th>创建时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invites.map((invite) => (
+                    <tr key={invite.id}>
+                      <td><Tag tone={inviteStatusTone(invite.status)}>{inviteStatusText(invite.status)}</Tag></td>
+                      <td>{invite.usedCount} / {invite.maxUses}</td>
+                      <td>{formatTime(invite.expiresAt)}</td>
+                      <td>{invite.createdByName ?? "—"}</td>
+                      <td>{formatTime(invite.createdAt)}</td>
+                      <td>
+                        {invite.status === "active" ? (
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={inviteBusy}
+                            onClick={() => void revokeInvite(invite)}
+                          >
+                            撤销
+                          </button>
+                        ) : (
+                          <span className="adm-subtle">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+      )}
 
       {isAdmin && selectedCourse && (
         <section className="adm-surface">
@@ -1491,65 +1763,40 @@ export function CoursesPage({ isAdmin }: { isAdmin: boolean }) {
         </section>
       )}
 
-      {importResult && (
-        <section className="adm-surface">
-          <div className="adm-surface-head">
-            <div>
-              <h2>名册导入结果</h2>
-              <span className="adm-surface-kicker">IMPORT RESULT</span>
-            </div>
-            <button type="button" className="secondary adm-btn-small" onClick={() => setImportResult(null)}>
-              关闭
-            </button>
-          </div>
-          <div className="adm-surface-body">
-            <p className="adm-subtle" style={{ marginTop: 0 }}>
-              共 {importResult.total} 行 · 处理 {importResult.processed} 行 · 跳过 {importResult.skipped} 行 · 新建{" "}
-              {importResult.createdCount} 人 · 复用 {importResult.existing} 人 · 新选课 {importResult.enrolled} 人 · 更新姓名{" "}
-              {importResult.updated} 人
-            </p>
-            {importResult.conflicts.length > 0 && (
-              <table>
-                <thead>
-                  <tr>
-                    <th>CSV 行号</th>
-                    <th>学号</th>
-                    <th>跳过原因</th>
-                    <th>现有系统角色</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {importResult.conflicts.map((item, index) => (
-                    <tr key={`${item.row}-${item.student_no}-${index}`}>
-                      <td className="adm-row-no">{item.row}</td>
-                      <td className="adm-mono">{item.student_no || "—"}</td>
-                      <td>{rosterConflictText(item.reason)}</td>
-                      <td>{item.existingRoles?.join(" / ") || "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {importResult.created.length > 0 && (
-              <table>
-                <thead>
-                  <tr>
-                    <th>学号 / 用户名</th>
-                    <th>初始密码</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {importResult.created.map((item) => (
-                    <tr key={item.username}>
-                      <td className="adm-mono">{item.username}</td>
-                      <td><code>{item.initialPassword}</code></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </section>
+      {selectedCourse && (
+        <RosterImportDialog
+          open={importOpen}
+          title={`导入学生名册 · ${selectedCourse.code}`}
+          importPath={`/courses/${selectedCourse.id}/roster/import`}
+          templatePath={`/courses/${selectedCourse.id}/roster/template`}
+          allowModeSelect={isAdmin}
+          onClose={() => setImportOpen(false)}
+          onImported={(result) => {
+            setNotice(
+              `名册导入完成：共 ${result.total} 行，处理 ${result.processed} 行，跳过 ${result.skipped} 行，新建 ${result.createdCount} 人，新选课 ${result.enrolled} 人`,
+            );
+            void loadRoster(selectedCourse.id);
+          }}
+        />
+      )}
+
+      {selectedCourse && (
+        <RosterAddStudentDialog
+          open={addStudentOpen}
+          courseId={selectedCourse.id}
+          courseCode={selectedCourse.code}
+          onClose={() => setAddStudentOpen(false)}
+          onAdded={(result) => {
+            setNotice(
+              result.created
+                ? `已创建学生账号 ${result.username} 并加入课程`
+                : result.alreadyEnrolled
+                  ? `${result.username} 已在课程名册中`
+                  : `已将 ${result.username} 加入课程`,
+            );
+            void loadRoster(selectedCourse.id);
+          }}
+        />
       )}
 
       <Dialog
@@ -2263,6 +2510,13 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkCategoryId, setBulkCategoryId] = useState("");
+  const [bulkTagMode, setBulkTagMode] = useState<"add" | "remove" | "replace">("add");
+  const [bulkTagCodes, setBulkTagCodes] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState("");
+  const [bulkNotice, setBulkNotice] = useState("");
 
   const load = async () => {
     setError("");
@@ -2368,6 +2622,72 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
   }, [questions]);
 
   const hasFilter = Boolean(selectedCategory || selectedTag);
+  const pageIds = paged.pageRows.map((question) => question.id);
+  const pageAllSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+
+  const toggleQuestionSelection = (questionId: string) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(questionId)) next.delete(questionId);
+      else next.add(questionId);
+      return next;
+    });
+  };
+
+  const togglePageSelection = () => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (pageAllSelected) pageIds.forEach((id) => next.delete(id));
+      else pageIds.forEach((id) => next.add(id));
+      return next;
+    });
+  };
+
+  const selectAllFiltered = () => {
+    setSelectedIds(new Set(filtered.map((question) => question.id)));
+  };
+
+  const clearSelection = () => setSelectedIds(new Set());
+
+  const toggleBulkTag = (code: string) => {
+    setBulkTagCodes((previous) =>
+      previous.includes(code) ? previous.filter((item) => item !== code) : [...previous, code],
+    );
+  };
+
+  const applyBulkMetadata = async () => {
+    if (selectedIds.size === 0) return;
+    if (!bulkCategoryId && bulkTagCodes.length === 0) {
+      setBulkError("请选择要修改的目录或标签");
+      return;
+    }
+    setBulkBusy(true);
+    setBulkError("");
+    setBulkNotice("");
+    setError("");
+    try {
+      const result = await apiJson<{ updated: number }>("/teacher/questions/bulk-metadata", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionIds: Array.from(selectedIds),
+          categoryId: bulkCategoryId || undefined,
+          tags: bulkTagCodes.length > 0 ? bulkTagCodes : undefined,
+          tagMode: bulkTagMode,
+        }),
+      });
+      clearSelection();
+      setBulkCategoryId("");
+      setBulkTagCodes([]);
+      setBulkTagMode("add");
+      setBulkNotice(`已批量更新 ${result.updated} 道题目的目录/标签`);
+      await load();
+    } catch (e) {
+      setBulkError(errorText(e));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   return (
     <div className="adm-bank-page">
@@ -2535,6 +2855,73 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
             </div>
           </div>
 
+          {bulkNotice && <Alert kind="success">{bulkNotice}</Alert>}
+          {selectedIds.size > 0 && (
+            <section className="adm-bank-bulkbar" aria-label="批量设置">
+              <div className="adm-bank-bulkhead">
+                <strong>已选 {selectedIds.size} 道题目</strong>
+                {filtered.length > selectedIds.size && (
+                  <button type="button" className="adm-bank-clear" onClick={selectAllFiltered}>
+                    全选当前筛选结果（{filtered.length}）
+                  </button>
+                )}
+                <button type="button" className="adm-bank-clear" onClick={clearSelection}>
+                  取消选择
+                </button>
+              </div>
+              <div className="adm-bank-bulkcontrols">
+                <label>
+                  <span>修改目录</span>
+                  <select value={bulkCategoryId} onChange={(event) => setBulkCategoryId(event.target.value)}>
+                    <option value="">不修改目录</option>
+                    {categoryTree.map(({ category, depth }) => (
+                      <option key={category.id} value={category.id}>
+                        {"　".repeat(depth)}
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>标签操作</span>
+                  <select
+                    value={bulkTagMode}
+                    onChange={(event) => setBulkTagMode(event.target.value as "add" | "remove" | "replace")}
+                  >
+                    <option value="add">追加标签</option>
+                    <option value="remove">移除标签</option>
+                    <option value="replace">替换为所选标签</option>
+                  </select>
+                </label>
+                <div className="adm-bank-bulktags">
+                  <span>选择标签</span>
+                  <div className="adm-bank-bulktaglist">
+                    {tags.length === 0 && <span className="adm-subtle">暂无标签</span>}
+                    {tags.map((tag) => (
+                      <button
+                        type="button"
+                        key={tag.id}
+                        className={`adm-bank-tagchip${bulkTagCodes.includes(tag.code) ? " active" : ""}`}
+                        onClick={() => toggleBulkTag(tag.code)}
+                      >
+                        #{tag.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="adm-bank-primary-btn"
+                  disabled={bulkBusy || (!bulkCategoryId && bulkTagCodes.length === 0)}
+                  onClick={() => void applyBulkMetadata()}
+                >
+                  {bulkBusy ? "应用中…" : "应用到所选题目"}
+                </button>
+              </div>
+              {bulkError && <div className="error">{bulkError}</div>}
+            </section>
+          )}
+
           {loading ? (
             <div className="adm-bank-state">
               <Empty text="正在加载题库…" />
@@ -2546,6 +2933,14 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
           ) : (
             <div className="adm-bank-table">
               <div className="adm-bank-thead" aria-hidden="true">
+                <span className="adm-bank-check">
+                  <input
+                    type="checkbox"
+                    checked={pageAllSelected}
+                    onChange={togglePageSelection}
+                    aria-label="全选当前页"
+                  />
+                </span>
                 <span>#</span>
                 <span>题目 / 标识</span>
                 <span>版本</span>
@@ -2566,7 +2961,18 @@ export function QuestionListPage({ navigate }: { navigate: Navigate }) {
                   latest?.goldenStatus === "passed" ? "通过" : latest?.goldenStatus === "failed" ? "失败" : "未运行";
                 const goldenMark = latest?.goldenStatus === "passed" ? "✓" : latest?.goldenStatus === "failed" ? "×" : "–";
                 return (
-                  <article key={question.id} className="adm-bank-row">
+                  <article
+                    key={question.id}
+                    className={`adm-bank-row${selectedIds.has(question.id) ? " selected" : ""}`}
+                  >
+                    <div className="adm-bank-check">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(question.id)}
+                        onChange={() => toggleQuestionSelection(question.id)}
+                        aria-label={`选择题目 ${question.title}`}
+                      />
+                    </div>
                     <div className="adm-bank-ordinal">{String((paged.page - 1) * 10 + index + 1).padStart(2, "0")}</div>
                     <div className="adm-bank-row-main">
                       <button
@@ -3424,6 +3830,8 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [copyingId, setCopyingId] = useState("");
 
   const load = async () => {
     setError("");
@@ -3447,6 +3855,28 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
   useEffect(() => {
     void load();
   }, []);
+
+  const copyAssignment = async (assignment: TeacherAssignment) => {
+    setCopyingId(assignment.id);
+    setError("");
+    setNotice("");
+    try {
+      const created = await apiJson<{ id: string; title: string }>(
+        `/teacher/assignments/${assignment.id}/copy`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+      setNotice(`已复制为草稿「${created.title}」`);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setCopyingId("");
+    }
+  };
 
   const courseText = (courseId: string) => {
     const course = courses.find((item) => item.id === courseId);
@@ -3506,6 +3936,7 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
         </div>
       </section>
 
+      {notice && <Alert kind="success">{notice}</Alert>}
       {error && <Alert>{error}</Alert>}
 
       <section className="adm-surface">
@@ -3558,6 +3989,16 @@ export function ExperimentListPage({ navigate }: { navigate: Navigate }) {
                     >
                       <Icon name="edit" size={14} />
                       编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="adm-btn-text"
+                      disabled={copyingId === assignment.id}
+                      title="复制题目、满分和日程为新的草稿实验"
+                      onClick={() => void copyAssignment(assignment)}
+                    >
+                      <Icon name="file" size={14} />
+                      {copyingId === assignment.id ? "复制中…" : "复制"}
                     </button>
                   </td>
                 </tr>

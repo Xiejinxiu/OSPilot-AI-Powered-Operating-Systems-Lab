@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from "react";
 
 import { apiJson, authFetch } from "./api";
-import { SearchInput } from "./ConsoleUI";
+import { formatDateTime } from "./format";
+import { Dialog, SearchInput } from "./ConsoleUI";
 import { AppealsPanel, ExportsPanel, GradesPanel } from "./TeacherGovernance";
 
 type Course = {
@@ -49,6 +50,143 @@ export type QuestionTag = {
   code: string;
   name: string;
   questionCount?: number;
+};
+
+type ImportPreviewPackage = {
+  package: string;
+  action: "create" | "replace_draft" | "exists" | "conflict" | "error" | string;
+  question?: string;
+  version?: number;
+  title?: string;
+  maxScore?: number;
+  category?: string;
+  categoryName?: string;
+  tags?: string[];
+  sampleCount?: number;
+  validationCount?: number;
+  status?: string;
+  questionId?: string | null;
+  questionVersionId?: string | null;
+  message?: string;
+  error?: string;
+};
+
+type ImportPreview = {
+  valid: boolean;
+  packages: ImportPreviewPackage[];
+  summary: {
+    total: number;
+    create: number;
+    replaceDraft: number;
+    exists: number;
+    conflict: number;
+    error: number;
+  };
+};
+
+type CaseContent = {
+  testId: string;
+  kind: string;
+  inputKey: string | null;
+  expectedKey: string | null;
+  inputContent: string | null;
+  expectedContent: string | null;
+  readOnly: boolean;
+};
+
+type VersionDiffField = {
+  field: string;
+  before: unknown;
+  after: unknown;
+  changed: boolean;
+};
+
+type VersionDiffCaseChange = {
+  testId: string;
+  changes: { field: string; before: unknown; after: unknown }[];
+  contentDiffs: { file: string; diff: string }[];
+};
+
+type VersionDiff = {
+  questionId: string;
+  slug: string;
+  fromVersion: number;
+  toVersion: number;
+  changed: boolean;
+  fields: VersionDiffField[];
+  readme: { changed: boolean; diff: string };
+  cases: {
+    added: Record<string, unknown>[];
+    removed: Record<string, unknown>[];
+    changed: VersionDiffCaseChange[];
+    unchanged: number;
+  };
+};
+
+type PublishPreviewTarget = {
+  assignmentId: string;
+  assignmentTitle: string;
+  assignmentQuestionId: string;
+  currentAssignmentQuestionVersionId: string;
+  currentQuestionVersionId: string;
+  currentQuestionVersion: number;
+  maxScore: number;
+  totalSubmissions: number;
+  studentCount: number;
+  activeSessions: number;
+};
+
+type PublishPreview = {
+  questionId: string;
+  slug: string;
+  title: string;
+  versionId: string;
+  version: number;
+  status: string;
+  maxScore: number;
+  contentHash: string;
+  goldenPassed: boolean;
+  goldenScore: number | null;
+  targets: PublishPreviewTarget[];
+  totalAssignments: number;
+  totalSubmissions: number;
+  totalStudents: number;
+  totalActiveSessions: number;
+  willAutoRegrade: boolean;
+};
+
+const DIFF_FIELD_LABELS: Record<string, string> = {
+  title: "标题",
+  maxScore: "满分",
+  envProfile: "环境档案",
+  gdbRequired: "需要 gdb",
+  partialCredit: "部分分",
+  rubricVersion: "rubric 版本",
+  rubric: "rubric",
+  kind: "类型",
+  points: "分值",
+  layer: "层级",
+  validator: "validator",
+  config: "config",
+  inputKey: "input 路径",
+  expectedKey: "expected 路径",
+  timeoutMs: "超时(ms)",
+  dependencies: "依赖",
+};
+
+function formatDiffValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value;
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return JSON.stringify(value, null, 2);
+}
+
+const IMPORT_ACTION_LABELS: Record<string, string> = {
+  create: "新建草稿",
+  replace_draft: "覆盖草稿",
+  exists: "已存在",
+  conflict: "冲突",
+  error: "校验失败",
 };
 
 type BankCase = {
@@ -193,6 +331,30 @@ type RegradeBatch = {
   runs: RegradeRun[];
 };
 
+type RegradePreview = {
+  assignmentId: string;
+  assignmentTitle: string;
+  assignmentQuestionId: string;
+  questionTitle: string;
+  questionVersionId: string;
+  questionVersion: number;
+  maxScore: number;
+  totalSubmissions: number;
+  studentCount: number;
+  scoredSubmissions: number;
+  unscoredSubmissions: number;
+  activeRuns: number;
+  averageScore: number | null;
+  scoreDistribution: { score: number | null; count: number }[];
+  students: {
+    username: string;
+    displayName: string;
+    submissionCount: number;
+    latestScore: number | null;
+    latestStatus: string | null;
+  }[];
+};
+
 const TERMINAL_BATCH_STATES = new Set(["done", "failed", "partial_failed"]);
 
 function pad(value: number): string {
@@ -317,6 +479,8 @@ export function AssignmentCard({
   const [addVersionId, setAddVersionId] = useState("");
   const [addMaxScore, setAddMaxScore] = useState("");
   const [batchId, setBatchId] = useState("");
+  const [regradePreview, setRegradePreview] = useState<{ question: TeacherQuestion; preview: RegradePreview } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -400,13 +564,29 @@ export function AssignmentCard({
       return "草稿修改已保存（未生成重判批次）";
     });
 
-  const rerunQuestion = (question: TeacherQuestion) =>
-    runAction("rerun", async () => {
-      if (!window.confirm(`确认重跑「${question.title}」全部已接受提交？会为每条提交创建新的判分 run，成功后才替换当前成绩。`)) {
-        return null;
-      }
+  const rerunQuestion = async (question: TeacherQuestion) => {
+    setPreviewLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const preview = await apiJson<RegradePreview>(
+        `/teacher/assignments/${assignment.id}/questions/${question.assignmentQuestionId}/regrades/preview`,
+      );
+      setRegradePreview({ question, preview });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const confirmRerunQuestion = () => {
+    const target = regradePreview;
+    if (!target) return;
+    setRegradePreview(null);
+    void runAction("rerun", async () => {
       const result = await apiJson<{ regradeBatchId: string; totalSubmissions: number }>(
-        `/teacher/assignments/${assignment.id}/questions/${question.assignmentQuestionId}/regrades`,
+        `/teacher/assignments/${assignment.id}/questions/${target.question.assignmentQuestionId}/regrades`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -416,6 +596,7 @@ export function AssignmentCard({
       setBatchId(result.regradeBatchId);
       return `已创建本题重判批次（共 ${result.totalSubmissions} 条提交）`;
     });
+  };
 
   const archiveQuestion = (question: TeacherQuestion) =>
     runAction("archive", async () => {
@@ -454,6 +635,19 @@ export function AssignmentCard({
       return "实验已发布";
     });
 
+  const copyAssignment = () =>
+    runAction("copy", async () => {
+      const created = await apiJson<{ id: string; title: string }>(
+        `/teacher/assignments/${assignment.id}/copy`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+      return `已复制为草稿「${created.title}」`;
+    });
+
   const statusLabel = assignment.status === "draft" ? "草稿" : "已发布";
 
   return (
@@ -470,6 +664,15 @@ export function AssignmentCard({
           </p>
         </div>
         <div className="adm-editor-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            title="复制题目、满分和日程为新的草稿实验"
+            onClick={() => void copyAssignment()}
+          >
+            复制为草稿
+          </button>
           {assignment.status === "draft" && (
             <button disabled={busy || assignment.questions.length === 0} onClick={() => void publish()}>
               发布实验
@@ -556,11 +759,11 @@ export function AssignmentCard({
                           </button>
                           <button
                             className="secondary"
-                            disabled={busy}
-                            title="对本题当前版本的全部已接受提交重新判分"
+                            disabled={busy || previewLoading}
+                            title="对本题当前版本的全部已接受提交重新判分（先预览影响范围）"
                             onClick={() => void rerunQuestion(question)}
                           >
-                            重跑本题
+                            {previewLoading ? "加载预览…" : "重跑本题"}
                           </button>
                         </div>
                       </div>
@@ -570,6 +773,89 @@ export function AssignmentCard({
               </div>
             )}
           </section>
+
+          {regradePreview && (
+            <Dialog
+              open={Boolean(regradePreview)}
+              title="重判影响预览"
+              onClose={() => setRegradePreview(null)}
+              width={640}
+              footer={
+                <>
+                  <button type="button" className="secondary" onClick={() => setRegradePreview(null)}>
+                    取消
+                  </button>
+                  <button type="button" disabled={busy} onClick={confirmRerunQuestion}>
+                    {busy ? "提交中…" : "确认重跑"}
+                  </button>
+                </>
+              }
+            >
+              <div className="regrade-preview">
+                <div className="regrade-preview-title">
+                  {regradePreview.question.title}
+                  <span className="adm-subtle"> · 题包 v{regradePreview.preview.questionVersion}</span>
+                </div>
+                <div className="regrade-preview-stats">
+                  <div>
+                    <span>影响提交</span>
+                    <strong>{regradePreview.preview.totalSubmissions}</strong>
+                  </div>
+                  <div>
+                    <span>涉及学生</span>
+                    <strong>{regradePreview.preview.studentCount}</strong>
+                  </div>
+                  <div>
+                    <span>已出分</span>
+                    <strong>{regradePreview.preview.scoredSubmissions}</strong>
+                  </div>
+                  <div>
+                    <span>未出分</span>
+                    <strong>{regradePreview.preview.unscoredSubmissions}</strong>
+                  </div>
+                  <div>
+                    <span>平均分</span>
+                    <strong>
+                      {regradePreview.preview.averageScore ?? "—"}
+                      {regradePreview.preview.averageScore !== null ? ` / ${regradePreview.preview.maxScore}` : ""}
+                    </strong>
+                  </div>
+                </div>
+                <div className="regrade-preview-section-title">当前分数分布</div>
+                {regradePreview.preview.scoreDistribution.length === 0 ? (
+                  <div className="adm-subtle">暂无已接受提交，重跑不会创建判分任务。</div>
+                ) : (
+                  <div className="regrade-preview-dist">
+                    {regradePreview.preview.scoreDistribution.map((item, index) => {
+                      const maxCount = Math.max(
+                        1,
+                        ...regradePreview.preview.scoreDistribution.map((row) => row.count),
+                      );
+                      return (
+                        <div className="regrade-preview-distrow" key={`${item.score ?? "none"}-${index}`}>
+                          <span className="regrade-preview-score">
+                            {item.score === null ? "未评分" : `${item.score} / ${regradePreview.preview.maxScore}`}
+                          </span>
+                          <div className="regrade-preview-bar">
+                            <i style={{ width: `${Math.max(4, (item.count / maxCount) * 100)}%` }} />
+                          </div>
+                          <span className="regrade-preview-count">{item.count} 条</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {regradePreview.preview.activeRuns > 0 && (
+                  <div className="regrade-preview-warn">
+                    本题当前还有 {regradePreview.preview.activeRuns} 个排队/运行中的判分任务，重跑会在其后加入新任务。
+                  </div>
+                )}
+                <p className="adm-subtle regrade-preview-note">
+                  确认后会为每条已接受提交创建新的判分 run；只有新 run 成功后才会替换当前成绩，失败时保留旧成绩并可重试。
+                </p>
+              </div>
+            </Dialog>
+          )}
 
           {batchId && (
             <section className="adm-surface">
@@ -782,6 +1068,8 @@ export function QuestionBankPanel({
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [replaceDraft, setReplaceDraft] = useState(false);
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [caseSaving, setCaseSaving] = useState(false);
   const [versionBusy, setVersionBusy] = useState("");
   const [caseDetail, setCaseDetail] = useState<(BankVersionDetail & { questionId: string }) | null>(null);
@@ -792,6 +1080,29 @@ export function QuestionBankPanel({
   const [draftSaving, setDraftSaving] = useState(false);
   const [caseForm, setCaseForm] = useState<CaseForm | null>(null);
   const [caseEditTarget, setCaseEditTarget] = useState<string | null>(null);
+  const [caseContent, setCaseContent] = useState<{
+    testId: string;
+    inputContent: string | null;
+    expectedContent: string | null;
+  } | null>(null);
+  const [caseViewer, setCaseViewer] = useState<CaseContent | null>(null);
+  const [caseViewerLoading, setCaseViewerLoading] = useState(false);
+  const [diffState, setDiffState] = useState<{
+    question: BankQuestion;
+    fromVersion: number;
+    toVersion: number;
+    data: VersionDiff | null;
+    loading: boolean;
+    error: string;
+  } | null>(null);
+  const [publishPreview, setPublishPreview] = useState<{
+    question: BankQuestion;
+    version: BankVersion;
+    preview: PublishPreview | null;
+    apply: boolean;
+    loading: boolean;
+    error: string;
+  } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -812,15 +1123,53 @@ export function QuestionBankPanel({
     setRubricText(JSON.stringify(detail.rubric ?? {}, null, 2));
     setCaseForm(null);
     setCaseEditTarget(null);
+    setCaseContent(null);
   };
 
   const patchDetail = (patch: Partial<BankVersionDetail>) => {
     setCaseDetail((previous) => (previous ? { ...previous, ...patch } : previous));
   };
 
+  const previewImport = async () => {
+    if (!file) {
+      setError("请选择题目包 zip 文件");
+      return;
+    }
+    setPreviewBusy(true);
+    setError("");
+    setNotice("");
+    setImportPreview(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("replaceDraft", replaceDraft ? "true" : "false");
+      const response = await authFetch("/questions/import/preview", { method: "POST", body: form });
+      if (!response.ok) throw new Error(await responseError(response));
+      const body = (await response.json()) as ImportPreview;
+      setImportPreview(body);
+      if (body.valid) {
+        setNotice(
+          `预览完成：共 ${body.summary.total} 个题包，新建 ${body.summary.create}，覆盖草稿 ${body.summary.replaceDraft}，已存在 ${body.summary.exists}；确认后可导入`,
+        );
+      } else {
+        setError(
+          `预览发现问题：冲突 ${body.summary.conflict}，校验失败 ${body.summary.error}，请先处理后再导入`,
+        );
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
   const importQuestions = async () => {
     if (!file) {
       setError("请选择题目包 zip 文件");
+      return;
+    }
+    if (importPreview && !importPreview.valid) {
+      setError("预览存在问题，请先处理后再导入");
       return;
     }
     setBusy(true);
@@ -841,6 +1190,7 @@ export function QuestionBankPanel({
         .join("，");
       setNotice(`导入完成：${summary}`);
       setFile(null);
+      setImportPreview(null);
       await onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -849,20 +1199,35 @@ export function QuestionBankPanel({
     }
   };
 
-  const changeVersionStatus = async (questionId: string, version: number, action: "publish" | "archive") => {
+  const changeVersionStatus = async (
+    questionId: string,
+    version: number,
+    action: "publish" | "archive",
+    applyToPublishedAssignments = true,
+  ) => {
     setVersionBusy(`${questionId}:${version}`);
     setError("");
     setNotice("");
     try {
       const response = await apiJson<{
         appliedAssignments?: { assignmentId: string; regradeBatchId: string | null; totalSubmissions?: number }[];
-      }>(`/teacher/questions/${questionId}/versions/${version}/${action}`, { method: "POST" });
+      }>(`/teacher/questions/${questionId}/versions/${version}/${action}`, {
+        method: "POST",
+        ...(action === "publish"
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ applyToPublishedAssignments }),
+            }
+          : {}),
+      });
       const applied = response?.appliedAssignments ?? [];
       if (action === "publish") {
         setNotice(
           applied.length > 0
             ? `v${version} 已发布，并已应用到 ${applied.length} 个已发布实验，自动重判批次已创建（共 ${applied.reduce((sum, item) => sum + (item.totalSubmissions ?? 0), 0)} 条提交）`
-            : `v${version} 已发布`,
+            : applyToPublishedAssignments
+              ? `v${version} 已发布`
+              : `v${version} 已发布（未应用到已发布实验）`,
         );
       } else {
         setNotice(`v${version} 已归档`);
@@ -873,6 +1238,45 @@ export function QuestionBankPanel({
     } finally {
       setVersionBusy("");
     }
+  };
+
+  const openPublishPreview = async (question: BankQuestion, version: BankVersion) => {
+    setPublishPreview({
+      question,
+      version,
+      preview: null,
+      apply: true,
+      loading: true,
+      error: "",
+    });
+    try {
+      const preview = await apiJson<PublishPreview>(
+        `/teacher/questions/${question.id}/versions/${version.version}/publish-preview`,
+      );
+      setPublishPreview((previous) =>
+        previous && previous.question.id === question.id && previous.version.version === version.version
+          ? { ...previous, preview, apply: true, loading: false, error: "" }
+          : previous,
+      );
+    } catch (e) {
+      setPublishPreview((previous) =>
+        previous && previous.question.id === question.id && previous.version.version === version.version
+          ? { ...previous, loading: false, error: e instanceof Error ? e.message : String(e) }
+          : previous,
+      );
+    }
+  };
+
+  const confirmPublishVersion = () => {
+    const target = publishPreview;
+    if (!target || !target.preview) return;
+    setPublishPreview(null);
+    void changeVersionStatus(
+      target.question.id,
+      target.version.version,
+      "publish",
+      target.apply,
+    );
   };
 
   const loadCases = async (questionId: string, version: number) => {
@@ -1061,8 +1465,12 @@ export function QuestionBankPanel({
     setCaseForm(emptyCaseForm());
   };
 
-  const openEditCase = (item: BankCase) => {
+  const openEditCase = async (item: BankCase) => {
+    if (!caseDetail) return;
+    const questionId = caseDetail.questionId;
+    const version = caseDetail.version;
     setCaseEditTarget(item.testId);
+    setCaseContent(null);
     setCaseForm({
       testId: item.testId,
       kind: item.kind,
@@ -1077,6 +1485,76 @@ export function QuestionBankPanel({
       inputContent: "",
       expectedContent: "",
     });
+    try {
+      const content = await apiJson<CaseContent>(
+        `/teacher/questions/${questionId}/versions/${version}/cases/${encodeURIComponent(item.testId)}/content`,
+      );
+      setCaseContent({
+        testId: item.testId,
+        inputContent: content.inputContent,
+        expectedContent: content.expectedContent,
+      });
+      setCaseForm((previous) =>
+        previous && previous.testId === item.testId
+          ? {
+              ...previous,
+              inputContent: content.inputContent ?? "",
+              expectedContent: content.expectedContent ?? "",
+            }
+          : previous,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const openCaseViewer = async (item: BankCase) => {
+    if (!caseDetail) return;
+    setCaseViewerLoading(true);
+    setError("");
+    try {
+      const content = await apiJson<CaseContent>(
+        `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases/${encodeURIComponent(item.testId)}/content`,
+      );
+      setCaseViewer(content);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCaseViewerLoading(false);
+    }
+  };
+
+  const loadVersionDiff = async (question: BankQuestion, fromVersion: number, toVersion: number) => {
+    setDiffState({
+      question,
+      fromVersion,
+      toVersion,
+      data: null,
+      loading: true,
+      error: "",
+    });
+    try {
+      const data = await apiJson<VersionDiff>(
+        `/teacher/questions/${question.id}/version-diff?fromVersion=${fromVersion}&toVersion=${toVersion}`,
+      );
+      setDiffState((previous) =>
+        previous && previous.question.id === question.id
+          ? { ...previous, data, loading: false, error: "" }
+          : previous,
+      );
+    } catch (e) {
+      setDiffState((previous) =>
+        previous && previous.question.id === question.id
+          ? { ...previous, loading: false, error: e instanceof Error ? e.message : String(e) }
+          : previous,
+      );
+    }
+  };
+
+  const openVersionDiff = (question: BankQuestion) => {
+    const sorted = [...question.versions].sort((a, b) => a.version - b.version);
+    if (sorted.length < 2) return;
+    void loadVersionDiff(question, sorted[0].version, sorted[sorted.length - 1].version);
   };
 
   const saveCase = async () => {
@@ -1105,8 +1583,16 @@ export function QuestionBankPanel({
       };
       if (caseForm.input.trim()) payload.input = caseForm.input.trim();
       if (caseForm.expected.trim()) payload.expected = caseForm.expected.trim();
-      if (caseForm.inputContent) payload.inputContent = caseForm.inputContent;
-      if (caseForm.expectedContent) payload.expectedContent = caseForm.expectedContent;
+      const existingHasInput =
+        Boolean(caseEditTarget) &&
+        caseContent?.testId === caseEditTarget &&
+        caseContent.inputContent !== null;
+      const existingHasExpected =
+        Boolean(caseEditTarget) &&
+        caseContent?.testId === caseEditTarget &&
+        caseContent.expectedContent !== null;
+      if (caseForm.inputContent !== "" || existingHasInput) payload.inputContent = caseForm.inputContent;
+      if (caseForm.expectedContent !== "" || existingHasExpected) payload.expectedContent = caseForm.expectedContent;
       const detail = await apiJson<BankVersionDetail>(
         caseEditTarget
           ? `/teacher/questions/${caseDetail.questionId}/versions/${caseDetail.version}/cases/${encodeURIComponent(caseEditTarget)}`
@@ -1118,6 +1604,7 @@ export function QuestionBankPanel({
         },
       );
       applyDetail(detail, caseDetail.questionId);
+      setCaseContent(null);
       setNotice(caseEditTarget ? `用例 ${caseForm.testId} 已更新` : `用例 ${caseForm.testId} 已创建`);
       await onRefresh();
     } catch (e) {
@@ -1208,21 +1695,78 @@ export function QuestionBankPanel({
             <input
               type="file"
               accept=".zip,application/zip"
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+                setImportPreview(null);
+                setError("");
+                setNotice("");
+              }}
             />
           </label>
           <label className="import-check" title="仅允许覆盖同 id/version 的草稿版本；已发布版本不可覆盖">
             <input
               type="checkbox"
               checked={replaceDraft}
-              onChange={(event) => setReplaceDraft(event.target.checked)}
+              onChange={(event) => {
+                setReplaceDraft(event.target.checked);
+                setImportPreview(null);
+              }}
             />
             覆盖同版本草稿
           </label>
-          <button type="button" disabled={busy || !file} onClick={() => void importQuestions()}>
-            {busy ? "导入中…" : "导入题目包"}
+          <button type="button" className="secondary" disabled={busy || previewBusy || !file} onClick={() => void previewImport()}>
+            {previewBusy ? "预览中…" : "预览导入"}
+          </button>
+          <button
+            type="button"
+            disabled={busy || previewBusy || !file || !importPreview || !importPreview.valid}
+            onClick={() => void importQuestions()}
+          >
+            {busy ? "导入中…" : "确认导入"}
           </button>
         </div>
+        {importPreview && (
+          <div className={`import-preview${importPreview.valid ? "" : " invalid"}`}>
+            <div className="import-preview-summary">
+              <strong>导入预览</strong>
+              <span>共 {importPreview.summary.total} 个题包</span>
+              <span className="import-preview-pill create">新建 {importPreview.summary.create}</span>
+              <span className="import-preview-pill replace">覆盖草稿 {importPreview.summary.replaceDraft}</span>
+              <span className="import-preview-pill exists">已存在 {importPreview.summary.exists}</span>
+              {(importPreview.summary.conflict > 0 || importPreview.summary.error > 0) && (
+                <span className="import-preview-pill bad">
+                  问题 {importPreview.summary.conflict + importPreview.summary.error}
+                </span>
+              )}
+              <span className={importPreview.valid ? "import-preview-ok" : "import-preview-bad"}>
+                {importPreview.valid ? "校验通过，可确认导入" : "存在问题，请修正后再导入"}
+              </span>
+            </div>
+            <div className="import-preview-list">
+              {importPreview.packages.map((pkg, index) => (
+                <div
+                  key={`${pkg.package}-${pkg.question ?? index}`}
+                  className={`import-preview-row import-preview-${pkg.action}`}
+                >
+                  <span className="import-preview-badge">{IMPORT_ACTION_LABELS[pkg.action] ?? pkg.action}</span>
+                  <div className="import-preview-main">
+                    <strong>{pkg.title ?? pkg.package}</strong>
+                    <div className="adm-subtle">
+                      {pkg.question
+                        ? `${pkg.question} v${pkg.version} · 满分 ${pkg.maxScore} · ${pkg.categoryName ?? pkg.category ?? "未分类"} · 样例 ${pkg.sampleCount ?? 0} · 验证 ${pkg.validationCount ?? 0}`
+                        : pkg.package}
+                      {(pkg.tags ?? []).length > 0
+                        ? ` · 标签 ${(pkg.tags ?? []).map((tag) => `#${tag}`).join(" ")}`
+                        : ""}
+                    </div>
+                    {pkg.message && !pkg.error && <div className="import-preview-msg">{pkg.message}</div>}
+                    {pkg.error && <div className="import-preview-error">{pkg.error}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="import-note">
           已发布版本只读；要修改题面或用例，请先新建草稿版本。草稿必须先通过校验，并运行 golden-run 取得参考解满分后才能发布。
         </p>
@@ -1278,6 +1822,15 @@ export function QuestionBankPanel({
                 tags={allTags}
                 onRefresh={onRefresh}
               />
+              {question.versions.length >= 2 && (
+                <button
+                  type="button"
+                  className="secondary adm-btn-small"
+                  onClick={() => openVersionDiff(question)}
+                >
+                  版本对比
+                </button>
+              )}
               <button
                 type="button"
                 className="secondary adm-btn-small"
@@ -1353,7 +1906,7 @@ export function QuestionBankPanel({
                               className="adm-btn-small"
                               disabled={busyVersion || (version.goldenStatus ?? "not_run") !== "passed"}
                               title={(version.goldenStatus ?? "not_run") === "passed" ? "发布" : "先运行 golden-run 并取得满分"}
-                              onClick={() => void changeVersionStatus(question.id, version.version, "publish")}
+                              onClick={() => void openPublishPreview(question, version)}
                             >
                               发布
                             </button>
@@ -1613,9 +2166,15 @@ export function QuestionBankPanel({
                         <td>{item.expectedKey ?? "—"}</td>
                         <td>{(item.dependencies ?? []).join(", ") || "—"}</td>
                         <td>
-                          {caseDetail.status === "draft" && (
+                          {caseDetail.status === "draft" ? (
                             <div className="qedit-case-actions">
-                              <button type="button" className="secondary adm-btn-small" onClick={() => openEditCase(item)}>编辑</button>
+                              <button
+                                type="button"
+                                className="secondary adm-btn-small"
+                                onClick={() => void openEditCase(item)}
+                              >
+                                编辑
+                              </button>
                               <button
                                 type="button"
                                 className="adm-btn-danger-text adm-btn-small"
@@ -1623,6 +2182,17 @@ export function QuestionBankPanel({
                                 onClick={() => void deleteCase(item.testId)}
                               >
                                 删除
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="qedit-case-actions">
+                              <button
+                                type="button"
+                                className="secondary adm-btn-small"
+                                disabled={caseViewerLoading}
+                                onClick={() => void openCaseViewer(item)}
+                              >
+                                查看内容
                               </button>
                             </div>
                           )}
@@ -1744,6 +2314,7 @@ export function QuestionBankPanel({
                         onClick={() => {
                           setCaseForm(null);
                           setCaseEditTarget(null);
+                          setCaseContent(null);
                         }}
                       >
                         取消
@@ -1761,6 +2332,281 @@ export function QuestionBankPanel({
           )}
         </div>
       ))}
+
+      {publishPreview && (
+        <Dialog
+          open={Boolean(publishPreview)}
+          title={`发布确认 · v${publishPreview.version.version}`}
+          onClose={() => setPublishPreview(null)}
+          width={700}
+          footer={
+            <>
+              <button type="button" className="secondary" onClick={() => setPublishPreview(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={publishPreview.loading || !publishPreview.preview || !publishPreview.preview.goldenPassed}
+                onClick={confirmPublishVersion}
+              >
+                确认发布
+              </button>
+            </>
+          }
+        >
+          <div className="publish-preview">
+            {publishPreview.loading && <div className="adm-subtle">正在分析发布影响…</div>}
+            {publishPreview.error && <div className="error">{publishPreview.error}</div>}
+            {publishPreview.preview && (
+              <>
+                <div className="publish-preview-head">
+                  <strong>{publishPreview.preview.title}</strong>
+                  <span className="adm-subtle">
+                    {publishPreview.preview.slug} · v{publishPreview.preview.version} · 满分 {publishPreview.preview.maxScore}
+                  </span>
+                </div>
+                <div className="publish-preview-status">
+                  {publishPreview.preview.goldenPassed ? (
+                    <span className="publish-preview-ok">
+                      ✓ golden-run 通过（{publishPreview.preview.goldenScore ?? "—"} / {publishPreview.preview.maxScore}）
+                    </span>
+                  ) : (
+                    <span className="publish-preview-warn">golden-run 未通过或内容已变化，需重新运行后发布</span>
+                  )}
+                </div>
+                {publishPreview.preview.targets.length === 0 ? (
+                  <div className="publish-preview-empty">
+                    当前没有已发布实验引用该题的旧版本；本次发布只更新题库，不会触发自动重判。
+                  </div>
+                ) : (
+                  <>
+                    <div className="publish-preview-summary">
+                      <div><span>影响实验</span><strong>{publishPreview.preview.totalAssignments}</strong></div>
+                      <div><span>影响提交</span><strong>{publishPreview.preview.totalSubmissions}</strong></div>
+                      <div><span>涉及学生</span><strong>{publishPreview.preview.totalStudents}</strong></div>
+                      <div><span>活跃会话</span><strong>{publishPreview.preview.totalActiveSessions}</strong></div>
+                    </div>
+                    <div className="publish-preview-section-title">将受影响的已发布实验</div>
+                    <div className="publish-preview-targets">
+                      {publishPreview.preview.targets.map((target) => (
+                        <div key={target.assignmentQuestionId} className="publish-preview-target">
+                          <div>
+                            <strong>{target.assignmentTitle}</strong>
+                            <span className="adm-subtle">
+                              v{target.currentQuestionVersion} → v{publishPreview.preview?.version} · 实验题满分 {target.maxScore}
+                            </span>
+                          </div>
+                          <div className="publish-preview-target-meta">
+                            <span>{target.totalSubmissions} 条提交</span>
+                            <span>{target.studentCount} 名学生</span>
+                            {target.activeSessions > 0 && <span>{target.activeSessions} 个活跃会话将被停止</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <label className="publish-preview-option">
+                      <input
+                        type="checkbox"
+                        checked={publishPreview.apply}
+                        onChange={(event) =>
+                          setPublishPreview((previous) =>
+                            previous ? { ...previous, apply: event.target.checked } : previous,
+                          )
+                        }
+                      />
+                      <span>
+                        同时应用到已发布实验并自动重判全部已接受提交
+                        <small>
+                          取消勾选后只发布新版本到题库，已发布实验保持当前题目版本，不会创建重判批次。
+                        </small>
+                      </span>
+                    </label>
+                  </>
+                )}
+                <p className="adm-subtle publish-preview-note">
+                  发布后版本内容不可再修改；如需要后续调整，请从该版本创建新的草稿版本。
+                </p>
+              </>
+            )}
+          </div>
+        </Dialog>
+      )}
+
+      {caseViewer && (
+        <Dialog
+          open={Boolean(caseViewer)}
+          title={`用例内容 · ${caseViewer.testId}`}
+          onClose={() => setCaseViewer(null)}
+          width={760}
+        >
+          <div className="qedit-case-viewer">
+            <div className="adm-subtle">
+              {caseViewer.kind} · input: {caseViewer.inputKey ?? "—"} · expected: {caseViewer.expectedKey ?? "—"}
+            </div>
+            <div className="qdiff-section">
+              <h4>input 文件内容</h4>
+              <pre className="qdiff-pre">{caseViewer.inputContent ?? "（无 input 文件）"}</pre>
+            </div>
+            <div className="qdiff-section">
+              <h4>expected 文件内容</h4>
+              <pre className="qdiff-pre">{caseViewer.expectedContent ?? "（无 expected 文件）"}</pre>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {diffState && (
+        <Dialog
+          open={Boolean(diffState)}
+          title={`版本对比 · ${diffState.question.title}`}
+          onClose={() => setDiffState(null)}
+          width={860}
+        >
+          <div className="qdiff">
+            <div className="qdiff-controls">
+              <label>
+                <span>从版本</span>
+                <select
+                  value={diffState.fromVersion}
+                  onChange={(event) =>
+                    setDiffState((previous) =>
+                      previous ? { ...previous, fromVersion: Number(event.target.value) } : previous,
+                    )
+                  }
+                >
+                  {[...diffState.question.versions]
+                    .sort((a, b) => a.version - b.version)
+                    .map((version) => (
+                      <option key={version.id} value={version.version}>
+                        v{version.version}（{version.status}）
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                <span>到版本</span>
+                <select
+                  value={diffState.toVersion}
+                  onChange={(event) =>
+                    setDiffState((previous) =>
+                      previous ? { ...previous, toVersion: Number(event.target.value) } : previous,
+                    )
+                  }
+                >
+                  {[...diffState.question.versions]
+                    .sort((a, b) => a.version - b.version)
+                    .map((version) => (
+                      <option key={version.id} value={version.version}>
+                        v{version.version}（{version.status}）
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={diffState.loading}
+                onClick={() => void loadVersionDiff(diffState.question, diffState.fromVersion, diffState.toVersion)}
+              >
+                {diffState.loading ? "对比中…" : "开始对比"}
+              </button>
+            </div>
+            {diffState.error && <div className="error">{diffState.error}</div>}
+            {diffState.loading && <div className="adm-subtle">正在计算版本差异…</div>}
+            {diffState.data && !diffState.data.changed && (
+              <div className="adm-subtle">v{diffState.fromVersion} 与 v{diffState.toVersion} 内容一致。</div>
+            )}
+            {diffState.data && diffState.data.changed && (
+              <div className="qdiff-results">
+                {diffState.data.fields.some((item) => item.changed) && (
+                  <div className="qdiff-section">
+                    <h4>基础信息</h4>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>字段</th>
+                          <th>v{diffState.data.fromVersion}</th>
+                          <th>v{diffState.data.toVersion}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {diffState.data.fields
+                          .filter((item) => item.changed)
+                          .map((item) => (
+                            <tr key={item.field}>
+                              <td>{DIFF_FIELD_LABELS[item.field] ?? item.field}</td>
+                              <td><pre className="qdiff-inline-pre">{formatDiffValue(item.before)}</pre></td>
+                              <td><pre className="qdiff-inline-pre">{formatDiffValue(item.after)}</pre></td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {diffState.data.readme.changed && (
+                  <div className="qdiff-section">
+                    <h4>题面 README.md</h4>
+                    <pre className="qdiff-pre">{diffState.data.readme.diff || "（无文本差异）"}</pre>
+                  </div>
+                )}
+                {(diffState.data.cases.added.length > 0 ||
+                  diffState.data.cases.removed.length > 0 ||
+                  diffState.data.cases.changed.length > 0) && (
+                  <div className="qdiff-section">
+                    <h4>测试用例</h4>
+                    {diffState.data.cases.added.length > 0 && (
+                      <div className="qdiff-case-group">
+                        <strong>新增用例（{diffState.data.cases.added.length}）</strong>
+                        {diffState.data.cases.added.map((item) => (
+                          <div key={`added-${String(item.testId)}`} className="qdiff-case-line">
+                            + {String(item.testId)} · {String(item.kind ?? "validation")} · {String(item.points ?? 0)} 分 · {String(item.layer ?? "L0")} · {String(item.validator ?? "stdout")}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {diffState.data.cases.removed.length > 0 && (
+                      <div className="qdiff-case-group">
+                        <strong>删除用例（{diffState.data.cases.removed.length}）</strong>
+                        {diffState.data.cases.removed.map((item) => (
+                          <div key={`removed-${String(item.testId)}`} className="qdiff-case-line">
+                            - {String(item.testId)} · {String(item.kind ?? "validation")} · {String(item.points ?? 0)} 分 · {String(item.layer ?? "L0")} · {String(item.validator ?? "stdout")}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {diffState.data.cases.changed.length > 0 && (
+                      <div className="qdiff-case-group">
+                        <strong>修改用例（{diffState.data.cases.changed.length}）</strong>
+                        {diffState.data.cases.changed.map((item) => (
+                          <div key={`changed-${item.testId}`} className="qdiff-changed-case">
+                            <div className="qdiff-case-name">{item.testId}</div>
+                            {item.changes.map((change) => (
+                              <div key={change.field} className="qdiff-change-line">
+                                <span>{DIFF_FIELD_LABELS[change.field] ?? change.field}</span>
+                                <code>{formatDiffValue(change.before)}</code>
+                                <span>→</span>
+                                <code>{formatDiffValue(change.after)}</code>
+                              </div>
+                            ))}
+                            {item.contentDiffs.map((contentDiff) => (
+                              <div key={contentDiff.file} className="qdiff-content-diff">
+                                <div className="adm-subtle">{contentDiff.file} 文件差异</div>
+                                <pre className="qdiff-pre">{contentDiff.diff || "（内容已变化）"}</pre>
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="adm-subtle">
+                      未变化用例 {diffState.data.cases.unchanged} 个
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }
@@ -1922,9 +2768,7 @@ export function SubmissionsPanel({
                       </td>
                       <td className="adm-mono">{item.attemptNo}</td>
                       <td>
-                        {item.createdAt
-                          ? new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })
-                          : "—"}
+                        {formatDateTime(item.createdAt)}
                       </td>
                       <td>
                         {item.run?.tests && item.run.tests.length > 0 ? (

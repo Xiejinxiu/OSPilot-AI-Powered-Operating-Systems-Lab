@@ -466,6 +466,16 @@ def test_update_draft_assignment_question_keeps_in_place_aqv_without_regrade_rea
         assignment.status = "draft"
         db.commit()
     qv2_id = _add_question_version(pg_env, base, status="published")
+    with pg_env.Session() as db:
+        before_session = db.get(m.LabSession, base.session_id)
+        before_status = before_session.status
+        before_updated_at = before_session.updated_at
+        before_ticket_hash = before_session.terminal_ticket_hash
+        before_ticket_expires_at = before_session.terminal_ticket_expires_at
+        before_ticket_consumed_at = before_session.terminal_ticket_consumed_at
+        assert before_status == "ready"
+        assert before_ticket_hash is not None
+        assert db.get(m.Assignment, base.assignment_id).status == "draft"
 
     client = TestClient(pg_env.app)
     try:
@@ -487,7 +497,7 @@ def test_update_draft_assignment_question_keeps_in_place_aqv_without_regrade_rea
     assert body["regradeBatchId"] is None
     assert body["regradeStatus"] == "not_applicable"
     assert body["totalSubmissions"] == 0
-    assert body["invalidatedSessions"] == 1
+    assert body["invalidatedSessions"] == 0
 
     with pg_env.Session() as db:
         aq = db.get(m.AssignmentQuestion, base.assignment_question_id)
@@ -515,15 +525,19 @@ def test_update_draft_assignment_question_keeps_in_place_aqv_without_regrade_rea
         )
         assert db.query(m.GradeRun).filter(m.GradeRun.kind == "auto_regrade").count() == 0
         session = db.get(m.LabSession, base.session_id)
-        assert session.status == "stopped"
-        assert session.terminal_ticket_hash is None
+        assert session.status == before_status
+        assert session.updated_at == before_updated_at
+        assert session.terminal_ticket_hash == before_ticket_hash
+        assert session.terminal_ticket_expires_at == before_ticket_expires_at
+        assert session.terminal_ticket_consumed_at == before_ticket_consumed_at
+        assert db.get(m.Assignment, base.assignment_id).status == "draft"
         audit_row = (
             db.query(m.AuditLog)
             .filter(m.AuditLog.action == "assignment_question.update")
             .one()
         )
         assert audit_row.after_summary["trigger"] == "draft_edit"
-        assert audit_row.after_summary["invalidatedSessions"] == 1
+        assert audit_row.after_summary["invalidatedSessions"] == 0
 
 
 def test_update_assignment_question_rolls_back_cascade_when_audit_fails_real_postgres(

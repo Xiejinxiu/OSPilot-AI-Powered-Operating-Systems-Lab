@@ -141,4 +141,20 @@ def test_m05_draft_branch_never_calls_published_cascade_helper():
     assert "create_assignment_question_version" not in calls
     assert "AssignmentQuestionVersion" not in calls
     assert "enqueue_auto_regrade" not in calls
-    assert "invalidate_question_sessions" in calls
+    assert "invalidate_question_sessions" not in calls
+
+    tree = ast.parse(textwrap.dedent(source))
+    helper_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id == "create_assignment_question_version")
+            or (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "create_assignment_question_version"
+            )
+        )
+    ]
+    assert helper_calls
+    assert all(call.lineno > draft.end_lineno for call in helper_calls)

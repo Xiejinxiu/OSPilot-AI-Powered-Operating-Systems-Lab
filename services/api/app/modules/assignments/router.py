@@ -500,7 +500,6 @@ def update_assignment_question(
         current.rubric_version = new_qv.rubric_version
         current.status = "draft"
         current.published_at = None
-        invalidated = invalidate_question_sessions(db, aq.id, now)
         audit(
             db,
             user.id,
@@ -514,7 +513,7 @@ def update_assignment_question(
                 "maxScore": new_max_score,
                 "version": current.version,
                 "trigger": "draft_edit",
-                "invalidatedSessions": invalidated,
+                "invalidatedSessions": 0,
             },
         )
         db.commit()
@@ -527,7 +526,7 @@ def update_assignment_question(
             "regradeBatchId": None,
             "regradeStatus": "not_applicable",
             "totalSubmissions": 0,
-            "invalidatedSessions": invalidated,
+            "invalidatedSessions": 0,
         }
     trigger = "question_change" if new_qv.id != current_qv.id else "max_score_change"
     new_aqv, invalidated, batch = create_assignment_question_version(

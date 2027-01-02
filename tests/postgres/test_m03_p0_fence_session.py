@@ -19,6 +19,7 @@ for _path in (API_DIR, PG_DIR):
         sys.path.insert(0, str(_path))
 
 import app.models as models  # noqa: E402
+import app.modules.sessions.fence_service as fence_service  # noqa: E402
 import app.modules.sessions.service as sessions_service  # noqa: E402
 import app.services.node_scheduler as node_scheduler  # noqa: E402
 from m03_support import (  # noqa: E402
@@ -81,7 +82,7 @@ def test_t04_fence_races_new_session_creation_toctou(env, monkeypatch):
 
     monkeypatch.setattr(sessions_service, "create_sandbox", blocking_create)
     monkeypatch.setattr(
-        node_scheduler,
+        fence_service,
         "stop_sandbox",
         lambda *args, **kwargs: {"status": "stopped"},
     )
@@ -153,7 +154,7 @@ def test_t05_fence_races_stopped_session_resume(env, monkeypatch):
     monkeypatch.setattr(sessions_service, "delete_sandbox", blocking_delete)
     stop_calls = []
     monkeypatch.setattr(
-        node_scheduler,
+        fence_service,
         "stop_sandbox",
         lambda session_id, node_id="A": stop_calls.append((str(session_id), node_id)) or {"status": "stopped"},
     )

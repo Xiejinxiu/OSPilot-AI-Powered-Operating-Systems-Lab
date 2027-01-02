@@ -1,7 +1,7 @@
 """M03 Phase 2B-1: Fence/Worker generation and final-commit safety tests.
 
 Real PostgreSQL 16 + real Worker claim/process/fence code.  Only Agent HTTP
-(worker.grade_run, node_scheduler.stop_sandbox) is stubbed.  Ordering is
+(worker.grade_run, fence_service.stop_sandbox) is stubbed.  Ordering is
 controlled by threading Events, CommitGate and PostgreSQL row locks - never
 by sleeping to guess a race.
 """
@@ -23,6 +23,7 @@ for _path in (API_DIR, PG_DIR):
         sys.path.insert(0, str(_path))
 
 import app.models as models  # noqa: E402
+import app.modules.sessions.fence_service as fence_service  # noqa: E402
 import app.services.node_scheduler as node_scheduler  # noqa: E402
 import app.worker as worker  # noqa: E402
 from m03_support import (  # noqa: E402
@@ -54,7 +55,7 @@ def _patch_worker(monkeypatch, env):
     monkeypatch.setattr(worker, "SessionLocal", factory)
     monkeypatch.setattr(worker, "WORKER_NODE", "A")
     monkeypatch.setattr(
-        node_scheduler,
+        fence_service,
         "stop_sandbox",
         lambda *args, **kwargs: {"status": "stopped"},
     )

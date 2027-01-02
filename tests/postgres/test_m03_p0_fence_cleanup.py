@@ -23,6 +23,7 @@ for _path in (API_DIR, PG_DIR):
         sys.path.insert(0, str(_path))
 
 import app.models as models  # noqa: E402
+import app.modules.sessions.fence_service as fence_service  # noqa: E402
 import app.services.node_scheduler as node_scheduler  # noqa: E402
 import app.worker as worker  # noqa: E402
 from m03_support import create_learning_base  # noqa: E402
@@ -86,7 +87,7 @@ def test_t06_agent_stop_failure_fence_marks_db_cleaned_but_container_survives(
             raise HTTPException(status_code=500, detail="simulated Agent 500")
         raise ConnectionResetError("simulated Agent network reset")
 
-    monkeypatch.setattr(node_scheduler, "stop_sandbox", failing_stop)
+    monkeypatch.setattr(fence_service, "stop_sandbox", failing_stop)
 
     result = _fence(env, base, reason="T-06 stop failure " + failure_kind)
     assert result["fenced"] is True
@@ -142,6 +143,7 @@ def test_t07_fence_commit_then_api_exit_has_no_cleanup_recovery(env, monkeypatch
 
         sys.path.insert(0, {str(API_DIR)!r})
         import app.models as models
+        from app.modules.sessions import fence_service
         from app.services import node_scheduler
         from app.db import SessionLocal
 
@@ -151,7 +153,7 @@ def test_t07_fence_commit_then_api_exit_has_no_cleanup_recovery(env, monkeypatch
             # result after the swallowed failure is the same).
             raise RuntimeError("simulated Agent unavailable: cleanup not performed")
 
-        node_scheduler.stop_sandbox = _no_cleanup
+        fence_service.stop_sandbox = _no_cleanup
         with SessionLocal() as db:
             admin = db.get(models.User, uuid.UUID({str(base.admin_id)!r}))
             node_scheduler.set_node_fence(db, "A", True, "T-07 crash after fence commit", admin)
@@ -231,7 +233,7 @@ def test_t07_api_crash_during_agent_stop_leaves_no_fence_or_cleanup(env, monkeyp
     def crash_stop(session_id, node_id="A"):
         raise _SimulatedProcessExit("simulated process kill during Agent stop")
 
-    monkeypatch.setattr(node_scheduler, "stop_sandbox", crash_stop)
+    monkeypatch.setattr(fence_service, "stop_sandbox", crash_stop)
     with pytest.raises(_SimulatedProcessExit):
         _fence(env, base, reason="T-07 crash during stop")
 

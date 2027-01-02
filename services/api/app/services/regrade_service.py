@@ -95,6 +95,36 @@ def enqueue_auto_regrade(
     return batch
 
 
+def cancel_unfinished_runs_for_node_fence(
+    db: Session, node_id: str, now: datetime
+) -> int:
+    """Cancel non-terminal grade runs on a fenced node in the caller's transaction.
+
+    GradeRun rows are locked in stable id order after M12 has locked the
+    NodeFence row, which preserves the Worker claim/final-commit lock order.
+    Nothing is committed here and NodeFence itself is not modified.
+    """
+
+    orphaned = (
+        db.query(GradeRun)
+        .filter(
+            GradeRun.node_id == node_id,
+            GradeRun.status.in_(("queued", "preparing", "running")),
+        )
+        .order_by(GradeRun.id.asc())
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
+    for run in orphaned:
+        run.status = "cancelled"
+        run.error_code = "node_fenced"
+        run.finished_at = now
+        run.lease_token = None
+        run.lease_expires_at = None
+    return len(orphaned)
+
+
 def enqueue_manual_regrade(db: Session, submission: Submission, actor_id: uuid.UUID, reason: str) -> GradeRun:
     aq = db.get(AssignmentQuestion, submission.assignment_question_id)
     if not aq:

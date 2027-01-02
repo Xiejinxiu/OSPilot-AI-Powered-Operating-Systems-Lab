@@ -38,6 +38,28 @@ from .rules import clear_terminal_ticket
 settings = get_settings()
 
 
+def record_workspace_snapshot_usage(
+    db: Session, workspace_id: uuid.UUID, snapshot_size: int
+) -> None:
+    """Raise the workspace usage high-water mark in the caller's transaction.
+
+    The row lock serializes submissions for the same workspace. Refreshing the
+    locked row is required so a waiter cannot overwrite a larger usage written
+    by the transaction that held the lock before it. Nothing is committed here.
+    """
+
+    workspace = (
+        db.query(Workspace)
+        .filter(Workspace.id == workspace_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    if workspace is None:
+        return
+    workspace.used_bytes = max(int(workspace.used_bytes or 0), int(snapshot_size))
+
+
 def issue_terminal_ticket(db: Session, session: LabSession, auth_jti: str) -> str:
     if not auth_jti:
         raise ValueError("auth_jti is required")

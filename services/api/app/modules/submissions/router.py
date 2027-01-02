@@ -20,7 +20,6 @@ from ...models import (
     SnapshotBlob,
     Submission,
     User,
-    Workspace,
     WorkspaceSnapshot,
 )
 from ...security import (
@@ -35,6 +34,7 @@ from ...shared.time import as_utc, iso, now_utc
 from ..assignments.rules import current_aqv
 from ..courses.service import require_course_activity
 from ..grading.service import build_run_view, create_initial_grade_run, get_latest_run, submission_view
+from ..sessions.service import record_workspace_snapshot_usage
 from .schemas import SubmitRequest
 
 settings = get_settings()
@@ -95,12 +95,7 @@ def submit(
         raise HTTPException(status_code=403, detail="assignment closed")
     try:
         blob = store_snapshot_blob(db, snapshot_payload)
-        ws = db.get(Workspace, session.workspace_id)
-        if ws is not None:
-            # Serialize only submissions for this user/assignment workspace.
-            # A global AssignmentQuestion row lock serializes every student and
-            # can deadlock under classroom-sized concurrent submits.
-            db.query(Workspace).filter(Workspace.id == ws.id).with_for_update().first()
+        record_workspace_snapshot_usage(db, session.workspace_id, blob.size)
         snap = WorkspaceSnapshot(
             workspace_id=session.workspace_id,
             user_id=user.id,
@@ -130,8 +125,6 @@ def submit(
         db.add(submission)
         db.flush()
         run = create_initial_grade_run(db, submission, aqv, session)
-        if ws:
-            ws.used_bytes = max(ws.used_bytes, blob.size)
         audit(db, user.id, "submission.create", "submission", str(submission.id), a.course_id, after={"attempt": submission.attempt_no})
         db.commit()
     except IntegrityError:
